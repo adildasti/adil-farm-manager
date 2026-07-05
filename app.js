@@ -5288,8 +5288,8 @@ function renderLiabilities(filter) {
 
       <!-- Repayment history (last 3) -->
       ${reps.length?`<div style="margin-bottom:8px"><div style="font-size:10px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">Recent Payments</div>
-        ${reps.slice(0,3).map(r=>`<div class="rep-row"><span>${fmtDate(r.date)}</span><span style="font-weight:600;color:var(--gm)">${fmtRs(r.amount)}</span>${r.note?`<span style="font-size:10px;color:var(--g4)">${esc(r.note)}</span>`:''}</div>`).join('')}
-        ${reps.length>3?`<div style="font-size:11px;color:var(--bl);cursor:pointer;text-align:center;padding:4px" onclick="showAllReps('${loan.id}')">View all ${reps.length} payments ›</div>`:''}
+        ${reps.slice(0,3).map(r=>`<div class="rep-row"><span>${fmtDate(r.date)}</span><span style="font-weight:600;color:var(--gm)">${fmtRs(r.amount)}</span>${r.note?`<span style="font-size:10px;color:var(--g4)">${esc(r.note)}</span>`:''}<span style="display:flex;gap:8px"><button onclick="editRepayment('${r.id}')" style="background:none;border:none;color:var(--bl);cursor:pointer;font-size:12px;padding:0" title="Edit payment">✎</button><button onclick="deleteRepayment('${r.id}')" style="background:none;border:none;color:var(--rd);cursor:pointer;font-size:12px;padding:0" title="Delete payment">✕</button></span></div>`).join('')}
+        <div style="font-size:11px;color:var(--bl);cursor:pointer;text-align:center;padding:4px" onclick="showAllReps('${loan.id}')">📄 View full statement (${reps.length} payment${reps.length>1?'s':''}) ›</div>
       </div>`:''}
 
       <div style="display:flex;gap:6px;margin-top:4px">
@@ -5311,18 +5311,39 @@ function showAllReps(loanId) {
   const loan = S.loans.find(l=>l.id===loanId);
   if(!loan) return;
   const reps = (S.repayments||[]).filter(r=>r.loanId===loanId).sort((a,b)=>b.date.localeCompare(a.date));
-  document.getElementById('generic-modal-title').textContent = `${loan.lender} — All Payments`;
+  document.getElementById('generic-modal-title').textContent = `${loan.lender} — Payment Statement`;
   document.getElementById('generic-modal-body').innerHTML = `
-    <div style="font-size:13px;font-weight:600;margin-bottom:10px">Total paid: ${fmtRs(reps.reduce((s,r)=>s+r.amount,0))}</div>
-    ${reps.map(r=>`<div class="rep-row" style="padding:8px 0"><span>${fmtDate(r.date)}</span><span style="font-weight:700;color:var(--gm)">${fmtRs(r.amount)}</span><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--g4)">${r.note?`<span>${esc(r.note)}</span>`:''}<button onclick="deleteRepayment('${r.id}')" style="background:none;border:none;color:var(--rd);cursor:pointer;font-size:12px;padding:0">✕</button></div></div>`).join('')}
+    <div style="display:flex;justify-content:space-between;background:var(--gp);border-radius:8px;padding:10px 12px;margin-bottom:12px">
+      <div><div style="font-size:10px;color:var(--g4);text-transform:uppercase">Total Paid</div><div style="font-size:15px;font-weight:700;color:var(--gm)">${fmtRs(reps.reduce((s,r)=>s+r.amount,0))}</div></div>
+      <div style="text-align:right"><div style="font-size:10px;color:var(--g4);text-transform:uppercase">Balance</div><div style="font-size:15px;font-weight:700;color:#880e4f">${fmtRs(getLoanBalance(loan))}</div></div>
+    </div>
+    ${reps.length?reps.map(r=>`<div class="rep-row" style="padding:9px 0;border-bottom:1px solid var(--bd,#eee)">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span>${fmtDate(r.date)}</span>
+        <span style="font-weight:700;color:var(--gm)">${fmtRs(r.amount)}</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:3px">
+        <span style="font-size:11px;color:var(--g4)">${r.note?esc(r.note):'—'}</span>
+        <span style="display:flex;gap:12px">
+          <button onclick="editRepayment('${r.id}')" style="background:none;border:none;color:var(--bl);cursor:pointer;font-size:13px;padding:0">✎ Edit</button>
+          <button onclick="deleteRepayment('${r.id}')" style="background:none;border:none;color:var(--rd);cursor:pointer;font-size:13px;padding:0">✕ Delete</button>
+        </span>
+      </div>
+    </div>`).join(''):'<div style="text-align:center;color:var(--g4);padding:20px 0">No payments recorded yet.</div>'}
     <button class="btn-s" style="margin-top:12px" onclick="closeGenericModal()">Close</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
 }
 
 function deleteRepayment(id) {
   if(!confirm('Delete this payment record?')) return;
+  const rep = (S.repayments||[]).find(r=>r.id===id);
   S.repayments = S.repayments.filter(r=>r.id!==id);
-  save(); closeGenericModal(); renderLiabilities(); toast('Payment deleted');
+  // Re-check loan status in case deleting a payment reopens a cleared loan
+  if(rep) {
+    const loan = S.loans.find(l=>l.id===rep.loanId);
+    if(loan && loan.status==='cleared' && getLoanBalance(loan)>0) loan.status='active';
+  }
+  save(); closeGenericModal(); renderLiabilities(); renderDash(); toast('Payment deleted');
 }
 
 // ---- Loan Modal ----
@@ -5440,33 +5461,47 @@ function deleteLoan(id) {
 
 // ---- Payment Modal ----
 let _payLoanId = null;
-function openPaymentModal(loanId) {
+let _editRepaymentId = null;
+function openPaymentModal(loanId, repaymentId) {
   _payLoanId = loanId;
+  _editRepaymentId = repaymentId || null;
   const loan = S.loans.find(l=>l.id===loanId);
   if(!loan) return;
-  const balance = getLoanBalance(loan);
-  document.getElementById('generic-modal-title').textContent = `Record Payment — ${loan.lender}`;
+  const editing = !!_editRepaymentId;
+  const existing = editing ? (S.repayments||[]).find(r=>r.id===_editRepaymentId) : null;
+  // Balance shown excludes the payment being edited, so the breakdown reflects reality
+  const balance = editing ? getLoanBalance(loan) + (existing?existing.amount:0) : getLoanBalance(loan);
+  document.getElementById('generic-modal-title').textContent = `${editing?'Edit':'Record'} Payment — ${loan.lender}`;
   document.getElementById('generic-modal-body').innerHTML = `
     <div style="background:var(--al);border-radius:8px;padding:9px 12px;margin-bottom:12px;font-size:13px;color:#856404">
       Outstanding balance: <b>${fmtRs(balance)}</b> · EMI: <b>${loan.emi?fmtRs(loan.emi):'—'}</b>
     </div>
     <div class="frow">
-      <div class="fg"><label class="fl">Payment Date</label><input class="fi" type="date" id="pm-date" value="${new Date().toISOString().split('T')[0]}"></div>
-      <div class="fg"><label class="fl">Amount Paid (Rs)</label><input class="fi" type="number" id="pm-amount" placeholder="${loan.emi||0}" oninput="updatePayBreakdown()"></div>
+      <div class="fg"><label class="fl">Payment Date</label><input class="fi" type="date" id="pm-date" value="${existing?existing.date:new Date().toISOString().split('T')[0]}"></div>
+      <div class="fg"><label class="fl">Amount Paid (Rs)</label><input class="fi" type="number" id="pm-amount" value="${existing?existing.amount:''}" placeholder="${loan.emi||0}" oninput="updatePayBreakdown()"></div>
     </div>
     <div id="pay-breakdown" style="display:none;background:var(--bll);border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:12px;color:var(--bl)"></div>
-    <div class="fg"><label class="fl">Note (optional)</label><input class="fi" id="pm-note" placeholder="e.g. Via bank transfer, monthly installment"></div>
-    <button class="btn-p mt8" onclick="savePayment()">💾 Save Payment</button>
+    <div class="fg"><label class="fl">Note (optional)</label><input class="fi" id="pm-note" value="${existing&&existing.note?esc(existing.note):''}" placeholder="e.g. Via bank transfer, monthly installment"></div>
+    <button class="btn-p mt8" onclick="savePayment()">💾 ${editing?'Update':'Save'} Payment</button>
+    ${editing?`<button class="del-btn" style="width:100%;margin-top:8px" onclick="deleteRepayment('${_editRepaymentId}')">🗑 Delete This Payment</button>`:''}
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
-  if(loan.emi) { document.getElementById('pm-amount').value=loan.emi; updatePayBreakdown(); }
+  if(existing) { updatePayBreakdown(); }
+  else if(loan.emi) { document.getElementById('pm-amount').value=loan.emi; updatePayBreakdown(); }
+}
+
+function editRepayment(id) {
+  const rep = (S.repayments||[]).find(r=>r.id===id);
+  if(!rep) return;
+  openPaymentModal(rep.loanId, id);
 }
 
 function updatePayBreakdown() {
   const loan = S.loans.find(l=>l.id===_payLoanId); if(!loan) return;
   const amt = parseFloat(document.getElementById('pm-amount')?.value)||0;
   const el=document.getElementById('pay-breakdown'); if(!el||!amt) { if(el) el.style.display='none'; return; }
-  const balance=getLoanBalance(loan);
+  const existing = _editRepaymentId ? (S.repayments||[]).find(r=>r.id===_editRepaymentId) : null;
+  const balance = getLoanBalance(loan) + (existing?existing.amount:0);
   const r=(loan.rate||0)/12/100;
   const interestPortion = loan.interestType==='zero'?0:Math.round(balance*r);
   const principalPortion=Math.max(0,amt-interestPortion);
@@ -5478,18 +5513,26 @@ function savePayment() {
   const loan=S.loans.find(l=>l.id===_payLoanId); if(!loan) return;
   const amt=parseFloat(document.getElementById('pm-amount').value)||0;
   if(!amt) { toast('⚠️ Enter payment amount'); return; }
-  const balance=getLoanBalance(loan);
+  if(!S.repayments) S.repayments=[];
+  const existing = _editRepaymentId ? S.repayments.find(r=>r.id===_editRepaymentId) : null;
+  // Balance excluding the payment being edited (or the full current balance if adding new)
+  const balance = existing ? getLoanBalance(loan) + existing.amount : getLoanBalance(loan);
   const r=(loan.rate||0)/12/100;
   const interestPortion=loan.interestType==='zero'?0:Math.round(balance*r);
   const principalPortion=Math.max(0,amt-interestPortion);
-  const rep={id:uid(),loanId:_payLoanId,date:document.getElementById('pm-date').value,amount:amt,principalPortion,interestPortion,note:document.getElementById('pm-note').value};
-  if(!S.repayments) S.repayments=[];
-  S.repayments.push(rep);
-  // Auto-clear if balance ≤ 0
+  const date=document.getElementById('pm-date').value;
+  const note=document.getElementById('pm-note').value;
+  if(existing) {
+    existing.date=date; existing.amount=amt; existing.principalPortion=principalPortion; existing.interestPortion=interestPortion; existing.note=note;
+  } else {
+    const rep={id:uid(),loanId:_payLoanId,date,amount:amt,principalPortion,interestPortion,note};
+    S.repayments.push(rep);
+  }
+  // Auto-clear / reopen based on new balance
   const newBalance=Math.max(0,balance-amt);
-  if(newBalance<=0) { loan.status='cleared'; toast(`✅ Payment saved — Loan cleared! 🎉`); }
-  else toast(`✅ Payment saved · Balance: ${fmtRs(newBalance)}`);
-  save(); closeGenericModal(); renderLiabilities(); renderDash(); _payLoanId=null;
+  if(newBalance<=0) { loan.status='cleared'; toast(`✅ Payment ${existing?'updated':'saved'} — Loan cleared! 🎉`); }
+  else { if(loan.status==='cleared') loan.status='active'; toast(`✅ Payment ${existing?'updated':'saved'} · Balance: ${fmtRs(newBalance)}`); }
+  save(); closeGenericModal(); renderLiabilities(); renderDash(); _payLoanId=null; _editRepaymentId=null;
 }
 
 // ================================================================
