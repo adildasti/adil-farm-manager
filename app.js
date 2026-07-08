@@ -281,17 +281,9 @@ function exportData() {
 
     const json = JSON.stringify(backup, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement('a');
     const date = new Date().toISOString().split('T')[0];
-    a.href     = url;
-    a.download = `afm-backup-${date}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
     const geoCount = geoMeasureSaved.length;
-    toast('✅ Backup saved — farm data + ' + geoCount + ' GeoMeasure plot' + (geoCount!==1?'s':''));
+    saveFileToDevice(blob, `afm-backup-${date}.json`, '✅ Backup saved — farm data + ' + geoCount + ' GeoMeasure plot' + (geoCount!==1?'s':''));
   } catch(e) {
     toast('⚠️ Export failed: ' + e.message);
   }
@@ -461,15 +453,7 @@ function exportLedgerCSV() {
     .concat(rows.map(row => headers.map(h => csvEscape(row[h])).join(',')))
     .join('\r\n');
   const blob = new Blob([csv], { type:'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `afm-ledger-${todayStr()}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  toast('Ledger CSV exported');
+  saveFileToDevice(blob, `afm-ledger-${todayStr()}.csv`);
 }
 
 function printLedger() {
@@ -506,8 +490,9 @@ function exportLedgerExcel() {
   ws2['!cols'] = [{wch:28},{wch:20}];
   XLSX.utils.book_append_sheet(wb, ws2, 'Summary');
   const date = new Date().toISOString().split('T')[0];
-  XLSX.writeFile(wb, `afm-ledger-${date}.xlsx`);
-  toast('✅ Ledger exported as Excel');
+  const wbout = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+  const blob = new Blob([wbout], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  saveFileToDevice(blob, `afm-ledger-${date}.xlsx`);
 }
 
 function exportLedgerPDF() {
@@ -575,8 +560,7 @@ function exportLedgerPDF() {
   doc.setTextColor(27,94,32); doc.setFontSize(8); doc.setFont('helvetica','bold');
   const fin = farmFinancialSummary();
   doc.text(`Total Revenue: Rs ${Math.round(fin.rev).toLocaleString()}   Shared Exp: Rs ${Math.round(fin.sharedExp).toLocaleString()}   Owner Net: Rs ${Math.round(fin.ownerNet).toLocaleString()}   ${partnerName} Net: Rs ${Math.round(fin.partnerNet).toLocaleString()}`, 12, y+1);
-  doc.save(`afm-ledger-${date}.pdf`);
-  toast('✅ Ledger exported as PDF');
+  saveFileToDevice(doc.output('blob'), `afm-ledger-${date}.pdf`);
 }
 
 async function exportLedgerJPEG() {
@@ -586,12 +570,11 @@ async function exportLedgerJPEG() {
   toast('📸 Capturing ledger…');
   try {
     const canvas = await html2canvas(el, { backgroundColor:'#f7fbf5', scale:2, useCORS:true, logging:false });
-    const link = document.createElement('a');
     const date = new Date().toISOString().split('T')[0];
-    link.download = `afm-ledger-${date}.jpg`;
-    link.href = canvas.toDataURL('image/jpeg', 0.92);
-    link.click();
-    toast('✅ Ledger saved as JPEG');
+    canvas.toBlob(blob => {
+      if(blob) saveFileToDevice(blob, `afm-ledger-${date}.jpg`);
+      else toast('⚠️ JPEG export failed');
+    }, 'image/jpeg', 0.92);
   } catch(e) { toast('⚠️ JPEG export failed: '+e.message); }
 }
 
@@ -731,8 +714,9 @@ function exportSettlementExcel() {
   XLSX.utils.book_append_sheet(wb, ws4, 'Balance Summary');
 
   const date = new Date().toISOString().split('T')[0];
-  XLSX.writeFile(wb, `afm-settlement-${date}.xlsx`);
-  toast('✅ Settlement exported as Excel');
+  const wbout = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+  const blob = new Blob([wbout], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  saveFileToDevice(blob, `afm-settlement-${date}.xlsx`);
 }
 
 function exportSettlementPDF() {
@@ -837,8 +821,7 @@ function exportSettlementPDF() {
   });
   if(!payRows.length){doc.setTextColor(120,120,120);doc.setFontSize(8);doc.text('No settlement payments recorded.',12,y);}
 
-  doc.save(`afm-settlement-${date}.pdf`);
-  toast('✅ Settlement exported as PDF');
+  saveFileToDevice(doc.output('blob'), `afm-settlement-${date}.pdf`);
 }
 
 async function exportSettlementJPEG() {
@@ -848,12 +831,11 @@ async function exportSettlementJPEG() {
   toast('📸 Capturing settlement…');
   try {
     const canvas = await html2canvas(el, { backgroundColor:'#f7fbf5', scale:2, useCORS:true, logging:false });
-    const link = document.createElement('a');
     const date = new Date().toISOString().split('T')[0];
-    link.download = `afm-settlement-${date}.jpg`;
-    link.href = canvas.toDataURL('image/jpeg', 0.92);
-    link.click();
-    toast('✅ Settlement saved as JPEG');
+    canvas.toBlob(blob => {
+      if(blob) saveFileToDevice(blob, `afm-settlement-${date}.jpg`);
+      else toast('⚠️ JPEG export failed');
+    }, 'image/jpeg', 0.92);
   } catch(e) { toast('⚠️ JPEG export failed: '+e.message); }
 }
 
@@ -3292,11 +3274,10 @@ async function exportHarvestRegisterJPEG() {
   toast('Capturing harvest register...');
   try {
     const canvas = await html2canvas(el, {backgroundColor:'#f7fbf5', scale:2, useCORS:true, logging:false});
-    const link = document.createElement('a');
-    link.download = `afm-harvest-register-${todayStr()}.jpg`;
-    link.href = canvas.toDataURL('image/jpeg', 0.92);
-    link.click();
-    toast('Harvest JPEG saved');
+    canvas.toBlob(blob => {
+      if(blob) saveFileToDevice(blob, `afm-harvest-register-${todayStr()}.jpg`);
+      else toast('JPEG export failed');
+    }, 'image/jpeg', 0.92);
   } catch(e) {
     toast('JPEG export failed: ' + e.message);
   }
@@ -3331,14 +3312,7 @@ function harvestReportLines() {
 }
 
 function downloadHarvestBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 800);
+  saveFileToDevice(blob, filename);
 }
 
 function exportHarvestRegisterJPEGFallback() {
@@ -3370,7 +3344,6 @@ function exportHarvestRegisterJPEGFallback() {
     canvas.toBlob(blob => {
       if(!blob) { toast('JPEG export failed'); return; }
       downloadHarvestBlob(blob, `afm-harvest-register-${todayStr()}.jpg`);
-      toast('Harvest JPEG saved');
     }, 'image/jpeg', 0.92);
   } catch(e) {
     toast('JPEG export failed: ' + e.message);
@@ -3379,6 +3352,61 @@ function exportHarvestRegisterJPEGFallback() {
 
 function pdfAscii(s) {
   return String(s || '').replace(/[^\x20-\x7E]/g, '?');
+}
+
+// ================================================================
+// Native file saving — Android WebView cannot reliably use
+// <a download> + blob URLs (the click "succeeds" in JS but no real
+// file is ever written to the phone). When running as an installed
+// app, write via Capacitor's Filesystem plugin into the public
+// Documents folder instead, which actually shows up in the phone's
+// Files app. Falls back to the classic browser download when
+// running as a plain website/PWA (where the old method works fine).
+// ================================================================
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = reader.result || '';
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function saveFileToDevice(blob, filename, successMsg) {
+  const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  if (isNative && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem) {
+    try {
+      const base64Data = await blobToBase64(blob);
+      await window.Capacitor.Plugins.Filesystem.writeFile({
+        path: filename,
+        data: base64Data,
+        directory: 'DOCUMENTS',
+        recursive: true
+      });
+      toast(successMsg || `✅ Saved to Documents/${filename}`);
+      return true;
+    } catch (e) {
+      toast(`⚠️ Save failed: ${(e && e.message) || e}`);
+      return false;
+    }
+  }
+  // Web / PWA fallback — normal browser download
+  try {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 800);
+    toast(successMsg || `✅ ${filename} downloaded`);
+    return true;
+  } catch (e) {
+    toast(`⚠️ Download failed: ${(e && e.message) || e}`);
+    return false;
+  }
 }
 
 function pdfEscape(s) {
@@ -3417,7 +3445,6 @@ function exportHarvestRegisterPDFFallback() {
     for(let i = 1; i <= objects.length; i++) pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
     pdf += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
     downloadHarvestBlob(new Blob([pdf], {type:'application/pdf'}), `afm-harvest-register-${todayStr()}.pdf`);
-    toast('Harvest PDF saved');
   } catch(e) {
     toast('PDF export failed: ' + e.message);
   }
@@ -3495,8 +3522,7 @@ function exportHarvestRegisterPDF() {
       y += 6;
     });
   }
-  doc.save(`afm-harvest-register-${todayStr()}.pdf`);
-  toast('Harvest PDF saved');
+  saveFileToDevice(doc.output('blob'), `afm-harvest-register-${todayStr()}.pdf`);
 }
 
 // ================================================================
