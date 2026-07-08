@@ -3388,6 +3388,22 @@ async function saveFileToDevice(blob, filename, successMsg) {
         recursive: true
       });
       toast(successMsg || `✅ Saved to Documents/${filename}`);
+      // Immediately offer to open/share the file — this is the reliable way
+      // to actually get to it, since some file manager apps (e.g. Files by
+      // Google's category view) don't index plain file writes right away.
+      if (window.Capacitor.Plugins.Share) {
+        try {
+          const uriResult = await window.Capacitor.Plugins.Filesystem.getUri({ path: filename, directory: 'DOCUMENTS' });
+          await window.Capacitor.Plugins.Share.share({
+            title: filename,
+            url: uriResult.uri,
+            dialogTitle: `Open or share ${filename}`
+          });
+        } catch (shareErr) {
+          // Non-fatal — the file is still saved even if the share sheet fails to open
+          console.warn('Share sheet failed', shareErr);
+        }
+      }
       return true;
     } catch (e) {
       toast(`⚠️ Save failed: ${(e && e.message) || e}`);
