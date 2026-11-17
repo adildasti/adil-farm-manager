@@ -1,4 +1,4 @@
-// Adil Farm Manager — Service Worker v2.9
+// Adil Farm Manager — Service Worker v3.0
 // ─────────────────────────────────────────────────────────────────────────────
 // FIX v2.8:
 //   • Removed external CDN URLs from SHELL.
@@ -11,7 +11,15 @@
 //   • Bumped cache name so old broken SW is evicted on first load.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const CACHE = 'afm-erp-shell-v1';
+const CACHE = 'afm-erp-shell-v3';
+
+// Inside the Capacitor Android app the page is served from https://localhost
+// (no port). The APK already contains every file, so a service worker there
+// only causes harm: its cache-first strategy keeps serving the OLD app.js /
+// index.html from before an app update, so fixes never reach the phone.
+// In that environment this worker removes every cache, unregisters itself and
+// reloads the page once. (A plain website / PWA keeps the normal behaviour.)
+const IS_NATIVE_APP = self.location.hostname === 'localhost' && !self.location.port;
 
 // Local app-shell assets ONLY — NO external CDN URLs.
 const SHELL = [
@@ -52,6 +60,7 @@ self.addEventListener('install', e => {
   // skipWaiting FIRST — audit tools check for immediate activation.
   // Cache population continues in background; failures are non-fatal.
   self.skipWaiting();
+  if (IS_NATIVE_APP) return;
 
   e.waitUntil(
     caches.open(CACHE).then(c =>
@@ -66,20 +75,30 @@ self.addEventListener('install', e => {
   );
 });
 
-// ── Activate: evict all old caches ───────────────────────────────────────────
+// ── Activate ─────────────────────────────────────────────────────────────────
 self.addEventListener('activate', e => {
-  e.waitUntil(
-    caches.keys()
-      .then(keys => Promise.all(
-        keys.filter(k => k !== CACHE).map(k => caches.delete(k))
-      ))
-      .then(() => self.clients.claim())
-  );
+  e.waitUntil((async () => {
+    const keys = await caches.keys();
+    if (IS_NATIVE_APP) {
+      await Promise.all(keys.map(k => caches.delete(k)));
+      await self.registration.unregister();
+      const wins = await self.clients.matchAll({ type: 'window' });
+      for (const c of wins) {
+        if (c.frameType === 'top-level') { try { await c.navigate(c.url); } catch (_) {} }
+      }
+      return;
+    }
+    await Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)));
+    await self.clients.claim();
+  })());
 });
 
 // ── Fetch strategy ────────────────────────────────────────────────────────────
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
+
+  // Native app: never intercept — always use the files packaged in the APK
+  if (IS_NATIVE_APP) return;
 
   // Only handle GET
   if (e.request.method !== 'GET') return;
@@ -110,6 +129,30 @@ self.addEventListener('fetch', e => {
         new Response(
           JSON.stringify({ error: 'offline' }),
           { headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+    );
+    return;
+  }
+
+  // ── App code (html/js/css/json): network-first so updates always arrive ─────
+  if (
+    url.origin === self.location.origin &&
+    !url.pathname.startsWith('/vendor/') &&
+    !url.pathname.startsWith('/icons/')
+  ) {
+    e.respondWith(
+      fetch(e.request).then(response => {
+        if (response && response.status === 200) {
+          const clone = response.clone();
+          caches.open(CACHE).then(c => c.put(e.request, clone));
+        }
+        return response;
+      }).catch(() =>
+        caches.match(e.request, { ignoreSearch: true }).then(hit =>
+          hit || (e.request.destination === 'document'
+            ? caches.match('/index.html', { ignoreSearch: true })
+            : undefined)
         )
       )
     );
