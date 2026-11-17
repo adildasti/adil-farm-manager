@@ -1,0 +1,378 @@
+--- adil-farm-manager-main/sw.js	2026-07-08 07:14:28.000000000 +0000
++++ fix/sw.js	2026-11-17 07:45:55.996613049 +0000
+@@ -1,4 +1,4 @@
+-// Adil Farm Manager — Service Worker v2.9
++// Adil Farm Manager — Service Worker v3.0
+ // ─────────────────────────────────────────────────────────────────────────────
+ // FIX v2.8:
+ //   • Removed external CDN URLs from SHELL.
+@@ -11,7 +11,15 @@
+ //   • Bumped cache name so old broken SW is evicted on first load.
+ // ─────────────────────────────────────────────────────────────────────────────
+ 
+-const CACHE = 'afm-erp-shell-v1';
++const CACHE = 'afm-erp-shell-v3';
++
++// Inside the Capacitor Android app the page is served from https://localhost
++// (no port). The APK already contains every file, so a service worker there
++// only causes harm: its cache-first strategy keeps serving the OLD app.js /
++// index.html from before an app update, so fixes never reach the phone.
++// In that environment this worker removes every cache, unregisters itself and
++// reloads the page once. (A plain website / PWA keeps the normal behaviour.)
++const IS_NATIVE_APP = self.location.hostname === 'localhost' && !self.location.port;
+ 
+ // Local app-shell assets ONLY — NO external CDN URLs.
+ const SHELL = [
+@@ -52,6 +60,7 @@
+   // skipWaiting FIRST — audit tools check for immediate activation.
+   // Cache population continues in background; failures are non-fatal.
+   self.skipWaiting();
++  if (IS_NATIVE_APP) return;
+ 
+   e.waitUntil(
+     caches.open(CACHE).then(c =>
+@@ -66,21 +75,31 @@
+   );
+ });
+ 
+-// ── Activate: evict all old caches ───────────────────────────────────────────
++// ── Activate ─────────────────────────────────────────────────────────────────
+ self.addEventListener('activate', e => {
+-  e.waitUntil(
+-    caches.keys()
+-      .then(keys => Promise.all(
+-        keys.filter(k => k !== CACHE).map(k => caches.delete(k))
+-      ))
+-      .then(() => self.clients.claim())
+-  );
++  e.waitUntil((async () => {
++    const keys = await caches.keys();
++    if (IS_NATIVE_APP) {
++      await Promise.all(keys.map(k => caches.delete(k)));
++      await self.registration.unregister();
++      const wins = await self.clients.matchAll({ type: 'window' });
++      for (const c of wins) {
++        if (c.frameType === 'top-level') { try { await c.navigate(c.url); } catch (_) {} }
++      }
++      return;
++    }
++    await Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)));
++    await self.clients.claim();
++  })());
+ });
+ 
+ // ── Fetch strategy ────────────────────────────────────────────────────────────
+ self.addEventListener('fetch', e => {
+   const url = new URL(e.request.url);
+ 
++  // Native app: never intercept — always use the files packaged in the APK
++  if (IS_NATIVE_APP) return;
++
+   // Only handle GET
+   if (e.request.method !== 'GET') return;
+ 
+@@ -113,6 +132,30 @@
+         )
+       )
+     );
++    return;
++  }
++
++  // ── App code (html/js/css/json): network-first so updates always arrive ─────
++  if (
++    url.origin === self.location.origin &&
++    !url.pathname.startsWith('/vendor/') &&
++    !url.pathname.startsWith('/icons/')
++  ) {
++    e.respondWith(
++      fetch(e.request).then(response => {
++        if (response && response.status === 200) {
++          const clone = response.clone();
++          caches.open(CACHE).then(c => c.put(e.request, clone));
++        }
++        return response;
++      }).catch(() =>
++        caches.match(e.request, { ignoreSearch: true }).then(hit =>
++          hit || (e.request.destination === 'document'
++            ? caches.match('/index.html', { ignoreSearch: true })
++            : undefined)
++        )
++      )
++    );
+     return;
+   }
+ 
+--- adil-farm-manager-main/app.js	2026-07-08 07:14:28.000000000 +0000
++++ fix/app.js	2026-11-17 07:45:56.003103373 +0000
+@@ -3377,38 +3377,57 @@
+ }
+ 
+ async function saveFileToDevice(blob, filename, successMsg) {
+-  const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+-  if (isNative && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem) {
++  const cap = window.Capacitor;
++  const isNative = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
++  const FS = isNative && cap.Plugins && cap.Plugins.Filesystem;
++  const SH = isNative && cap.Plugins && cap.Plugins.Share;
++  if (isNative && !FS) {
++    toast('⚠️ Native file plugin missing in this build — rebuild with: npm run cap:sync');
++    return false;
++  }
++  if (!isNative && location.hostname === 'localhost' && !location.port) {
++    toast('⚠️ Running inside the app but Capacitor was not detected — reinstall the latest APK');
++    return false;
++  }
++  if (isNative && FS) {
++    let base64Data;
+     try {
+-      const base64Data = await blobToBase64(blob);
+-      await window.Capacitor.Plugins.Filesystem.writeFile({
+-        path: filename,
+-        data: base64Data,
+-        directory: 'DOCUMENTS',
+-        recursive: true
+-      });
+-      toast(successMsg || `✅ Saved to Documents/${filename}`);
+-      // Immediately offer to open/share the file — this is the reliable way
+-      // to actually get to it, since some file manager apps (e.g. Files by
+-      // Google's category view) don't index plain file writes right away.
+-      if (window.Capacitor.Plugins.Share) {
+-        try {
+-          const uriResult = await window.Capacitor.Plugins.Filesystem.getUri({ path: filename, directory: 'DOCUMENTS' });
+-          await window.Capacitor.Plugins.Share.share({
+-            title: filename,
+-            url: uriResult.uri,
+-            dialogTitle: `Open or share ${filename}`
+-          });
+-        } catch (shareErr) {
+-          // Non-fatal — the file is still saved even if the share sheet fails to open
+-          console.warn('Share sheet failed', shareErr);
+-        }
+-      }
+-      return true;
++      base64Data = await blobToBase64(blob);
+     } catch (e) {
+       toast(`⚠️ Save failed: ${(e && e.message) || e}`);
+       return false;
+     }
++    // 1) Preferred: public Documents folder (visible in the Files app).
++    // 2) Fallback: app cache (always writable on every Android version) —
++    //    the share sheet then lets the user open the file or save it anywhere.
++    let dir = 'DOCUMENTS';
++    try {
++      await FS.writeFile({ path: filename, data: base64Data, directory: 'DOCUMENTS', recursive: true });
++      toast(successMsg || `✅ Saved to Documents/${filename}`);
++    } catch (docErr) {
++      console.warn('Documents write failed, falling back to cache', docErr);
++      dir = 'CACHE';
++      try {
++        await FS.writeFile({ path: filename, data: base64Data, directory: 'CACHE', recursive: true });
++      } catch (cacheErr) {
++        toast(`⚠️ Save failed: ${(cacheErr && cacheErr.message) || cacheErr}`);
++        return false;
++      }
++    }
++    // Offer to open/share the file — the most reliable way to actually reach it.
++    if (SH) {
++      try {
++        const uriResult = await FS.getUri({ path: filename, directory: dir });
++        await SH.share({ title: filename, url: uriResult.uri, dialogTitle: `Open or share ${filename}` });
++      } catch (shareErr) {
++        // User closing the share sheet also lands here — not an error.
++        console.warn('Share sheet closed/failed', shareErr);
++      }
++    } else if (dir === 'CACHE') {
++      toast('⚠️ Could not save to Documents and Share is unavailable — rebuild the app with: npm run cap:sync');
++      return false;
++    }
++    return true;
+   }
+   // Web / PWA fallback — normal browser download
+   try {
+@@ -7515,14 +7534,26 @@
+   }
+ }
+ 
+-if ('serviceWorker' in navigator) {
++// Service worker: website/PWA only. Inside the Android app (Capacitor) every
++// file is already packaged in the APK, and a cache-first service worker would
++// keep serving OLD copies of app.js after an app update — so remove it there.
++(function () {
++  if (!('serviceWorker' in navigator)) return;
++  const inApp = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())
++    || (location.hostname === 'localhost' && !location.port);
++  if (inApp) {
++    navigator.serviceWorker.getRegistrations()
++      .then(rs => rs.forEach(r => r.unregister())).catch(() => {});
++    if (window.caches) caches.keys().then(ks => ks.forEach(k => caches.delete(k))).catch(() => {});
++    return;
++  }
+   window.addEventListener('load', () => {
+     navigator.serviceWorker.register('./sw.js').then(reg => {
+       // Check for SW updates every time app loads
+       reg.update();
+     }).catch(() => {});
+   });
+-}
++})();
+ 
+ // ================================================================
+ // WEATHER — Open-Meteo API (location from FARM_SETTINGS)
+--- adil-farm-manager-main/geomeasure.html	2026-07-08 07:14:28.000000000 +0000
++++ fix/geomeasure.html	2026-11-17 07:45:56.007592651 +0000
+@@ -1058,6 +1058,19 @@
+   const {main,l1,l2}=fmtA(ac);
+   const perim=calcPerim(S.pts);
+   const date=new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
++
++  // Android app: build a real PDF and save/share it (window.open + print does nothing in WebView)
++  const _p=_nativeSaver();
++  if(_p && _p.jspdf && _p.jspdf.jsPDF){
++    try{
++      let mapDataURL='';
++      try{ mapDataURL=buildMapCanvas().toDataURL('image/jpeg',0.9); }catch(e){}
++      const blob=_buildReportPDF(_p.jspdf.jsPDF,{main,l1,l2,m2,perim,date,pts:S.pts,haver,mapDataURL});
++      _p.saveFileToDevice(blob,'field-measurement-report.pdf');
++    }catch(err){ toast('PDF export failed: '+err.message); }
++    return;
++  }
++
+   let segRows='';
+   for(let i=0;i<S.pts.length;i++){
+     const j=(i+1)%S.pts.length;
+@@ -1132,18 +1145,104 @@
+   }
+ }
+ 
++/* ── Android-app save helpers ─────────────────────────────────────────────
++   Inside the Capacitor app, GeoMeasure runs in an iframe. Android's WebView
++   ignores <a download> and window.open()+print(), so saves are routed through
++   the parent page's saveFileToDevice() (Capacitor Filesystem + Share sheet).
++   In a normal browser / installed PWA there is no such parent function, so the
++   original download behaviour is used. */
++function _nativeSaver(){
++  try{
++    const p=window.parent;
++    if(p && p!==window && typeof p.saveFileToDevice==='function') return p;
++  }catch(e){}
++  return null;
++}
+ function dlFile(content,name,type){
++  const blob=new Blob([content],{type});
++  const p=_nativeSaver();
++  if(p){ p.saveFileToDevice(blob,name); return; }
+   const a=document.createElement('a');
+-  a.href=URL.createObjectURL(new Blob([content],{type}));
++  a.href=URL.createObjectURL(blob);
+   a.download=name; document.body.appendChild(a); a.click();
+   setTimeout(()=>{document.body.removeChild(a);URL.revokeObjectURL(a.href);},1000);
+ }
+ function dlBlob(blob,name){
++  const p=_nativeSaver();
++  if(p){ p.saveFileToDevice(blob,name); return; }
+   const a=document.createElement('a');
+   a.href=URL.createObjectURL(blob); a.download=name;
+   document.body.appendChild(a); a.click();
+   setTimeout(()=>{document.body.removeChild(a);URL.revokeObjectURL(a.href);},1000);
+ }
++
++/* Real PDF (jsPDF from the parent app) for the Android app */
++function _buildReportPDF(jsPDF, d){
++  const clean=v=>String(v==null?'':v).replace(/[^\x20-\x7E\u00A0-\u00FF]/g,'');
++  const doc=new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
++  const L=14, W=182; let y=18;
++  const need=h=>{ if(y+h>284){ doc.addPage(); y=16; } };
++
++  doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.setTextColor(21,101,192);
++  doc.text('Field Measurement Report',L,y); y+=3;
++  doc.setDrawColor(21,101,192); doc.setLineWidth(0.7); doc.line(L,y,L+W,y); y+=9;
++
++  doc.setFontSize(20); doc.setTextColor(13,71,161);
++  doc.text(clean(d.main),L,y); y+=7;
++  doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.setTextColor(60,60,60);
++  if(d.l1){ doc.text(clean(d.l1),L,y); y+=5.5; }
++  if(d.l2){ doc.text(clean(d.l2),L,y); y+=5.5; }
++  doc.text('Area: '+d.m2.toFixed(2)+' m2',L,y); y+=5.5;
++  doc.text('Perimeter: '+d.perim.toFixed(1)+' m  |  '+(d.perim*3.28084).toFixed(1)+' ft  |  '+(d.perim/20.1168).toFixed(3)+' Chains  |  '+(d.perim/1.6764).toFixed(2)+' Karams',L,y); y+=5.5;
++  doc.text('Boundary points: '+d.pts.length+'   Date: '+clean(d.date),L,y); y+=8;
++
++  if(d.mapDataURL){
++    try{
++      const props=doc.getImageProperties(d.mapDataURL);
++      const h=Math.min(W*props.height/props.width,110);
++      const w=h*props.width/props.height;
++      need(h+10);
++      doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor(25,118,210);
++      doc.text('Measured Plot Map',L,y); y+=3;
++      doc.addImage(d.mapDataURL,'JPEG',L,y,w,h); y+=h+8;
++    }catch(e){ console.warn('map image skipped',e); }
++  }
++
++  const table=(title,head,cols,rows)=>{
++    need(20);
++    doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor(25,118,210);
++    doc.text(title,L,y); y+=5;
++    const cw=W/cols;
++    const hdr=()=>{
++      doc.setFillColor(187,222,251); doc.rect(L,y-4.2,W,6.2,'F');
++      doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(30,30,30);
++      head.forEach((h,i)=>doc.text(h,L+i*cw+1.5,y)); y+=6;
++    };
++    hdr();
++    doc.setFont('helvetica','normal'); doc.setFontSize(9);
++    rows.forEach((r,idx)=>{
++      if(y>282){ doc.addPage(); y=16; hdr(); doc.setFont('helvetica','normal'); doc.setFontSize(9); }
++      if(idx%2===1){ doc.setFillColor(245,245,245); doc.rect(L,y-4.2,W,6,'F'); }
++      doc.setTextColor(40,40,40);
++      r.forEach((c,i)=>doc.text(clean(c),L+i*cw+1.5,y));
++      y+=6;
++    });
++    y+=6;
++  };
++
++  const seg=[];
++  for(let i=0;i<d.pts.length;i++){
++    const j=(i+1)%d.pts.length, m=d.haver(d.pts[i],d.pts[j]);
++    seg.push(['Pt '+(i+1)+' to Pt '+(j+1),m.toFixed(1),(m*3.28084).toFixed(1),(m/20.1168).toFixed(3),(m/1.6764).toFixed(2)]);
++  }
++  table('Point-to-Point Distances',['Segment','Metres','Feet','Chains','Karams'],5,seg);
++  table('Boundary Coordinates (WGS-84)',['Point','Latitude','Longitude'],3,
++        d.pts.map((p,i)=>[String(i+1),p[0].toFixed(8),p[1].toFixed(8)]));
++
++  doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(130,130,130);
++  doc.text('Generated by GeoMeasure Pro - '+new Date().toLocaleString(),L,290);
++  return doc.output('blob');
++}
+ function _refreshPeri(){
+   if(_lastPerim <= 0) return;
+   document.getElementById('perdisplay').textContent = fmtDist(_lastPerim, _punit);
+@@ -1587,15 +1686,21 @@
+   .catch(()=>{initMap();loadLS();renderSaved();setTimeout(initGPS,800);});
+ 
+ if('serviceWorker' in navigator){
+-  navigator.serviceWorker.register('./sw.js',{scope:'./'})
+-    .then(reg=>{
+-      reg.addEventListener('updatefound',()=>{
+-        const w=reg.installing;
+-        if(w)w.addEventListener('statechange',()=>{
+-          if(w.state==='installed'&&navigator.serviceWorker.controller)toast('Update ready — reload');
++  // Not inside the Android app (see app.js): the APK already holds every file.
++  const _inApp = (location.hostname==='localhost' && !location.port);
++  if(_inApp){
++    navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister())).catch(()=>{});
++  } else {
++    navigator.serviceWorker.register('./sw.js',{scope:'./'})
++      .then(reg=>{
++        reg.addEventListener('updatefound',()=>{
++          const w=reg.installing;
++          if(w)w.addEventListener('statechange',()=>{
++            if(w.state==='installed'&&navigator.serviceWorker.controller)toast('Update ready — reload');
++          });
+         });
+-      });
+-    }).catch(()=>{});
++      }).catch(()=>{});
++  }
+ }
+ </script>
+ </body>
