@@ -1058,6 +1058,19 @@ function exportPDF(){
   const {main,l1,l2}=fmtA(ac);
   const perim=calcPerim(S.pts);
   const date=new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
+
+  // Android app: build a real PDF and save/share it (window.open + print does nothing in WebView)
+  const _p=_nativeSaver();
+  if(_p && _p.jspdf && _p.jspdf.jsPDF){
+    try{
+      let mapDataURL='';
+      try{ mapDataURL=buildMapCanvas().toDataURL('image/jpeg',0.9); }catch(e){}
+      const blob=_buildReportPDF(_p.jspdf.jsPDF,{main,l1,l2,m2,perim,date,pts:S.pts,haver,mapDataURL});
+      _p.saveFileToDevice(blob,'field-measurement-report.pdf');
+    }catch(err){ toast('PDF export failed: '+err.message); }
+    return;
+  }
+
   let segRows='';
   for(let i=0;i<S.pts.length;i++){
     const j=(i+1)%S.pts.length;
@@ -1132,17 +1145,103 @@ ${mapImgTag}
   }
 }
 
+/* ── Android-app save helpers ─────────────────────────────────────────────
+   Inside the Capacitor app, GeoMeasure runs in an iframe. Android's WebView
+   ignores <a download> and window.open()+print(), so saves are routed through
+   the parent page's saveFileToDevice() (Capacitor Filesystem + Share sheet).
+   In a normal browser / installed PWA there is no such parent function, so the
+   original download behaviour is used. */
+function _nativeSaver(){
+  try{
+    const p=window.parent;
+    if(p && p!==window && typeof p.saveFileToDevice==='function') return p;
+  }catch(e){}
+  return null;
+}
 function dlFile(content,name,type){
+  const blob=new Blob([content],{type});
+  const p=_nativeSaver();
+  if(p){ p.saveFileToDevice(blob,name); return; }
   const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([content],{type}));
+  a.href=URL.createObjectURL(blob);
   a.download=name; document.body.appendChild(a); a.click();
   setTimeout(()=>{document.body.removeChild(a);URL.revokeObjectURL(a.href);},1000);
 }
 function dlBlob(blob,name){
+  const p=_nativeSaver();
+  if(p){ p.saveFileToDevice(blob,name); return; }
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob); a.download=name;
   document.body.appendChild(a); a.click();
   setTimeout(()=>{document.body.removeChild(a);URL.revokeObjectURL(a.href);},1000);
+}
+
+/* Real PDF (jsPDF from the parent app) for the Android app */
+function _buildReportPDF(jsPDF, d){
+  const clean=v=>String(v==null?'':v).replace(/[^\x20-\x7E\u00A0-\u00FF]/g,'');
+  const doc=new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
+  const L=14, W=182; let y=18;
+  const need=h=>{ if(y+h>284){ doc.addPage(); y=16; } };
+
+  doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.setTextColor(21,101,192);
+  doc.text('Field Measurement Report',L,y); y+=3;
+  doc.setDrawColor(21,101,192); doc.setLineWidth(0.7); doc.line(L,y,L+W,y); y+=9;
+
+  doc.setFontSize(20); doc.setTextColor(13,71,161);
+  doc.text(clean(d.main),L,y); y+=7;
+  doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.setTextColor(60,60,60);
+  if(d.l1){ doc.text(clean(d.l1),L,y); y+=5.5; }
+  if(d.l2){ doc.text(clean(d.l2),L,y); y+=5.5; }
+  doc.text('Area: '+d.m2.toFixed(2)+' m2',L,y); y+=5.5;
+  doc.text('Perimeter: '+d.perim.toFixed(1)+' m  |  '+(d.perim*3.28084).toFixed(1)+' ft  |  '+(d.perim/20.1168).toFixed(3)+' Chains  |  '+(d.perim/1.6764).toFixed(2)+' Karams',L,y); y+=5.5;
+  doc.text('Boundary points: '+d.pts.length+'   Date: '+clean(d.date),L,y); y+=8;
+
+  if(d.mapDataURL){
+    try{
+      const props=doc.getImageProperties(d.mapDataURL);
+      const h=Math.min(W*props.height/props.width,110);
+      const w=h*props.width/props.height;
+      need(h+10);
+      doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor(25,118,210);
+      doc.text('Measured Plot Map',L,y); y+=3;
+      doc.addImage(d.mapDataURL,'JPEG',L,y,w,h); y+=h+8;
+    }catch(e){ console.warn('map image skipped',e); }
+  }
+
+  const table=(title,head,cols,rows)=>{
+    need(20);
+    doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor(25,118,210);
+    doc.text(title,L,y); y+=5;
+    const cw=W/cols;
+    const hdr=()=>{
+      doc.setFillColor(187,222,251); doc.rect(L,y-4.2,W,6.2,'F');
+      doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(30,30,30);
+      head.forEach((h,i)=>doc.text(h,L+i*cw+1.5,y)); y+=6;
+    };
+    hdr();
+    doc.setFont('helvetica','normal'); doc.setFontSize(9);
+    rows.forEach((r,idx)=>{
+      if(y>282){ doc.addPage(); y=16; hdr(); doc.setFont('helvetica','normal'); doc.setFontSize(9); }
+      if(idx%2===1){ doc.setFillColor(245,245,245); doc.rect(L,y-4.2,W,6,'F'); }
+      doc.setTextColor(40,40,40);
+      r.forEach((c,i)=>doc.text(clean(c),L+i*cw+1.5,y));
+      y+=6;
+    });
+    y+=6;
+  };
+
+  const seg=[];
+  for(let i=0;i<d.pts.length;i++){
+    const j=(i+1)%d.pts.length, m=d.haver(d.pts[i],d.pts[j]);
+    seg.push(['Pt '+(i+1)+' to Pt '+(j+1),m.toFixed(1),(m*3.28084).toFixed(1),(m/20.1168).toFixed(3),(m/1.6764).toFixed(2)]);
+  }
+  table('Point-to-Point Distances',['Segment','Metres','Feet','Chains','Karams'],5,seg);
+  table('Boundary Coordinates (WGS-84)',['Point','Latitude','Longitude'],3,
+        d.pts.map((p,i)=>[String(i+1),p[0].toFixed(8),p[1].toFixed(8)]));
+
+  doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(130,130,130);
+  doc.text('Generated by GeoMeasure Pro - '+new Date().toLocaleString(),L,290);
+  return doc.output('blob');
 }
 function _refreshPeri(){
   if(_lastPerim <= 0) return;
@@ -1587,15 +1686,21 @@ idbInit()
   .catch(()=>{initMap();loadLS();renderSaved();setTimeout(initGPS,800);});
 
 if('serviceWorker' in navigator){
-  navigator.serviceWorker.register('./sw.js',{scope:'./'})
-    .then(reg=>{
-      reg.addEventListener('updatefound',()=>{
-        const w=reg.installing;
-        if(w)w.addEventListener('statechange',()=>{
-          if(w.state==='installed'&&navigator.serviceWorker.controller)toast('Update ready — reload');
+  // Not inside the Android app (see app.js): the APK already holds every file.
+  const _inApp = (location.hostname==='localhost' && !location.port);
+  if(_inApp){
+    navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister())).catch(()=>{});
+  } else {
+    navigator.serviceWorker.register('./sw.js',{scope:'./'})
+      .then(reg=>{
+        reg.addEventListener('updatefound',()=>{
+          const w=reg.installing;
+          if(w)w.addEventListener('statechange',()=>{
+            if(w.state==='installed'&&navigator.serviceWorker.controller)toast('Update ready — reload');
+          });
         });
-      });
-    }).catch(()=>{});
+      }).catch(()=>{});
+  }
 }
 </script>
 </body>
