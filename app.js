@@ -3377,38 +3377,57 @@ function blobToBase64(blob) {
 }
 
 async function saveFileToDevice(blob, filename, successMsg) {
-  const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-  if (isNative && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem) {
+  const cap = window.Capacitor;
+  const isNative = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
+  const FS = isNative && cap.Plugins && cap.Plugins.Filesystem;
+  const SH = isNative && cap.Plugins && cap.Plugins.Share;
+  if (isNative && !FS) {
+    toast('⚠️ Native file plugin missing in this build — rebuild with: npm run cap:sync');
+    return false;
+  }
+  if (!isNative && location.hostname === 'localhost' && !location.port) {
+    toast('⚠️ Running inside the app but Capacitor was not detected — reinstall the latest APK');
+    return false;
+  }
+  if (isNative && FS) {
+    let base64Data;
     try {
-      const base64Data = await blobToBase64(blob);
-      await window.Capacitor.Plugins.Filesystem.writeFile({
-        path: filename,
-        data: base64Data,
-        directory: 'DOCUMENTS',
-        recursive: true
-      });
-      toast(successMsg || `✅ Saved to Documents/${filename}`);
-      // Immediately offer to open/share the file — this is the reliable way
-      // to actually get to it, since some file manager apps (e.g. Files by
-      // Google's category view) don't index plain file writes right away.
-      if (window.Capacitor.Plugins.Share) {
-        try {
-          const uriResult = await window.Capacitor.Plugins.Filesystem.getUri({ path: filename, directory: 'DOCUMENTS' });
-          await window.Capacitor.Plugins.Share.share({
-            title: filename,
-            url: uriResult.uri,
-            dialogTitle: `Open or share ${filename}`
-          });
-        } catch (shareErr) {
-          // Non-fatal — the file is still saved even if the share sheet fails to open
-          console.warn('Share sheet failed', shareErr);
-        }
-      }
-      return true;
+      base64Data = await blobToBase64(blob);
     } catch (e) {
       toast(`⚠️ Save failed: ${(e && e.message) || e}`);
       return false;
     }
+    // 1) Preferred: public Documents folder (visible in the Files app).
+    // 2) Fallback: app cache (always writable on every Android version) —
+    //    the share sheet then lets the user open the file or save it anywhere.
+    let dir = 'DOCUMENTS';
+    try {
+      await FS.writeFile({ path: filename, data: base64Data, directory: 'DOCUMENTS', recursive: true });
+      toast(successMsg || `✅ Saved to Documents/${filename}`);
+    } catch (docErr) {
+      console.warn('Documents write failed, falling back to cache', docErr);
+      dir = 'CACHE';
+      try {
+        await FS.writeFile({ path: filename, data: base64Data, directory: 'CACHE', recursive: true });
+      } catch (cacheErr) {
+        toast(`⚠️ Save failed: ${(cacheErr && cacheErr.message) || cacheErr}`);
+        return false;
+      }
+    }
+    // Offer to open/share the file — the most reliable way to actually reach it.
+    if (SH) {
+      try {
+        const uriResult = await FS.getUri({ path: filename, directory: dir });
+        await SH.share({ title: filename, url: uriResult.uri, dialogTitle: `Open or share ${filename}` });
+      } catch (shareErr) {
+        // User closing the share sheet also lands here — not an error.
+        console.warn('Share sheet closed/failed', shareErr);
+      }
+    } else if (dir === 'CACHE') {
+      toast('⚠️ Could not save to Documents and Share is unavailable — rebuild the app with: npm run cap:sync');
+      return false;
+    }
+    return true;
   }
   // Web / PWA fallback — normal browser download
   try {
@@ -7515,14 +7534,26 @@ function installApp() {
   }
 }
 
-if ('serviceWorker' in navigator) {
+// Service worker: website/PWA only. Inside the Android app (Capacitor) every
+// file is already packaged in the APK, and a cache-first service worker would
+// keep serving OLD copies of app.js after an app update — so remove it there.
+(function () {
+  if (!('serviceWorker' in navigator)) return;
+  const inApp = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())
+    || (location.hostname === 'localhost' && !location.port);
+  if (inApp) {
+    navigator.serviceWorker.getRegistrations()
+      .then(rs => rs.forEach(r => r.unregister())).catch(() => {});
+    if (window.caches) caches.keys().then(ks => ks.forEach(k => caches.delete(k))).catch(() => {});
+    return;
+  }
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').then(reg => {
       // Check for SW updates every time app loads
       reg.update();
     }).catch(() => {});
   });
-}
+})();
 
 // ================================================================
 // WEATHER — Open-Meteo API (location from FARM_SETTINGS)
