@@ -1,0 +1,4 @@
+android/.gradle/
+android/app/build/
+node_modules/
+www/

@@ -82,6 +82,7 @@ function normalizeStateShape(data) {
   if(typeof next.mandiOverrides !== 'object' || Array.isArray(next.mandiOverrides) || !next.mandiOverrides) next.mandiOverrides = {};
   if(!next.harvestSacSeq || typeof next.harvestSacSeq !== 'object') next.harvestSacSeq = {prefixA:'ABCD', prefixB:'ABCD', nextNo:1};
   if(!next.dataMeta || typeof next.dataMeta !== 'object' || Array.isArray(next.dataMeta)) next.dataMeta = {};
+  if(!next.grainRates || typeof next.grainRates !== 'object' || Array.isArray(next.grainRates)) next.grainRates = {};
   return next;
 }
 
@@ -167,31 +168,46 @@ async function initStateStorage() {
   if(_afmStorageProblem) setTimeout(() => toast('Warning: '+_afmStorageProblem), 400);
 }
 
+async function _afmWriteNow() {
+  try {
+    if(_afmStorageReady) {
+      await afmDbSet(AFM_STATE_ID, S);
+    } else {
+      localStorage.setItem(AFM_STORAGE_KEY, JSON.stringify(S));
+    }
+    updateStorageStatusUI();
+  } catch(e) {
+    try {
+      localStorage.setItem(AFM_STORAGE_KEY, JSON.stringify(S));
+    } catch(_) {
+      if(e.name==='QuotaExceededError'||e.name==='NS_ERROR_DOM_QUOTA_REACHED') {
+        toast('Storage full - data not saved. Export your data to avoid loss.');
+      } else {
+        toast('Save failed: '+e.message);
+      }
+    }
+  }
+}
+
+let _afmSavePending = false;
 save = function saveIndexedDbBackedState() {
   S = normalizeStateShape(S);
   S.dataMeta.lastSavedAt = new Date().toISOString();
+  if(typeof _cycleMatchCache !== 'undefined') _cycleMatchCache.clear();
+  _afmSavePending = true;
   clearTimeout(_afmSaveTimer);
-  _afmSaveTimer = setTimeout(async () => {
-    try {
-      if(_afmStorageReady) {
-        await afmDbSet(AFM_STATE_ID, S);
-      } else {
-        localStorage.setItem(AFM_STORAGE_KEY, JSON.stringify(S));
-      }
-      updateStorageStatusUI();
-    } catch(e) {
-      try {
-        localStorage.setItem(AFM_STORAGE_KEY, JSON.stringify(S));
-      } catch(_) {
-        if(e.name==='QuotaExceededError'||e.name==='NS_ERROR_DOM_QUOTA_REACHED') {
-          toast('Storage full - data not saved. Export your data to avoid loss.');
-        } else {
-          toast('Save failed: '+e.message);
-        }
-      }
-    }
-  }, 120);
+  _afmSaveTimer = setTimeout(() => { _afmSavePending = false; _afmWriteNow(); }, 120);
 };
+
+// Flush a pending debounced save the moment the app is hidden or closed, so the last entry is never lost
+function _afmFlushPendingSave() {
+  if(!_afmSavePending) return;
+  clearTimeout(_afmSaveTimer);
+  _afmSavePending = false;
+  _afmWriteNow();
+}
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') _afmFlushPendingSave(); });
+window.addEventListener('pagehide', _afmFlushPendingSave);
 
 function setLastBackupDate(iso) {
   S = normalizeStateShape(S);
@@ -281,7 +297,7 @@ function exportData() {
 
     const json = JSON.stringify(backup, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
-    const date = new Date().toISOString().split('T')[0];
+    const date = todayStr();
     const geoCount = geoMeasureSaved.length;
     saveFileToDevice(blob, `afm-backup-${date}.json`, '✅ Backup saved — farm data + ' + geoCount + ' GeoMeasure plot' + (geoCount!==1?'s':''));
   } catch(e) {
@@ -342,6 +358,7 @@ function importData() {
         // Re-run migration so old backup data is normalized into current schema
         S.singleEntryLedgerV1 = false; // allow migration to re-check for un-migrated entries
         migrateAuxiliaryLogsToLedger();
+        runAfmMigrations();
 
         // Normalize crop names to canonical list
         if(typeof afmInstallCropDefaults === 'function') afmInstallCropDefaults();
@@ -415,7 +432,7 @@ function runDataIntegrityCheck() {
 
 // --- Shared helper: build flat activity rows for current ledger filter ---
 function _ledgerRows() {
-  const acts = [...S.activities].sort((a,b) => b.date.localeCompare(a.date));
+  const acts = S.activities.filter(a => a.type !== 'Harvest').sort((a,b) => b.date.localeCompare(a.date));
   const filtered = (typeof ledgerFilter !== 'undefined' && ledgerFilter !== 'all')
     ? acts.filter(a => a.type.toLowerCase().includes(ledgerFilter))
     : acts;
@@ -489,7 +506,7 @@ function exportLedgerExcel() {
   const ws2 = XLSX.utils.json_to_sheet(summaryRows);
   ws2['!cols'] = [{wch:28},{wch:20}];
   XLSX.utils.book_append_sheet(wb, ws2, 'Summary');
-  const date = new Date().toISOString().split('T')[0];
+  const date = todayStr();
   const wbout = XLSX.write(wb, {bookType:'xlsx', type:'array'});
   const blob = new Blob([wbout], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   saveFileToDevice(blob, `afm-ledger-${date}.xlsx`);
@@ -502,7 +519,7 @@ function exportLedgerPDF() {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
   const partnerName = (S.partners[0]?.name)||'Partner';
-  const date = new Date().toISOString().split('T')[0];
+  const date = todayStr();
   // Header
   doc.setFillColor(26,58,26);
   doc.rect(0, 0, 297, 18, 'F');
@@ -570,7 +587,7 @@ async function exportLedgerJPEG() {
   toast('📸 Capturing ledger…');
   try {
     const canvas = await html2canvas(el, { backgroundColor:'#f7fbf5', scale:2, useCORS:true, logging:false });
-    const date = new Date().toISOString().split('T')[0];
+    const date = todayStr();
     canvas.toBlob(blob => {
       if(blob) saveFileToDevice(blob, `afm-ledger-${date}.jpg`);
       else toast('⚠️ JPEG export failed');
@@ -623,7 +640,7 @@ function _settlementYieldRows() {
   const partnerName = (S.partners[0]?.name)||'Partner';
   const rows = [];
   (S.harvestDist || []).slice().sort((a,b) => b.date.localeCompare(a.date)).forEach(d => {
-    const op = d.ownerPct || 50;
+    const op = pctVal(d.ownerPct, 50);
     const my = d.mainYield || {};
     // Main yield row
     let balImpact = 0;
@@ -713,7 +730,7 @@ function exportSettlementExcel() {
   ws4['!cols'] = [{wch:24},{wch:24}];
   XLSX.utils.book_append_sheet(wb, ws4, 'Balance Summary');
 
-  const date = new Date().toISOString().split('T')[0];
+  const date = todayStr();
   const wbout = XLSX.write(wb, {bookType:'xlsx', type:'array'});
   const blob = new Blob([wbout], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   saveFileToDevice(blob, `afm-settlement-${date}.xlsx`);
@@ -724,7 +741,7 @@ function exportSettlementPDF() {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation:'portrait', unit:'mm', format:'a4' });
   const partnerName = (S.partners[0]?.name)||'Partner';
-  const date = new Date().toISOString().split('T')[0];
+  const date = todayStr();
   const balance = calcPartnerBalance();
   const absBalance = Math.abs(balance);
   const balDir = balance>0?`${partnerName} owes you Rs ${Math.round(absBalance).toLocaleString()}`:balance<0?`You owe ${partnerName} Rs ${Math.round(absBalance).toLocaleString()}`:'Fully Settled ✅';
@@ -831,7 +848,7 @@ async function exportSettlementJPEG() {
   toast('📸 Capturing settlement…');
   try {
     const canvas = await html2canvas(el, { backgroundColor:'#f7fbf5', scale:2, useCORS:true, logging:false });
-    const date = new Date().toISOString().split('T')[0];
+    const date = todayStr();
     canvas.toBlob(blob => {
       if(blob) saveFileToDevice(blob, `afm-settlement-${date}.jpg`);
       else toast('⚠️ JPEG export failed');
@@ -861,7 +878,7 @@ function showPage(p) {
   if(pg) pg.classList.add('active');
   const navParent = {
     ledger:'operations', cycles:'operations', tasks:'operations', plans:'operations',
-    tracker:'operations', 'harvest-register':'operations', inventory:'admin',
+    tracker:'operations', 'harvest-register':'operations', 'harvest-ledger':'operations', inventory:'admin',
     analytics:'intelligence', weather:'intelligence', market:'intelligence',
     engine:'intelligence', 'crop-calendar':'intelligence', 'wx-action-log':'intelligence',
     cashflow:'finance', receivables:'finance', liab:'finance', settlement:'finance',
@@ -901,6 +918,7 @@ function showPage(p) {
   if(p==='receivables') renderReceivables();
   if(p==='settlement') renderSettlementPage();
   if(p==='harvest-register') renderHarvestRegister();
+  if(p==='harvest-ledger') renderHarvestLedger();
   if(p==='weather') fetchWeather(false);
   if(p==='datasync') { /* static page, no render needed */ }
   if(p==='settings') { if(typeof FARM_SETTINGS !== 'undefined') FARM_SETTINGS.renderSettingsPage(); }
@@ -1122,7 +1140,7 @@ function renderAdminHub() {
 function renderDashboardOps() {
   const el = document.getElementById('dash-today-ops');
   if(!el) return;
-  const today = new Date().toISOString().slice(0,10);
+  const today = todayStr();
   const items = [];
   const fieldText = value => Array.isArray(value) ? value.join(', ') : (value || '');
 
@@ -1197,11 +1215,17 @@ function shareAmount(a, side) {
   if(side === 'owner') {
     if(a?.laborPartnerOnly) return 0;
     if(a?.laborOwnerOnly) return amount;
-    return Math.round(amount * pctVal(a?.ownerPct, 50) / 100);
+  } else {
+    if(a?.laborOwnerOnly) return 0;
+    if(a?.laborPartnerOnly) return amount;
   }
-  if(a?.laborOwnerOnly) return 0;
-  if(a?.laborPartnerOnly) return amount;
-  return Math.round(amount * pctVal(a?.partnerPct, 100 - pctVal(a?.ownerPct, 50)) / 100);
+  const op = pctVal(a?.ownerPct, 50);
+  const pp = pctVal(a?.partnerPct, 100 - op);
+  const ownerPart = Math.round(amount * op / 100);
+  if(side === 'owner') return ownerPart;
+  // When the two percentages cover 100%, partner takes the remainder so owner + partner always equals the total
+  if(Math.abs(op + pp - 100) < 0.0001) return Math.round(amount) - ownerPart;
+  return Math.round(amount * pp / 100);
 }
 
 function farmFinancialSummary(activities) {
@@ -1273,7 +1297,7 @@ function activityMatchesCycleDate(a, cycle) {
   const d = dateValue(a?.date);
   if(!d) return true;
   const start = dateValue(cycle.start);
-  const end = dateValue(cycle.harvest);
+  const end = Math.max(dateValue(cycle.harvest) || 0, dateValue(cycle.harvestLast) || 0) || null;
   const grace = 45 * 86400000;
   if(start && d < start - grace) return false;
   if(end && d > end + grace) return false;
@@ -1288,7 +1312,20 @@ function cycleMatchesActivity(cycle, a, requireDate) {
   return true;
 }
 
+const _cycleMatchCache = new Map();
 function findCycleForActivity(a) {
+  if(!a) return null;
+  if(a.id) {
+    const sig = [a.cycleId||'', a.crop||'', (a.fields||[]).join('|'), a.date||''].join('~');
+    const hit = _cycleMatchCache.get(a.id);
+    if(hit && hit.sig === sig) return hit.cycleId ? ((S.cycles||[]).find(c => c.id === hit.cycleId) || null) : null;
+    const found = _findCycleForActivityUncached(a);
+    _cycleMatchCache.set(a.id, {sig, cycleId: found ? found.id : ''});
+    return found;
+  }
+  return _findCycleForActivityUncached(a);
+}
+function _findCycleForActivityUncached(a) {
   if(!a) return null;
   if(a.cycleId) {
     const explicit = (S.cycles||[]).find(c => c.id === a.cycleId);
@@ -1401,12 +1438,41 @@ function syncCycleFromActivity(a) {
     if(['planned','land_prep'].includes(cycle.status)) cycle.status = 'sowed';
   }
   if(a.type === 'Harvest') {
-    if(a.date && (!cycle.harvest || a.date > cycle.harvest)) cycle.harvest = a.date;
-    if(STATUS_ORDER.indexOf(cycle.status) < STATUS_ORDER.indexOf('harvesting')) cycle.status = 'harvesting';
+    // Planned harvest date (cycle.harvest) is left alone; actual harvest span is tracked separately
+    if(a.date && (!cycle.harvestFirst || a.date < cycle.harvestFirst)) cycle.harvestFirst = a.date;
+    if(a.date && (!cycle.harvestLast || a.date > cycle.harvestLast)) cycle.harvestLast = a.date;
+    if(STATUS_ORDER.indexOf(cycle.status) < STATUS_ORDER.indexOf('harvesting')) {
+      cycle._statusBeforeHarvest = cycle.status;
+      cycle.autoHarvesting = true;
+      cycle.status = 'harvesting';
+    }
   }
 }
 
+// Recompute actual harvest span / auto status from the activities that really exist (call after deletes)
+function refreshCycleHarvestState() {
+  (S.cycles || []).forEach(c => {
+    const dates = (S.activities || []).filter(a => a.type === 'Harvest' && activityBelongsToCycle(a, c) && a.date).map(a => a.date).sort();
+    c.harvestFirst = dates[0] || '';
+    c.harvestLast = dates[dates.length - 1] || '';
+    if(c.autoHarvesting && c.status !== 'harvesting') c.autoHarvesting = false;
+    if(!dates.length && c.autoHarvesting) {
+      c.status = c._statusBeforeHarvest || 'sowed';
+      c.autoHarvesting = false;
+      delete c._statusBeforeHarvest;
+    }
+  });
+}
+
+// Owner share % agreed for a cycle (defaults to 50/50)
+function arrangementOwnerPct(cycleId, fields, crop, date) {
+  const cyc = cycleId ? (S.cycles || []).find(c => c.id === cycleId) : findCycleForActivity({fields, crop, date});
+  const v = Number(cyc?.ownerPct);
+  return Number.isFinite(v) && v >= 0 && v <= 100 ? v : 50;
+}
+
 function renderLedgerDerivedViewsIfActive() {
+  if(document.getElementById('page-harvest-ledger')?.classList.contains('active')) renderHarvestLedger();
   if(document.getElementById('page-cycle-cost-log')?.classList.contains('active')) renderCycleCostLog();
   if(document.getElementById('page-wx-action-log')?.classList.contains('active')) renderWxActionLog();
   if(document.getElementById('page-cycle-analytics')?.classList.contains('active')) renderCycleAnalyticsPage();
@@ -1448,6 +1514,35 @@ function hasSimilarLedgerActivity(type, date, amount, crop, fields, noteNeedle) 
   });
 }
 
+// One-time data repairs. Each runs once per device/backup and is recorded in S.dataMeta.migrations.
+function runAfmMigrations() {
+  if(!S.dataMeta || typeof S.dataMeta !== 'object') S.dataMeta = {};
+  const m = S.dataMeta.migrations = S.dataMeta.migrations || {};
+  let changed = false;
+  if(!m.sacEntitlementV2) {
+    // Yield entitlement now follows the cycle arrangement (50/50 by default); who physically holds the grain is custody, not ownership.
+    const fix = (l, up) => {
+      const inferred = findCycleForActivity({fields:l.fields, crop:l.crop, date:l.date});
+      l.cycleAuto = !l.cycleId || !!(inferred && inferred.id === l.cycleId);
+      if(l.cycleAuto) l.cycleId = '';
+      up(l);
+    };
+    (S.harvestSacLogs || []).forEach(l => fix(l, upsertHarvestActivityForSac));
+    (S.cottonPickings || []).forEach(l => fix(l, upsertHarvestActivityForCotton));
+    m.sacEntitlementV2 = true; changed = true;
+  }
+  if(!m.tubewellPaidByV1) {
+    // Tubewell costs had no payer, so they never reached the partner balance
+    (S.activities || []).forEach(a => { if(a.source === 'tubewellLog' && !a.paidBy) a.paidBy = 'owner'; });
+    m.tubewellPaidByV1 = true; changed = true;
+  }
+  if(!m.harvestSpanV1) {
+    refreshCycleHarvestState();
+    m.harvestSpanV1 = true; changed = true;
+  }
+  if(changed) save();
+}
+
 function migrateAuxiliaryLogsToLedger() {
   if(S.singleEntryLedgerV1) return;
   let changed = false;
@@ -1466,7 +1561,7 @@ function migrateAuxiliaryLogsToLedger() {
       cycleId: cycle?.id || '',
       amount: Number(l.amount)||0,
       unit: 'Rs',
-      date: l.date || new Date().toISOString().split('T')[0],
+      date: l.date || todayStr(),
       note,
       ownerPct: 50,
       partnerPct: 50,
@@ -1490,7 +1585,7 @@ function migrateAuxiliaryLogsToLedger() {
       crop: l.crop || '',
       amount: Number(l.cost)||0,
       unit: 'Rs',
-      date: l.date || new Date().toISOString().split('T')[0],
+      date: l.date || todayStr(),
       note: l.action || l.actionType || l.trigger || '',
       ownerPct: 50,
       partnerPct: 50,
@@ -1641,6 +1736,128 @@ function renderDash() {
 
 
 // ================================================================
+// GRAIN STOCK + CUSTODY (who holds the harvested grain)
+// ================================================================
+const GRAIN_HELD_OWNER = ['Owner/Home','Send Home Pending'];
+
+// Split one Harvest entry (in Maund) into where the grain is now
+function grainBucket(a) {
+  const total = Number(a.amount) || 0;
+  const sold = Math.min(total, Number(a.soldQty) || 0);
+  const rest = total - sold;
+  const al = a.allocation || 'Unassigned';
+  const out = {total, sold, ownerHeld:0, partnerHeld:0, stored:0, unassigned:0};
+  if(GRAIN_HELD_OWNER.includes(al)) out.ownerHeld = rest;
+  else if(al === 'Partner') out.partnerHeld = rest;
+  else if(al === 'Store') out.stored = rest;
+  else out.unassigned = rest;
+  return out;
+}
+
+// One row per crop cycle (or per crop when there is no cycle)
+function grainStockRows() {
+  const map = {};
+  (S.activities || []).filter(a => a.type === 'Harvest' && a.unit === 'Maund' && Number(a.amount) > 0).forEach(a => {
+    const cyc = findCycleForActivity(a);
+    const key = cyc ? 'c:' + cyc.id : 'k:' + (a.crop || 'Unknown');
+    if(!map[key]) map[key] = {
+      key, cycle: cyc || null, crop: cyc ? cyc.crop : (a.crop || 'Unknown'),
+      label: cyc ? `${cyc.emoji || ''} ${cyc.crop} - ${(cyc.fields || []).join('+')}`.trim() : (a.crop || 'Unknown'),
+      total:0, sold:0, ownerHeld:0, partnerHeld:0, stored:0, unassigned:0,
+      ownerPct: cyc ? arrangementOwnerPct(cyc.id) : 50,
+    };
+    const b = grainBucket(a);
+    ['total','sold','ownerHeld','partnerHeld','stored','unassigned'].forEach(k => { map[key][k] += b[k]; });
+  });
+  return Object.values(map).sort((x, y) => y.total - x.total);
+}
+
+function grainRateFor(row) {
+  const manual = Number(S.grainRates && S.grainRates[row.key]);
+  if(manual > 0) return {rate: manual, src: 'set by you'};
+  if(row.cycle && row.sold > 0) {
+    const rev = getCycleProfitability(row.cycle).rev;
+    if(rev > 0) return {rate: Math.round(rev / row.sold), src: 'average sale rate'};
+  }
+  return {rate: 0, src: 'none'};
+}
+
+// Grain that one side holds beyond its entitlement, valued in rupees (positive = partner holds more than their share)
+function registerCustodyItems() {
+  const dists = (S.harvestDist || []).filter(d => d.offsetBalance);
+  return grainStockRows().map(r => {
+    const distributed = r.ownerHeld + r.partnerHeld;
+    const partnerEnt = distributed * (100 - r.ownerPct) / 100;
+    const excess = r.partnerHeld - partnerEnt;
+    const rr = grainRateFor(r);
+    const covered = dists.some(d => d.crop === r.crop && (!r.cycle || !(d.fields || []).length || (d.fields || []).some(f => (r.cycle.fields || []).includes(f))));
+    const rawValue = Math.round(excess * rr.rate);
+    return {...r, distributed, partnerEnt, excess, rate: rr.rate, rateSrc: rr.src, covered, rawValue, value: (covered || !rr.rate) ? 0 : rawValue};
+  }).filter(r => r.distributed > 0);
+}
+
+function setGrainRate(keyEnc, v) {
+  if(!S.grainRates) S.grainRates = {};
+  S.grainRates[decodeURIComponent(keyEnc)] = parseFloat(v) || 0;
+  save(); renderSettlementPage(); renderDashIfActive();
+}
+
+function renderSettlementGrain() {
+  const el = document.getElementById('settlement-grain-list');
+  if(!el) return;
+  const items = registerCustodyItems();
+  const pn = esc((S.partners[0]?.name) || 'Partner');
+  if(!items.length) {
+    el.innerHTML = '<div style="text-align:center;padding:12px;font-size:13px;color:var(--g4)">No grain handed over yet. Set a sac allocation (Owner/Home or Partner) in the Harvest Register and it shows here.</div>';
+    return;
+  }
+  el.innerHTML = items.map(r => {
+    const note = r.covered
+      ? '<div style="font-size:11px;color:#856404;margin-top:4px">A Partner Split already covers this crop, so it is not counted a second time.</div>'
+      : (!r.rate ? '<div style="font-size:11px;color:#856404;margin-top:4px">Enter a rate per Maund to include this in the balance.</div>'
+        : (Math.abs(r.value) < 1 ? '<div style="font-size:12px;color:var(--g4);margin-top:4px">Balanced: both sides hold their share.</div>'
+          : r.value > 0 ? `<div style="font-size:12px;color:var(--bl);margin-top:4px">${pn} holds ${round1(r.excess)} Mnd extra = <b>${fmtRs(r.value)}</b> owed to you</div>`
+          : `<div style="font-size:12px;color:var(--rd);margin-top:4px">You hold ${round1(-r.excess)} Mnd extra = <b>${fmtRs(-r.value)}</b> owed to ${pn}</div>`));
+    return `<div class="settlement-item">
+      <div style="font-weight:600;font-size:13px">🌾 ${esc(r.label)}</div>
+      <div style="font-size:11px;color:var(--g4);margin-top:2px">Harvested ${round1(r.total)} Mnd - Sold ${round1(r.sold)} - Stored ${round1(r.stored)} - Unassigned ${round1(r.unassigned)}</div>
+      <div style="font-size:12px;margin-top:4px">You hold <b>${round1(r.ownerHeld)}</b> Mnd - ${pn} holds <b>${round1(r.partnerHeld)}</b> Mnd - ${pn} is entitled to ${round1(r.partnerEnt)} of the ${round1(r.distributed)} handed out (${100 - r.ownerPct}%)</div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:11px;color:var(--g4)">Rate Rs/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${r.rate || ''}" placeholder="0" onchange="setGrainRate('${argEnc(r.key)}', this.value)"><span style="font-size:10px;color:var(--g4)">${r.rate ? r.rateSrc : ''}</span></div>
+      ${note}
+    </div>`;
+  }).join('');
+}
+
+function grainStockPanelHtml(cropFilter) {
+  const rows = grainStockRows().filter(r => cropFilter === 'all' || r.crop === cropFilter);
+  if(!rows.length) return '';
+  const cell = v => `<td style="padding:6px 5px;text-align:right">${v ? round1(v) : '-'}</td>`;
+  return `<div style="font-size:12px;font-weight:700;color:var(--g7);margin:6px 0">📦 Grain Stock (Maund)</div>
+    <div style="overflow-x:auto;border:1px solid var(--g2);border-radius:10px;margin-bottom:10px">
+    <table style="width:100%;border-collapse:collapse;font-size:11px">
+      <thead><tr style="background:var(--g1);color:var(--g4)"><th style="padding:6px 8px;text-align:left">Crop / Cycle</th><th style="padding:6px 5px;text-align:right">Total</th><th style="padding:6px 5px;text-align:right">Sold</th><th style="padding:6px 5px;text-align:right">Stored</th><th style="padding:6px 5px;text-align:right">You</th><th style="padding:6px 5px;text-align:right">Partner</th><th style="padding:6px 5px;text-align:right">Open</th></tr></thead>
+      <tbody>${rows.map(r => `<tr style="border-top:1px solid var(--g1)"><td style="padding:6px 8px;font-weight:600">${esc(r.label)}</td>${cell(r.total)}${cell(r.sold)}${cell(r.stored)}${cell(r.ownerHeld)}${cell(r.partnerHeld)}${cell(r.unassigned)}</tr>`).join('')}</tbody>
+    </table></div>
+    <div style="font-size:10px;color:var(--g4);margin-bottom:8px">Open = not yet allocated to You, Partner, Store or Sale. Allocate sacs in the register to close the gap.</div>`;
+}
+
+function hdPrefillFromRegister() {
+  const crop = document.getElementById('hd-crop')?.value || '';
+  const fields = [...(document.getElementById('hd-fields')?.selectedOptions || [])].map(o => o.value);
+  let own = 0, par = 0;
+  (S.activities || []).filter(a => a.type === 'Harvest' && a.unit === 'Maund' && (!crop || a.crop === crop) && (!fields.length || (a.fields || []).some(f => fields.includes(f)))).forEach(a => {
+    const b = grainBucket(a); own += b.ownerHeld; par += b.partnerHeld;
+  });
+  if(!own && !par) { toast('No allocated sacs found for this crop/field in the register'); return; }
+  document.getElementById('hd-unit').value = 'Maund';
+  document.getElementById('hd-total').value = Math.round((own + par) * 100) / 100;
+  document.getElementById('hd-owner').value = Math.round(own * 100) / 100;
+  document.getElementById('hd-partner').value = Math.round(par * 100) / 100;
+  hdCalcShares();
+  toast('Filled from the Harvest Register (grain handed out only)');
+}
+
+// ================================================================
 // PARTNER BALANCE ENGINE
 // ================================================================
 // Returns positive = partner owes owner; negative = owner owes partner
@@ -1663,7 +1880,7 @@ function calcPartnerBalance() {
   // Apply yield distribution imbalances
   (S.harvestDist || []).forEach(d => {
     if(!d.offsetBalance) return;
-    const op = d.ownerPct || 50;
+    const op = pctVal(d.ownerPct, 50);
     // Main yield
     if(d.mainYield && d.mainYield.total > 0 && d.mainYield.agreedPrice > 0 && !d.mainYield.priceDisputed) {
       const ownerEntitled = d.mainYield.total * op / 100;
@@ -1680,6 +1897,8 @@ function calcPartnerBalance() {
       }
     });
   });
+  // Grain physically held beyond entitlement, taken straight from the Harvest Register
+  registerCustodyItems().forEach(r => { balance += r.value; });
   // Apply recorded settlements
   (S.settlements || []).forEach(s => {
     if(s.from === 'partner') balance -= s.amount; // partner paid owner, reduces debt
@@ -1744,6 +1963,8 @@ function renderSettlementPage() {
     }
   }
 
+  renderSettlementGrain();
+
   // Yield Distributions
   const yieldEl = document.getElementById('settlement-yield-list');
   if(yieldEl) {
@@ -1752,7 +1973,7 @@ function renderSettlementPage() {
       yieldEl.innerHTML = '<div style="text-align:center;padding:12px;font-size:13px;color:var(--g4)">No yield distributions logged yet.</div>';
     } else {
       yieldEl.innerHTML = dists.map(d => {
-        const op = d.ownerPct || 50;
+        const op = pctVal(d.ownerPct, 50);
         const my = d.mainYield || {};
         let balImpact = 0;
         let balLine = '';
@@ -1822,7 +2043,7 @@ function openSettlementModal(id) {
     </div>
     <div class="frow">
       <div class="fg"><label class="fl">Amount (Rs)</label><input class="fi" type="number" id="sett-amount" value="${s?.amount||''}" placeholder="${Math.abs(balance)||'0'}"></div>
-      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="sett-date" value="${s?.date||new Date().toISOString().split('T')[0]}"></div>
+      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="sett-date" value="${s?.date||todayStr()}"></div>
     </div>
     <div class="fg"><label class="fl">Note</label><input class="fi" id="sett-note" value="${esc(s?.note||'')}" placeholder="Cash / Transfer / Partial..."></div>
     <button class="btn-p mt8" onclick="saveSettlement()">💾 ${id?'Update':'Save Payment'}</button>
@@ -1837,7 +2058,7 @@ function saveSettlement() {
     id: _editSettId || uid(),
     from: document.getElementById('sett-from').value,
     amount,
-    date: document.getElementById('sett-date').value || new Date().toISOString().split('T')[0],
+    date: document.getElementById('sett-date').value || todayStr(),
     note: document.getElementById('sett-note').value.trim()
   };
   if(!S.settlements) S.settlements = [];
@@ -1861,7 +2082,7 @@ let _hdBpCount = 0;
 function openHarvestDistModal() {
   _hdBpCount = 0;
   const partnerName = (S.partners[0]?.name)||'Partner';
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayStr();
   const cropOpts = S.crops.map(c=>`<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
   const fieldOpts = S.fields.map(f=>`<option value="${esc(f.name)}">${esc(f.name)}</option>`).join('');
   document.getElementById('generic-modal-title').textContent = '🌾 Log Yield Distribution';
@@ -1871,6 +2092,7 @@ function openHarvestDistModal() {
       <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="hd-date" value="${today}"></div>
     </div>
     <div class="fg"><label class="fl">Field(s)</label><select class="fsel" id="hd-fields" multiple style="height:72px">${fieldOpts}</select></div>
+    <button class="btn-s" style="width:100%;margin:0 0 6px" onclick="hdPrefillFromRegister()">⬇ Fill from Harvest Register</button>
     <div style="background:var(--gp);border-radius:9px;padding:12px;margin:10px 0 4px">
       <div style="font-weight:700;font-size:13px;color:var(--gm);margin-bottom:8px">📦 Main Yield</div>
       <div class="frow">
@@ -1983,7 +2205,7 @@ function saveHarvestDist() {
   }
   const rec = {
     id: uid(),
-    date: document.getElementById('hd-date').value||new Date().toISOString().split('T')[0],
+    date: document.getElementById('hd-date').value||todayStr(),
     crop: document.getElementById('hd-crop').value,
     fields,
     ownerPct: 50,
@@ -2191,7 +2413,7 @@ function renderHarvestRegister() {
 function openHarvestLogModal(id) {
   _editHarvestLogId = id || null;
   const l = id ? (S.harvestLogs||[]).find(x=>x.id===id) : null;
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayStr();
   const cropDefault = l?.crop || (S.crops?.[0]?.name || 'Cotton');
   const modeDefault = l?.mode || harvestDefaultMode(cropDefault);
   const cropOpts = (S.crops||[]).map(c=>`<option value="${esc(c.name)}" ${cropDefault===c.name?'selected':''}>${esc(c.name)}</option>`).join('');
@@ -2267,7 +2489,7 @@ function saveHarvestLog() {
   if(!fields.length) { toast('Select at least one field'); return; }
   const rec = {
     id: _editHarvestLogId || uid(),
-    date: document.getElementById('hr-date').value || new Date().toISOString().split('T')[0],
+    date: document.getElementById('hr-date').value || todayStr(),
     crop: document.getElementById('hr-crop').value,
     fields,
     mode: document.getElementById('hr-mode').value,
@@ -2364,72 +2586,48 @@ function renderHarvestAnalytics() {
   const el = document.getElementById('hr-analytics-body');
   if(!el) return;
 
-  const allLogs  = [...(S.harvestLogs||[]), ...(S.harvestSacLogs||[])];
-  const sacLogs  = S.harvestSacLogs || [];
+  // Single source of truth: Harvest entries in the activity ledger (sac register, cotton picking and manual entries).
+  // Legacy "Other Logs" are movement/labour records (transport, storage...) and would double-count the same grain, so they are not yield.
+  const yieldActs = (S.activities||[]).filter(a => a.type === 'Harvest' && a.unit === 'Maund' && Number(a.amount) > 0);
+  const allLogs = yieldActs;
 
-  if(!allLogs.length && !sacLogs.length) {
+  if(!yieldActs.length) {
     el.innerHTML = '<div style="text-align:center;padding:36px 16px;color:var(--g4)"><div style="font-size:36px">📊</div><div style="font-size:13px;margin-top:8px">Log harvest entries first to see analytics.</div></div>';
     return;
   }
 
-  // ── Yield by Crop ──────────────────────────────────────────────
   const byCrop = {};
-  const byCropSacs = {};
   const byField = {};
-
-  // From harvestLogs (Other Logs tab entries)
-  allLogs.forEach(l => {
-    const kg   = harvestTotalKg(l);
-    const mnd  = kg/40;
-    const sacs = harvestSacCount(l);
-    const crop = l.crop || 'Unknown';
+  yieldActs.forEach(a => {
+    const mnd = Number(a.amount) || 0;
+    const crop = a.crop || 'Unknown';
     byCrop[crop] = (byCrop[crop]||0) + mnd;
-    byCropSacs[crop] = (byCropSacs[crop]||0) + sacs;
-    (l.fields||[]).forEach(fn => {
+    const fns = a.fields || [];
+    const acresList = fns.map(fn => (S.fields.find(x => x.name === fn) || {}).acres || 0);
+    const totAcres = acresList.reduce((t, v) => t + v, 0);
+    fns.forEach((fn, i) => {
+      const w = totAcres > 0 ? acresList[i] / totAcres : 1 / fns.length;   // multi-field entries are split by acreage
       if(!byField[fn]) byField[fn] = {};
-      byField[fn][crop] = (byField[fn][crop]||0) + mnd;
+      byField[fn][crop] = (byField[fn][crop]||0) + mnd * w;
     });
   });
 
-  // From sacLogs (Sac Calculator tab) — these have weightKg per sac
-  sacLogs.forEach(l => {
-    const kg  = (l.weightKg||0) * ((l.sacTo&&l.sacFrom) ? Math.max(1,l.sacTo-l.sacFrom+1) : (l.sacCount||1));
-    const mnd = kg/40;
-    const crop = l.crop || 'Unknown';
-    byCrop[crop] = (byCrop[crop]||0) + mnd;
-  });
-
-  // ── Cycle comparison (target vs actual) ──────────────────────
+  // Cycle target vs actual: uses the same cycle link as the ledger (no date-window guessing)
   const cycleRows = (S.cycles||[]).map(c => {
     const target = parseFloat(c.targetYield)||0;
-    const startD = c.start || '1900-01-01';
-    const endD   = c.harvest || new Date().toISOString().split('T')[0];
-    // Logs within cycle date range on cycle's fields
-    const relevant = (S.harvestLogs||[]).filter(l =>
-      (l.fields||[]).some(fn=>(c.fields||[]).includes(fn)) && l.date>=startD && l.date<=endD
-    );
-    const relevantSacs = sacLogs.filter(l =>
-      (l.fields||[]).some(fn=>(c.fields||[]).includes(fn)) && (l.date||'')>=startD && (l.date||'')<=endD
-    );
-    const actualKg = relevant.reduce((s,l)=>s+harvestTotalKg(l),0)
-      + relevantSacs.reduce((s,l)=>{
-          const sc = (l.sacTo&&l.sacFrom) ? Math.max(1,l.sacTo-l.sacFrom+1) : (l.sacCount||1);
-          return s + (l.weightKg||0)*sc;
-        }, 0);
-    const actual = Math.round(actualKg/40*10)/10;
+    const actual = Math.round(yieldActs.filter(a => activityBelongsToCycle(a, c)).reduce((t, a) => t + (Number(a.amount)||0), 0) * 10) / 10;
     const pct = target>0 && actual>0 ? Math.round((actual-target)/target*100) : null;
-    const acres = (c.fields||[]).reduce((s,fn)=>{const f=S.fields.find(x=>x.name===fn);return s+(f?f.acres:0);},0);
+    const acres = (c.fields||[]).reduce((t,fn)=>{const f=S.fields.find(x=>x.name===fn);return t+(f?f.acres:0);},0);
     return { c, target, actual, pct, acres, yieldPerAcre: acres>0?Math.round(actual/acres*10)/10:0 };
   }).filter(r => r.target>0 || r.actual>0);
 
-  // ── Field yield totals ────────────────────────────────────────
   const fieldRows = Object.entries(byField).map(([fn, crops]) => {
     const f = S.fields.find(x=>x.name===fn);
     const acres = f?.acres || 0;
-    const totalMnd = Object.values(crops).reduce((s,v)=>s+v,0);
+    const totalMnd = Object.values(crops).reduce((t,v)=>t+v,0);
     const mndPerAcre = acres>0 ? Math.round(totalMnd/acres*10)/10 : 0;
     return { fn, crops, totalMnd: Math.round(totalMnd*10)/10, acres, mndPerAcre };
-  }).sort((a,b)=>b.totalMnd-a.totalMnd);
+  }).sort((x,y)=>y.totalMnd-x.totalMnd);
 
   const cropEntries = Object.entries(byCrop).sort((a,b)=>b[1]-a[1]);
   const grandMnd = cropEntries.reduce((s,[,v])=>s+v,0);
@@ -2440,7 +2638,7 @@ function renderHarvestAnalytics() {
       <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Math.round(grandMnd*10)/10}</div><div style="font-size:11px;color:var(--gm);font-weight:600">Total Maund</div></div>
       <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Math.round(grandMnd*40).toLocaleString()}</div><div style="font-size:11px;color:var(--gm);font-weight:600">Kg</div></div>
       <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Object.keys(byCrop).length}</div><div style="font-size:11px;color:var(--gm);font-weight:600">Crops</div></div>
-      <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${allLogs.length}</div><div style="font-size:11px;color:var(--gm);font-weight:600">Log Entries</div></div>
+      <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${allLogs.length}</div><div style="font-size:11px;color:var(--gm);font-weight:600">Yield Entries</div></div>
     </div>
 
     <!-- Yield by Crop -->
@@ -2525,8 +2723,13 @@ function harvestEnsureStorage() {
   if(!S.cottonPickerPayments) S.cottonPickerPayments = [];
 }
 
+function localDateStr(d) {
+  d = d instanceof Date ? d : new Date(d);
+  if(isNaN(d)) return '';
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
 function todayStr() {
-  return new Date().toISOString().split('T')[0];
+  return localDateStr(new Date());
 }
 
 function cleanSacPart(value, fallback) {
@@ -2628,7 +2831,7 @@ function filterByHarvestSelectors(rows) {
 }
 
 function setHarvestTabButtons() {
-  ['sacs','cotton','legacy','analytics'].forEach(t => {
+  ['sacs','totals','cotton','legacy','analytics'].forEach(t => {
     const el = document.getElementById('hr-tab-' + t);
     if(el) el.classList.toggle('active', harvestRegisterTab === t);
   });
@@ -2637,6 +2840,175 @@ function setHarvestTabButtons() {
 function setHarvestRegisterTab(tab) {
   harvestRegisterTab = tab || 'sacs';
   renderHarvestRegister();
+}
+
+
+// ================================================================
+// HARVEST TOTALS (per crop / per sac code series / field / allocation)
+// ================================================================
+let harvestTotalsGroup = 'crop';
+function setHarvestTotalsGroup(g) { harvestTotalsGroup = g; renderHarvestTotals(); }
+
+function renderHarvestTotals() {
+  const listEl = document.getElementById('hr-list');
+  const summaryEl = document.getElementById('hr-summary');
+  const seqEl = document.getElementById('hr-seq-strip');
+  if(!listEl) return;
+  const sacs = filterByHarvestSelectors(S.harvestSacLogs || []);
+  const cotton = filterByHarvestSelectors(S.cottonPickings || []);
+  const g = harvestTotalsGroup;
+  const rows = {};
+  const add = (key, kg, o) => {
+    const k = key || '(none)';
+    if(!rows[k]) rows[k] = {key:k, sacs:0, sacKg:0, cottonKg:0, kg:0, min:Infinity, max:0, owner:0, partner:0, first:'', last:'', codes:[]};
+    const r = rows[k];
+    r.kg += kg;
+    if(o.sac) {
+      r.sacs++; r.sacKg += kg;
+      r.min = Math.min(r.min, kg); r.max = Math.max(r.max, kg);
+      if(o.code) r.codes.push({no:o.no||0, code:o.code});
+      if(o.allocation === 'Partner') r.partner += kg;
+      else if(o.allocation === 'Owner/Home' || o.allocation === 'Send Home Pending') r.owner += kg;
+    } else r.cottonKg += kg;
+    if(o.date) { if(!r.first || o.date < r.first) r.first = o.date; if(!r.last || o.date > r.last) r.last = o.date; }
+  };
+  sacs.forEach(l => {
+    const kg = Number(l.weightKg) || 0;
+    const o = {sac:true, code:l.seq, no:l.seqNo, allocation:l.allocation, date:l.date};
+    if(g === 'crop') add(l.crop, kg, o);
+    else if(g === 'series') add(`${l.seqPrefixA || '----'}-${l.seqPrefixB || '----'}`, kg, o);
+    else if(g === 'field') (l.fields && l.fields.length ? l.fields : ['(none)']).forEach(f => add(f, kg / (l.fields?.length || 1), o));
+    else add(l.allocation || 'Unassigned', kg, o);
+  });
+  if(g === 'crop' || g === 'field') cotton.forEach(l => {
+    const kg = Number(l.weightKg) || 0;
+    if(g === 'crop') add(l.crop, kg, {date:l.date});
+    else (l.fields && l.fields.length ? l.fields : ['(none)']).forEach(f => add(f, kg / (l.fields?.length || 1), {date:l.date}));
+  });
+  const list = Object.values(rows).sort((a,b) => b.kg - a.kg);
+  const totalKg = list.reduce((s,r) => s + r.kg, 0);
+  const totalSacs = list.reduce((s,r) => s + r.sacs, 0);
+  if(summaryEl) summaryEl.innerHTML = `
+    <div class="hr-stat"><div class="hr-stat-val">${list.length}</div><div class="hr-stat-lbl">Groups</div></div>
+    <div class="hr-stat"><div class="hr-stat-val">${totalSacs}</div><div class="hr-stat-lbl">Sacs</div></div>
+    <div class="hr-stat"><div class="hr-stat-val">${Math.round(totalKg).toLocaleString()}</div><div class="hr-stat-lbl">Kg</div></div>
+    <div class="hr-stat"><div class="hr-stat-val">${round1(kgToMaund(totalKg))}</div><div class="hr-stat-lbl">Maund</div></div>
+    <div class="hr-stat"><div class="hr-stat-val">${totalSacs ? round1(list.reduce((s,r)=>s+r.sacKg,0) / totalSacs) : 0}</div><div class="hr-stat-lbl">Avg Kg / Sac</div></div>`;
+  const tabs = [['crop','Per Crop'],['series','Per Sac Code'],['field','Per Field'],['allocation','Per Allocation']];
+  if(seqEl) seqEl.innerHTML = `<div class="hr-tabs" style="padding-top:0">${tabs.map(([k,l]) => `<button class="hr-tab ${g===k?'active':''}" onclick="setHarvestTotalsGroup('${k}')">${l}</button>`).join('')}</div>`;
+  if(!list.length) {
+    listEl.innerHTML = '<div style="text-align:center;padding:34px 16px;color:var(--g4)">No weights to total yet.</div>';
+    return;
+  }
+  const unitNote = g === 'series' ? 'Sac code series = first two 4-letter parts (e.g. ABCD-WXYZ). Numbers run inside each series.' : (g === 'field' ? 'Weights of entries on several fields are split equally between them.' : '');
+  listEl.innerHTML = (unitNote ? `<div style="font-size:11px;color:var(--g4);margin:0 2px 8px">${unitNote}</div>` : '') + list.map(r => {
+    const pct = totalKg ? Math.round(r.kg / totalKg * 100) : 0;
+    const avg = r.sacs ? round1(r.sacKg / r.sacs) : 0;
+    let range = '';
+    if(g === 'series' && r.codes.length) {
+      const nums = r.codes.map(c => c.no).filter(Boolean).sort((a,b) => a - b);
+      if(nums.length) range = `${sacNoText(nums[0])} to ${sacNoText(nums[nums.length-1])}`;
+    }
+    return `<div class="hr-card">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
+        <div style="min-width:0"><div class="hr-code">${esc(r.key)}</div>
+        <div style="font-size:11px;color:var(--g4);margin-top:2px">${r.first ? fmtDate(r.first) + (r.last !== r.first ? ' to ' + fmtDate(r.last) : '') : ''}${range ? ' - sac ' + range : ''}</div></div>
+        <span class="hr-badge hr-badge-kg">${pct}% of total</span>
+      </div>
+      <div class="hr-card-grid" style="grid-template-columns:repeat(3,1fr)">
+        <div class="hr-mini"><div class="hr-mini-val">${Math.round(r.kg).toLocaleString()} kg</div><div class="hr-mini-lbl">Total Weight</div></div>
+        <div class="hr-mini"><div class="hr-mini-val">${round1(kgToMaund(r.kg))} mnd</div><div class="hr-mini-lbl">Maund</div></div>
+        <div class="hr-mini"><div class="hr-mini-val">${r.sacs}</div><div class="hr-mini-lbl">Sacs</div></div>
+        <div class="hr-mini"><div class="hr-mini-val">${avg || '-'}</div><div class="hr-mini-lbl">Avg Kg/Sac</div></div>
+        <div class="hr-mini"><div class="hr-mini-val">${r.sacs ? round1(r.min) + ' / ' + round1(r.max) : '-'}</div><div class="hr-mini-lbl">Min / Max Sac</div></div>
+        <div class="hr-mini"><div class="hr-mini-val">${r.cottonKg ? round1(r.cottonKg) + ' kg' : '-'}</div><div class="hr-mini-lbl">Cotton Picked</div></div>
+      </div>
+      ${r.sacs ? `<div style="font-size:11px;color:var(--g7);margin-top:6px">Owner/Home ${Math.round(r.owner)} kg - Partner ${Math.round(r.partner)} kg - Other ${Math.round(Math.max(0, r.sacKg - r.owner - r.partner))} kg</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+// ================================================================
+// HARVEST LEDGER (separate from the activity ledger, same underlying data)
+// ================================================================
+function harvestLedgerSource(a) {
+  return a.source === 'harvestSac' || a.source === 'cottonPicking' ? a.source : 'manual';
+}
+
+function renderHarvestLedger() {
+  const feed = document.getElementById('hl-feed');
+  const sumEl = document.getElementById('hl-summary');
+  if(!feed) return;
+  const all = (S.activities || []).filter(a => a.type === 'Harvest');
+  const cropSel = document.getElementById('hl-crop-filter');
+  if(cropSel) {
+    const prev = cropSel.value || 'all';
+    const crops = [...new Set(all.map(a => a.crop).filter(Boolean))].sort();
+    cropSel.innerHTML = '<option value="all">All crops</option>' + crops.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    cropSel.value = crops.includes(prev) ? prev : 'all';
+  }
+  const crop = cropSel?.value || 'all';
+  const src = document.getElementById('hl-source-filter')?.value || 'all';
+  const rows = all.filter(a => (crop === 'all' || a.crop === crop) && (src === 'all' || harvestLedgerSource(a) === src))
+    .sort((x, y) => (y.date || '').localeCompare(x.date || ''));
+  const mnd = a => Number(a.unit === 'Maund' ? a.amount : 0) || 0;
+  const total = rows.reduce((s, a) => s + mnd(a), 0);
+  const ownerM = rows.reduce((s, a) => s + mnd(a) * pctVal(a.ownerPct, 50) / 100, 0);
+  const partnerM = rows.reduce((s, a) => s + mnd(a) * pctVal(a.partnerPct, 100 - pctVal(a.ownerPct, 50)) / 100, 0);
+  const byCrop = {};
+  rows.forEach(a => { const k = a.crop || '(no crop)'; byCrop[k] = (byCrop[k] || 0) + mnd(a); });
+  const partnerName = esc((S.partners && S.partners[0]?.name) || 'Partner');
+  const dists = (S.harvestDist || []).length;
+  if(sumEl) sumEl.innerHTML = `
+    <div class="hr-summary" style="padding:0 0 8px">
+      <div class="hr-stat"><div class="hr-stat-val">${rows.length}</div><div class="hr-stat-lbl">Entries</div></div>
+      <div class="hr-stat"><div class="hr-stat-val">${round1(total)}</div><div class="hr-stat-lbl">Total Maund</div></div>
+      <div class="hr-stat"><div class="hr-stat-val">${Math.round(total * 40).toLocaleString()}</div><div class="hr-stat-lbl">Kg</div></div>
+      <div class="hr-stat"><div class="hr-stat-val">${round1(ownerM)}</div><div class="hr-stat-lbl">Your Share Mnd</div></div>
+      <div class="hr-stat"><div class="hr-stat-val">${round1(partnerM)}</div><div class="hr-stat-lbl">${partnerName} Mnd</div></div>
+      <div class="hr-stat"><div class="hr-stat-val">${dists}</div><div class="hr-stat-lbl">Splits Logged</div></div>
+    </div>
+    ${grainStockPanelHtml(crop)}
+    ${Object.keys(byCrop).length > 1 ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${Object.entries(byCrop).sort((a,b)=>b[1]-a[1]).map(([k,v]) => `<span class="hr-badge hr-badge-kg">${esc(k)}: ${round1(v)} mnd</span>`).join('')}</div>` : ''}`;
+  if(!rows.length) {
+    feed.innerHTML = '<div style="text-align:center;padding:40px 20px;color:var(--g4)"><div style="font-size:40px">🌾</div><div style="font-size:14px;margin-top:8px">No harvest entries. Add sacs in Harvest Register or tap + here.</div></div>';
+    return;
+  }
+  const groups = {};
+  rows.forEach(a => { (groups[a.date] = groups[a.date] || []).push(a); });
+  let html = '';
+  Object.keys(groups).sort((a,b) => b.localeCompare(a)).forEach(date => {
+    const dayTotal = groups[date].reduce((s, a) => s + mnd(a), 0);
+    html += `<div class="day-label">${fmtDate(date)} - ${round1(dayTotal)} Mnd</div>`;
+    groups[date].forEach(a => {
+      const s = harvestLedgerSource(a);
+      const srcBadge = s === 'harvestSac' ? 'Sac register' : s === 'cottonPicking' ? 'Cotton picking' : 'Manual';
+      const oY = Math.round(mnd(a) * pctVal(a.ownerPct, 50)) / 100;
+      const pY = Math.round(mnd(a) * pctVal(a.partnerPct, 100 - pctVal(a.ownerPct, 50))) / 100;
+      const cyc = findCycleForActivity(a);
+      html += `<div class="card-sm" onclick="openHarvestLedgerEntry('${a.id}')">
+        <div class="act-header"><span class="act-badge bh">Harvest</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop ? `<span style="font-size:11px;color:var(--g4)">${esc(a.crop)}</span>` : ''}${cyc ? `<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm)">${esc(cyc.crop)} cycle</span>` : ''}</div>
+        <div class="act-amounts"><span class="act-total yield">${a.amount} ${esc(a.unit || 'Maund')}</span><div class="act-shares"><span class="sc2 so2">You ${oY} Mnd</span><span class="sc2 sp2">Partner ${pY} Mnd</span></div></div>
+        <div style="font-size:11px;color:var(--g4);margin-top:3px">${srcBadge}${a.note ? ' - ' + esc(a.note) : ''}</div>
+      </div>`;
+    });
+  });
+  feed.innerHTML = html;
+}
+
+function openHarvestLedgerEntry(id) {
+  const a = (S.activities || []).find(x => x.id === id);
+  if(!a) return;
+  if(a.source === 'harvestSac' && a.sourceId) { openSacHarvestModal(a.sourceId); return; }
+  if(a.source === 'cottonPicking' && a.sourceId) { openCottonPickingModal(a.sourceId); return; }
+  editAct(id);
+}
+
+// Kg already captured in the sac / cotton registers for the same crop, date and fields
+function yieldRegisterOverlapKg(fields, crop, date) {
+  const f = new Set(fields || []);
+  const same = l => (l.date === date) && (!crop || !l.crop || l.crop === crop) && (!f.size || (l.fields || []).some(x => f.has(x)));
+  return [...(S.harvestSacLogs || []), ...(S.cottonPickings || [])].filter(same).reduce((t, l) => t + (Number(l.weightKg) || 0), 0);
 }
 
 function allocationBadgeClass(allocation) {
@@ -2661,9 +3033,10 @@ function inferCycleId(fields, crop, date, explicitId) {
 
 function upsertHarvestActivityForSac(log) {
   const amount = roundMaund(log.weightKg);
-  const split = allocationSplit(log.allocation);
+  const explicitCycle = log.cycleAuto ? '' : (log.cycleId || '');
+  const cycleId = inferCycleId(log.fields, log.crop, log.date, explicitCycle);
+  const op = arrangementOwnerPct(cycleId, log.fields, log.crop, log.date);
   const ledgerId = log.ledgerActivityId || uid();
-  const cycleId = inferCycleId(log.fields, log.crop, log.date, log.cycleId);
   const act = {
     id: ledgerId,
     type: 'Harvest',
@@ -2674,23 +3047,29 @@ function upsertHarvestActivityForSac(log) {
     unit: 'Maund',
     date: log.date || todayStr(),
     note: `Sac ${log.seq} - ${round1(log.weightKg)} kg - ${log.allocation || 'Unassigned'}${log.destination ? ' - ' + log.destination : ''}`,
-    ownerPct: split.ownerPct,
-    partnerPct: split.partnerPct,
+    ownerPct: op,
+    partnerPct: 100 - op,
+    allocation: log.allocation || 'Unassigned',
+    soldQty: log.allocation === 'Sale' ? amount : 0,
     laborPartnerOnly: false,
     laborOwnerOnly: false,
     source: 'harvestSac',
     sourceId: log.id,
   };
   syncCycleFromActivity(act);
-  if((S.activities || []).some(a => a.id === ledgerId)) S.activities = S.activities.map(a => a.id === ledgerId ? act : a);
+  if((S.activities || []).some(a => a.id === ledgerId)) S.activities = S.activities.map(a => a.id === ledgerId ? {...a, ...act, attachments: a.attachments} : a);
   else S.activities.unshift(act);
   log.ledgerActivityId = ledgerId;
+  log.cycleAuto = !explicitCycle;
   log.cycleId = cycleId;
 }
 
 function upsertHarvestActivityForCotton(log) {
   const ledgerId = log.ledgerActivityId || uid();
-  const cycleId = inferCycleId(log.fields, log.crop, log.date, log.cycleId);
+  const explicitCycle = log.cycleAuto ? '' : (log.cycleId || '');
+  const cycleId = inferCycleId(log.fields, log.crop, log.date, explicitCycle);
+  const cOp = arrangementOwnerPct(cycleId, log.fields, log.crop, log.date);
+  log.cycleAuto = !explicitCycle;
   const act = {
     id: ledgerId,
     type: 'Harvest',
@@ -2701,8 +3080,10 @@ function upsertHarvestActivityForCotton(log) {
     unit: 'Maund',
     date: log.date || todayStr(),
     note: `Cotton picking - ${log.picker || 'Picker'} - ${round1(log.weightKg)} kg`,
-    ownerPct: 50,
-    partnerPct: 50,
+    ownerPct: cOp,
+    partnerPct: 100 - cOp,
+    allocation: 'Unassigned',
+    soldQty: 0,
     laborPartnerOnly: false,
     laborOwnerOnly: false,
     source: 'cottonPicking',
@@ -2751,6 +3132,7 @@ renderHarvestRegister = function() {
   setHarvestTabButtons();
   updateHarvestFilters();
   if(harvestRegisterTab === 'cotton') return renderCottonRegister();
+  if(harvestRegisterTab === 'totals') return renderHarvestTotals();
   if(harvestRegisterTab === 'analytics') {
     const listEl = document.getElementById('hr-list');
     const summaryEl = document.getElementById('hr-summary');
@@ -2772,7 +3154,7 @@ renderHarvestRegister = function() {
     _legacyHarvestRegisterRenderer();
     setHarvestTabButtons();
     const seqEl = document.getElementById('hr-seq-strip');
-    if(seqEl) seqEl.innerHTML = `<div class="hr-seq-strip"><div><div class="hr-seq-code">Other Harvest Logs</div><div class="hr-seq-sub">Legacy crop-neutral logs remain available here.</div></div><button class="btn-p" style="padding:8px 12px;font-size:12px" onclick="openHarvestLogModal()">+ Other Log</button></div>`;
+    if(seqEl) seqEl.innerHTML = `<div class="hr-seq-strip"><div><div class="hr-seq-code">Other Harvest Logs</div><div class="hr-seq-sub">Movement and labour logs only. Yield counts from the Sac and Cotton registers or Add Activity → Harvest.</div></div><button class="btn-p" style="padding:8px 12px;font-size:12px" onclick="openHarvestLogModal()">+ Other Log</button></div>`;
     return;
   }
   renderSacRegister();
@@ -2928,7 +3310,7 @@ function openSacHarvestModal(id) {
       <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="hs-date" value="${l?.date || todayStr()}"></div>
     </div>
     <div class="fg"><label class="fl">Field(s)</label><select class="fsel" id="hs-fields" multiple style="height:76px">${fieldOptions(l?.fields || [])}</select></div>
-    <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="hs-cycle">${cycleOptionsHtml(l?.cycleId || '')}</select></div>
+    <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="hs-cycle">${cycleOptionsHtml(l?.cycleAuto ? '' : (l?.cycleId || ''))}</select></div>
     <div style="background:var(--bll);border-radius:9px;padding:10px 12px;margin-bottom:10px">
       <div style="font-size:12px;font-weight:800;color:var(--bl);margin-bottom:7px">Sac sequence</div>
       <div class="frow">
@@ -2995,6 +3377,7 @@ function saveSacHarvest(addAnother) {
     crop,
     fields,
     cycleId: document.getElementById('hs-cycle')?.value || '',
+    cycleAuto: !document.getElementById('hs-cycle')?.value,
     seqPrefixA: prefixA,
     seqPrefixB: prefixB,
     seqNo,
@@ -3011,7 +3394,10 @@ function saveSacHarvest(addAnother) {
   upsertHarvestActivityForSac(rec);
   if(_editSacHarvestId) S.harvestSacLogs = (S.harvestSacLogs || []).map(x => x.id === _editSacHarvestId ? rec : x);
   else S.harvestSacLogs.unshift(rec);
-  S.harvestSacSeq = {prefixA, prefixB, nextNo: seqNo + 1};
+  // Only a NEW sac moves the counter. Editing an old sac must never rewind it.
+  const wasEdit = !!_editSacHarvestId;
+  if(!wasEdit) S.harvestSacSeq = {prefixA, prefixB, nextNo: seqNo + 1};
+  refreshCycleHarvestState();
   save();
   harvestRegisterTab = 'sacs';
   renderHarvestRegister();
@@ -3019,7 +3405,10 @@ function saveSacHarvest(addAnother) {
   renderLedgerDerivedViewsIfActive();
   if(addAnother) {
     _editSacHarvestId = null;
-    document.getElementById('hs-seq-no').value = seqNo + 1;
+    document.getElementById('hs-prefix-a').value = S.harvestSacSeq.prefixA;
+    document.getElementById('hs-prefix-b').value = S.harvestSacSeq.prefixB;
+    document.getElementById('hs-seq-no').value = S.harvestSacSeq.nextNo;
+    document.getElementById('generic-modal-title').textContent = 'Sac Calculator';
     document.getElementById('hs-weight').value = '';
     document.getElementById('hs-note').value = '';
     document.getElementById('hs-receiver').value = '';
@@ -3039,6 +3428,7 @@ function deleteSacHarvest(id) {
   if(!confirm('Delete this sac weight and its linked harvest yield entry?')) return;
   S.harvestSacLogs = (S.harvestSacLogs || []).filter(x => x.id !== id);
   S.activities = (S.activities || []).filter(a => a.id !== rec.ledgerActivityId && !(a.source === 'harvestSac' && a.sourceId === id));
+  refreshCycleHarvestState();
   save();
   renderHarvestRegister();
   renderDashIfActive();
@@ -3063,7 +3453,7 @@ function openCottonPickingModal(id) {
       <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="cp-date" value="${l?.date || todayStr()}"></div>
     </div>
     <div class="fg"><label class="fl">Field(s)</label><select class="fsel" id="cp-fields" multiple style="height:76px">${fieldOptions(l?.fields || [])}</select></div>
-    <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="cp-cycle">${cycleOptionsHtml(l?.cycleId || '')}</select></div>
+    <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="cp-cycle">${cycleOptionsHtml(l?.cycleAuto ? '' : (l?.cycleId || ''))}</select></div>
     <div class="frow">
       <div class="fg"><label class="fl">Picker Name</label><input class="fi" id="cp-picker" list="cp-picker-list" value="${esc(l?.picker || '')}" placeholder="Person name"></div>
       <div class="fg"><label class="fl">Weight (kg)</label><input class="fi" type="number" inputmode="decimal" id="cp-weight" value="${l?.weightKg || ''}" placeholder="e.g. 38.5" onkeydown="if(event.key==='Enter'){event.preventDefault();saveCottonPicking(true)}"></div>
@@ -3096,6 +3486,7 @@ function saveCottonPicking(addAnother) {
     crop: document.getElementById('cp-crop')?.value || defaultCottonCrop(),
     fields,
     cycleId: document.getElementById('cp-cycle')?.value || '',
+    cycleAuto: !document.getElementById('cp-cycle')?.value,
     picker,
     weightKg,
     rateKg: parseFloat(document.getElementById('cp-rate')?.value) || 0,
@@ -3106,9 +3497,14 @@ function saveCottonPicking(addAnother) {
     createdAt: prev?.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
+  if(prev && prev.paymentId && (Number(prev.weightKg) !== weightKg || prev.picker !== picker || Number(prev.rateKg || 0) !== Number(rec.rateKg || 0))) {
+    toast('This picking is already paid. Delete the picker payment first, then edit it.');
+    return;
+  }
   upsertHarvestActivityForCotton(rec);
   if(_editCottonPickingId) S.cottonPickings = (S.cottonPickings || []).map(x => x.id === _editCottonPickingId ? rec : x);
   else S.cottonPickings.unshift(rec);
+  refreshCycleHarvestState();
   save();
   harvestRegisterTab = 'cotton';
   renderHarvestRegister();
@@ -3135,6 +3531,7 @@ function deleteCottonPicking(id) {
   if(!confirm('Delete this cotton picking and its linked harvest yield entry?')) return;
   S.cottonPickings = (S.cottonPickings || []).filter(x => x.id !== id);
   S.activities = (S.activities || []).filter(a => a.id !== rec.ledgerActivityId && !(a.source === 'cottonPicking' && a.sourceId === id));
+  refreshCycleHarvestState();
   save();
   renderHarvestRegister();
   renderDashIfActive();
@@ -3566,7 +3963,8 @@ let ledgerFilter = 'all';
 
 function renderLedger(filter) {
   if(filter !== undefined) ledgerFilter = filter;
-  const acts = [...S.activities].sort((a,b) => b.date.localeCompare(a.date));
+  // Harvest/yield entries live in the separate Harvest Ledger page
+  const acts = S.activities.filter(a => a.type !== 'Harvest').sort((a,b) => b.date.localeCompare(a.date));
   let filtered = ledgerFilter === 'all' ? acts : acts.filter(a => a.type.toLowerCase().includes(ledgerFilter));
   const query = (document.getElementById('ledger-search')?.value || '').trim().toLowerCase();
   if(query) {
@@ -3704,6 +4102,7 @@ function toggleEditWeatherFields() {
 
 function saveEditAct(id) {
   const prev = S.activities.find(a => a.id === id) || {};
+  if(REGISTER_MANAGED_SOURCES.includes(prev.source)) { toast('This entry is generated by the Harvest Register. Change it there so both stay in sync.'); return; }
   const fields = [...document.querySelectorAll('.ea-fchk:checked')].map(x=>x.value);
   if(!fields.length) { toast('⚠️ Select at least one field'); return; }
   const isLP = document.getElementById('ea-lp').checked;
@@ -3712,6 +4111,7 @@ function saveEditAct(id) {
   const pp = 100-op;
   const wxEnabled = document.getElementById('ea-wx-enabled')?.checked || document.getElementById('ea-type').value === 'Weather Action';
   const updated = {
+    ...prev,
     id,
     type: document.getElementById('ea-type').value,
     fields,
@@ -3719,7 +4119,7 @@ function saveEditAct(id) {
     cycleId: document.getElementById('ea-cycle')?.value || '',
     amount: parseFloat(document.getElementById('ea-amount').value)||0,
     unit: document.getElementById('ea-unit').value,
-    date: document.getElementById('ea-date').value||new Date().toISOString().split('T')[0],
+    date: document.getElementById('ea-date').value||todayStr(),
     note: document.getElementById('ea-note').value.trim(),
     ownerPct: isLO?100:(isLP?0:op),
     partnerPct: isLO?0:(isLP?100:pp),
@@ -3741,13 +4141,21 @@ function saveEditAct(id) {
   syncCycleFromActivity(updated);
   recordAuditTrail('activity', id, 'update', prev, updated);
   S.activities = S.activities.map(a => a.id===id ? updated : a);
-  save(); closeGenericModal(); renderLedger(); renderDash(); renderLedgerDerivedViewsIfActive(); toast('✅ Activity updated');
+  refreshCycleHarvestState();
+  save(); closeGenericModal(); renderLedger(); renderDash(); renderLedgerDerivedViewsIfActive(); toast('✅ Activity updated'); _cplReturnIfAny();
 }
 
+const REGISTER_MANAGED_SOURCES = ['harvestSac','cottonPicking','cottonPickerPayment'];
+function _cplReturnIfAny() {
+  if(window._cplReturn) { const cid = window._cplReturn; window._cplReturn = null; if((S.cycles||[]).some(c => c.id === cid)) cplRender(cid); }
+}
 function deleteAct(id) {
+  const target = S.activities.find(a => a.id === id);
+  if(target && REGISTER_MANAGED_SOURCES.includes(target.source)) { toast('This entry is managed by the Harvest Register. Delete it there so both stay in sync.'); return; }
   if(!confirm('Delete this activity? This cannot be undone.')) return;
   S.activities = S.activities.filter(a => a.id !== id);
-  save(); closeGenericModal(); renderLedger(); renderDash(); renderLedgerDerivedViewsIfActive(); toast('Activity deleted');
+  refreshCycleHarvestState();
+  save(); closeGenericModal(); renderLedger(); renderDash(); renderLedgerDerivedViewsIfActive(); toast('Activity deleted'); _cplReturnIfAny();
 }
 
 function repeatActivity(id) {
@@ -3756,7 +4164,7 @@ function repeatActivity(id) {
   const clone = {
     ...a,
     id: uid(),
-    date: new Date().toISOString().split('T')[0],
+    date: todayStr(),
     source: undefined,
     sourceId: undefined,
     attachments: attachmentList(a).map(att => ({...att, id:uid(), createdAt:new Date().toISOString()})),
@@ -3845,7 +4253,7 @@ function openAddActivity(type) {
   actPaidBy = 'owner';
   document.querySelectorAll('.fchip').forEach(c => c.classList.remove('selected'));
   document.querySelectorAll('.atb').forEach(b => b.classList.remove('selected'));
-  const de = document.getElementById('act-date'); if(de) de.value = new Date().toISOString().split('T')[0];
+  const de = document.getElementById('act-date'); if(de) de.value = todayStr();
   ['total-cost','act-note','conv-mnd','conv-100kg','conv-kg','act-wx-conditions','act-wx-outcome'].forEach(id => { const e=document.getElementById(id); if(e) e.value=''; });
   populateActContextSelects();
   const wxChk = document.getElementById('act-wx-enabled'); if(wxChk) wxChk.checked = false;
@@ -3980,7 +4388,8 @@ function saveActivity() {
     unit = 'Rs';
     if(!isIrr && !isWeather && !amount) { toast('⚠️ Enter amount'); return; }
   }
-  const op = parseFloat(document.getElementById('act-owner-pct')?.value)||50;
+  const _opRaw = parseFloat(document.getElementById('act-owner-pct')?.value);
+  const op = Number.isFinite(_opRaw) ? Math.min(100, Math.max(0, _opRaw)) : 50;
   const pp = 100-op;
   const fieldNames = fields.map(f => selFields[f].name);
   const wxEnabled = document.getElementById('act-wx-enabled')?.checked || isWeather;
@@ -3991,7 +4400,7 @@ function saveActivity() {
     crop: document.getElementById('act-crop-select')?.value||'',
     cycleId: document.getElementById('act-cycle-select')?.value || '',
     amount, unit,
-    date: document.getElementById('act-date')?.value || new Date().toISOString().split('T')[0],
+    date: document.getElementById('act-date')?.value || todayStr(),
     note: note || (isWeather ? (document.getElementById('act-wx-action-type')?.value || '') : ''),
     ownerPct: isLO?100:(isLP?0:op),
     partnerPct: isLO?0:(isLP?100:pp),
@@ -4008,6 +4417,15 @@ function saveActivity() {
     const inferred = findCycleForActivity(newAct);
     if(inferred) newAct.cycleId = inferred.id;
   }
+  if(isH) {
+    const _hp = parseFloat(document.getElementById('harvest-price')?.value) || 0;
+    const _disp = document.getElementById('harvest-disposition')?.value || 'Storage';
+    newAct.allocation = _disp === 'Sale' ? 'Sale' : 'Store';
+    newAct.soldQty = _disp === 'Sale' ? amount : 0;
+    if(_hp > 0 && _disp === 'Sale') newAct.saleRate = _hp;
+    const regKg = yieldRegisterOverlapKg(fieldNames, newAct.crop, newAct.date);
+    if(regKg > 0 && !confirm(`The Harvest Register already holds ${round1(regKg)} kg (${round1(kgToMaund(regKg))} Mnd) of ${newAct.crop || 'this crop'} on ${fmtDate(newAct.date)} for these fields.\n\nAdding it here as well will count the same yield twice. Add anyway?`)) return;
+  }
   syncCycleFromActivity(newAct);
   S.activities.unshift(newAct);
   // FIX #6: auto-create matching Sale activity if harvest disposition = Sale and price entered
@@ -4022,7 +4440,7 @@ function saveActivity() {
         cycleId: newAct.cycleId || '',
         amount: Math.round(amount * harvestPrice),
         unit: 'Rs',
-        date: document.getElementById('act-date')?.value || new Date().toISOString().split('T')[0],
+        date: document.getElementById('act-date')?.value || todayStr(),
         note: `${amount} Mnd @ ${fmtRs(harvestPrice)}/Mnd`,
         ownerPct: op, partnerPct: 100-op,
         laborPartnerOnly: false, laborOwnerOnly: false,
@@ -4032,7 +4450,7 @@ function saveActivity() {
       S.activities.unshift(saleAct);
     }
   }
-  save(); closeModalAct(); toast('✅ Activity saved'); showPage('ledger'); renderDash();
+  save(); closeModalAct(); toast('✅ Activity saved'); showPage(newAct && newAct.type === 'Harvest' ? 'harvest-ledger' : 'ledger'); renderDash();
 }
 
 // ================================================================
@@ -4471,6 +4889,7 @@ function saveFieldModal() {
   if(editingId) {
     const oldName = S.fields.find(f=>f.id===editingId)?.name;
     if(oldName && oldName !== name) {
+      renameFieldEverywhere(oldName, name);
       S.activities.forEach(a=>{ a.fields=a.fields.map(fn=>fn===oldName?name:fn); });
       S.cycles.forEach(c=>{ c.fields=c.fields.map(fn=>fn===oldName?name:fn); });
       (S.tasks||[]).forEach(t=>{ if(t.fields) t.fields=t.fields.map(fn=>fn===oldName?name:fn); });
@@ -4498,10 +4917,39 @@ function saveFieldModal() {
   save(); closeGenericModal(); renderMgmtFields(); renderFieldsPage(); toast(editingId?'Field updated':'Field added'); editingId=null;
 }
 
+// Replace a field name in every record that references fields (plans, logs, observations, ...)
+function renameFieldEverywhere(oldName, newName) {
+  const swap = arr => arr.map(fn => fn === oldName ? newName : fn);
+  AFM_ARRAY_KEYS.forEach(k => {
+    if(k === 'fields') return;
+    (S[k] || []).forEach(r => {
+      if(!r || typeof r !== 'object') return;
+      if(Array.isArray(r.fields)) r.fields = swap(r.fields);
+      else if(typeof r.fields === 'string' && r.fields) r.fields = r.fields.split(/\s*,\s*/).map(fn => fn === oldName ? newName : fn).join(', ');
+      if(r.field === oldName) r.field = newName;
+      if(r.fieldName === oldName) r.fieldName = newName;
+    });
+  });
+}
+function countFieldReferences(name) {
+  let n = 0;
+  AFM_ARRAY_KEYS.forEach(k => {
+    if(k === 'fields') return;
+    (S[k] || []).forEach(r => {
+      if(!r || typeof r !== 'object') return;
+      const f = Array.isArray(r.fields) ? r.fields : (typeof r.fields === 'string' ? r.fields.split(/\s*,\s*/) : []);
+      if(f.includes(name) || r.field === name || r.fieldName === name) n++;
+    });
+  });
+  return n;
+}
+
 function deleteField(id) {
   const f = S.fields.find(x=>x.id===id);
   if(!f) return;
-  if(confirm(`Delete field "${f.name}"? This cannot be undone.`)) { S.fields=S.fields.filter(x=>x.id!==id); save(); renderMgmtFields(); renderFieldsPage(); toast('Field deleted'); }
+  const refs = countFieldReferences(f.name);
+  const warn = refs ? `\n\n${refs} records (activities, cycles, harvest, plans...) still use this field. They will keep the old name but no longer match a field.` : '';
+  if(confirm(`Delete field "${f.name}"? This cannot be undone.${warn}`)) { S.fields=S.fields.filter(x=>x.id!==id); save(); renderMgmtFields(); renderFieldsPage(); toast('Field deleted'); }
 }
 
 // ================================================================
@@ -4877,7 +5325,7 @@ function savePestPlan() {
   if(!fields.length) { toast('⚠️ Select at least one field'); return; }
   const fieldNames = fields.map(fid=>S.fields.find(f=>f.id===fid)?.name||fid);
   if(!S.pestPlans) S.pestPlans = [];
-  const plan = {id:uid(), crop:document.getElementById('pest-crop').value, fields:fieldNames, rows:[...pestRows], date:new Date().toISOString().split('T')[0]};
+  const plan = {id:uid(), crop:document.getElementById('pest-crop').value, fields:fieldNames, rows:[...pestRows], date:todayStr()};
   S.pestPlans.push(plan);
   save(); toast('✅ Pest plan saved'); renderSavedPestPlans();
 }
@@ -5031,7 +5479,7 @@ function saveFertPlan() {
   const fields = Object.keys(fertSelFields);
   if(!fields.length) { toast('⚠️ Select at least one field'); return; }
   const fieldNames = fields.map(fid=>S.fields.find(f=>f.id===fid)?.name||fid);
-  const plan = {id:uid(), crop:document.getElementById('fert-crop').value, fields:fieldNames, soil:document.getElementById('fert-soil').value, rows:[...fertRows], date:new Date().toISOString().split('T')[0]};
+  const plan = {id:uid(), crop:document.getElementById('fert-crop').value, fields:fieldNames, soil:document.getElementById('fert-soil').value, rows:[...fertRows], date:todayStr()};
   S.fertPlans.push(plan);
   save(); toast('✅ Fertilizer plan saved'); renderSavedFertPlans();
 }
@@ -5077,7 +5525,7 @@ function renderIrrPage() {
       <div style="background:var(--g1);border-radius:12px;padding:12px;margin-bottom:10px">
         <div class="frow" style="margin-bottom:0">
           <div class="fg"><label class="fl">Crop</label><select class="fsel" id="irr-crop" onchange="loadIrrDefaults()">${cropOpts}</select></div>
-          <div class="fg"><label class="fl">Sow Date</label><input class="fi" type="date" id="irr-sow-date" value="${new Date().toISOString().split('T')[0]}" oninput="renderIrrSchedule()"></div>
+          <div class="fg"><label class="fl">Sow Date</label><input class="fi" type="date" id="irr-sow-date" value="${todayStr()}" oninput="renderIrrSchedule()"></div>
         </div>
       </div>
       <div style="background:var(--g1);border-radius:12px;padding:12px;margin-bottom:10px">
@@ -5130,7 +5578,7 @@ function loadIrrDefaults() {
 function renderIrrSchedule() {
   const el = document.getElementById('irr-schedule');
   if(!el) return;
-  const sowVal = document.getElementById('irr-sow-date')?.value || new Date().toISOString().split('T')[0];
+  const sowVal = document.getElementById('irr-sow-date')?.value || todayStr();
   const sowDate = new Date(sowVal + 'T00:00:00');
   const ac = _irrTotalAcres();
 
@@ -5166,7 +5614,7 @@ function renderIrrSchedule() {
         <div class="csp-cost-row" style="margin-top:8px">
           <div class="csp-cost-cell">
             <span class="csp-cost-label">Date</span>
-            <span class="csp-cost-val" style="font-size:12px">${fmtDate(d.toISOString().split('T')[0])}</span>
+            <span class="csp-cost-val" style="font-size:12px">${fmtDate(localDateStr(d))}</span>
           </div>
           <div class="csp-cost-divider"></div>
           <div class="csp-cost-cell">
@@ -5449,7 +5897,7 @@ function openLoanModal(id) {
       <div class="fg"><label class="fl">Manual EMI Override (Rs)</label><input class="fi" type="number" id="lm-emi" value="${l?.emi||''}" placeholder="leave blank to auto-calc" min="0"></div>
     </div>
     <div class="frow">
-      <div class="fg"><label class="fl">Start Date</label><input class="fi" type="date" id="lm-start" value="${l?.startDate||new Date().toISOString().split('T')[0]}"></div>
+      <div class="fg"><label class="fl">Start Date</label><input class="fi" type="date" id="lm-start" value="${l?.startDate||todayStr()}"></div>
       <div class="fg"><label class="fl">Due / End Date</label><input class="fi" type="date" id="lm-due" value="${l?.dueDate||''}"></div>
     </div>
     <div class="fg"><label class="fl">Security / Collateral</label><input class="fi" id="lm-collateral" value="${esc(l?.collateral||'')}" placeholder="e.g. Property deed, guarantor name"></div>
@@ -5538,7 +5986,7 @@ function openPaymentModal(loanId, repaymentId) {
       Outstanding balance: <b>${fmtRs(balance)}</b> · EMI: <b>${loan.emi?fmtRs(loan.emi):'—'}</b>
     </div>
     <div class="frow">
-      <div class="fg"><label class="fl">Payment Date</label><input class="fi" type="date" id="pm-date" value="${existing?existing.date:new Date().toISOString().split('T')[0]}"></div>
+      <div class="fg"><label class="fl">Payment Date</label><input class="fi" type="date" id="pm-date" value="${existing?existing.date:todayStr()}"></div>
       <div class="fg"><label class="fl">Amount Paid (Rs)</label><input class="fi" type="number" id="pm-amount" value="${existing?existing.amount:''}" placeholder="${loan.emi||0}" oninput="updatePayBreakdown()"></div>
     </div>
     <div id="pay-breakdown" style="display:none;background:var(--bll);border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:12px;color:var(--bl)"></div>
@@ -5641,7 +6089,7 @@ function renderNotes() {
       <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:5px">
         <div>
           <div style="font-size:14px;font-weight:700;color:${c.text}">${n.pinned?'📌 ':''}${esc(n.title)}</div>
-          <div style="font-size:10px;color:${c.text};opacity:.7;margin-top:1px">${esc(n.tag)} · ${fmtDate(new Date(n.ts).toISOString().split('T')[0])}</div>
+          <div style="font-size:10px;color:${c.text};opacity:.7;margin-top:1px">${esc(n.tag)} · ${fmtDate(localDateStr(new Date(n.ts)))}</div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0;margin-left:8px">
           <button onclick="toggleNotePin('${n.id}')" style="background:none;border:none;cursor:pointer;font-size:16px;padding:2px" title="${n.pinned?'Unpin':'Pin'}">${n.pinned?'📌':'📍'}</button>
@@ -5912,7 +6360,7 @@ function generateTasksForCycle(cycle) {
       title: t.title,
       cat: t.cat,
       assignTo: t.assignTo,
-      dueDate: due.toISOString().split('T')[0],
+      dueDate: localDateStr(due),
       status: 'pending',
       cost: 0,
       costType: 'flat', // flat | per_acre | per_day
@@ -5983,7 +6431,7 @@ function renderTasksList() {
   if(taskFilter==='pending') tasks = tasks.filter(t=>t.status==='pending');
   else if(taskFilter==='done') tasks = tasks.filter(t=>t.status==='done');
   else if(taskFilter==='overdue') tasks = tasks.filter(t=>t.status==='pending'&&t.dueDate&&new Date(t.dueDate+'T00:00:00')<today);
-  else if(taskFilter==='today') tasks = tasks.filter(t=>t.dueDate===today.toISOString().split('T')[0]);
+  else if(taskFilter==='today') tasks = tasks.filter(t=>t.dueDate===localDateStr(today));
 
   // Sort: overdue first, then by date
   tasks.sort((a,b)=>{
@@ -6062,7 +6510,7 @@ function shareTasksWhatsApp() {
   if(taskFilter==='pending')  tasks = tasks.filter(t=>t.status==='pending');
   else if(taskFilter==='done') tasks = tasks.filter(t=>t.status==='done');
   else if(taskFilter==='overdue') tasks = tasks.filter(t=>t.status==='pending'&&t.dueDate&&new Date(t.dueDate+'T00:00:00')<today);
-  else if(taskFilter==='today') tasks = tasks.filter(t=>t.dueDate===today.toISOString().split('T')[0]);
+  else if(taskFilter==='today') tasks = tasks.filter(t=>t.dueDate===localDateStr(today));
 
   tasks.sort((a,b)=>{
     if(a.status==='done'&&b.status!=='done') return 1;
@@ -6252,7 +6700,7 @@ function pushTaskToLedger(id) {
     fields:t.fields||[],
     crop:t.crop||'',
     amount:computed, unit:'Rs',
-    date:t.dueDate||new Date().toISOString().split('T')[0],
+    date:t.dueDate||todayStr(),
     note:t.title+(t.note?' — '+t.note:''),
     ownerPct:isLO?100:(isLP?0:50),
     partnerPct:isLO?0:(isLP?100:50),
@@ -6286,34 +6734,43 @@ function generateCycleTasks(cycleId) {
 // ================================================================
 function getCycleProfitability(cycle) {
   const fields = cycle.fields;
-  const cropName = cycle.crop;
   const totalAcres = fields.reduce((s,fn)=>{const f=getField(fn);return s+(f?f.acres:0);},0);
 
-  // Gather all ledger activities linked to this cycle.
-  let harvestMnd=0;
+  let harvestMnd = 0, soldMnd = 0, ownerHeldMnd = 0, partnerHeldMnd = 0, storedMnd = 0, openMnd = 0;
   const cycleActs = [];
   const catBreakdown={Seed:0,Fertilizer:0,Spray:0,Irrigation:0,Labor:0,Machinery:0,Other:0};
 
   S.activities.forEach(a=>{
     if(!activityBelongsToCycle(a, cycle)) return;
-
     if(a.unit==='Rs') {
       cycleActs.push(a);
-      // categorise
       if(a.type !== 'Sale') {
         const cat = costCategoryForActivity(a);
         catBreakdown[cat] = (catBreakdown[cat]||0) + a.amount;
       }
     }
-    if(a.unit==='Maund'&&a.type==='Harvest') harvestMnd+=a.amount;
+    if(a.unit==='Maund'&&a.type==='Harvest') {
+      const g = grainBucket(a);
+      harvestMnd += g.total; soldMnd += g.sold; ownerHeldMnd += g.ownerHeld;
+      partnerHeldMnd += g.partnerHeld; storedMnd += g.stored; openMnd += g.unassigned;
+    }
   });
 
-  // Tasks are tracking / accountability tools only — they do NOT feed the P&L.
-  // All costs enter the P&L exclusively through ledger activities (+ button).
+  // Tasks are tracking tools only. All money enters the P&L through ledger activities.
   const fin = farmFinancialSummary(cycleActs);
 
+  // Unsold grain is an asset: value it so a harvested-but-unsold cycle does not look like a loss
+  const unsoldMnd = Math.max(0, harvestMnd - soldMnd);
+  let valuationRate = 0, valuationSrc = 'none';
+  if(Number(cycle.valuationRate) > 0) { valuationRate = Number(cycle.valuationRate); valuationSrc = 'set by you'; }
+  else if(soldMnd > 0 && fin.rev > 0) { valuationRate = Math.round(fin.rev / soldMnd); valuationSrc = 'average sale rate'; }
+  const unsoldValue = Math.round(unsoldMnd * valuationRate);
+  const op = arrangementOwnerPct(cycle.id);
+  const ownerStock = Math.round(unsoldValue * op / 100);
+  const netInclStock = fin.rev + unsoldValue - fin.totalExp;
+
   return {
-    rev: fin.rev, exp: fin.totalExp, harvestMnd, totalAcres,
+    rev: fin.rev, exp: fin.totalExp, harvestMnd: Math.round(harvestMnd*1000)/1000, totalAcres,
     ownerRev: fin.ownerRev, ownerExp: fin.ownerExp, ownerNet: fin.ownerNet,
     partnerRev: fin.partnerRev, partnerExp: fin.partnerExp, partnerNet: fin.partnerNet,
     catBreakdown,
@@ -6321,49 +6778,177 @@ function getCycleProfitability(cycle) {
     costPerAcre: totalAcres>0?Math.round(fin.totalExp/totalAcres):0,
     yieldPerAcre: totalAcres>0?Math.round(harvestMnd/totalAcres*10)/10:0,
     netPerAcre: totalAcres>0?Math.round((fin.rev-fin.totalExp)/totalAcres):0,
+    soldMnd, unsoldMnd, ownerHeldMnd, partnerHeldMnd, storedMnd, openMnd,
+    valuationRate, valuationSrc, unsoldValue,
+    netInclStock,
+    ownerNetInclStock: fin.ownerNet + ownerStock,
+    partnerNetInclStock: fin.partnerNet + (unsoldValue - ownerStock),
+    netPerAcreInclStock: totalAcres>0?Math.round(netInclStock/totalAcres):0,
   };
 }
 
+// ---------- Drill-down: summary -> category -> transaction ----------
+let _cplNav = [];
+let _cplCur = {view:'summary', key:''};
+
+function cplCollect(cycle) {
+  const rev = [], cost = [], harvest = [];
+  (S.activities||[]).forEach(a => {
+    if(!activityBelongsToCycle(a, cycle)) return;
+    if(a.unit === 'Rs') { if(a.type === 'Sale') rev.push(a); else cost.push(a); }
+    else if(a.type === 'Harvest' && a.unit === 'Maund') harvest.push(a);
+  });
+  const byDate = (x, y) => (y.date||'').localeCompare(x.date||'');
+  return {rev: rev.sort(byDate), cost: cost.sort(byDate), harvest: harvest.sort(byDate)};
+}
+
+function cplSides(list) {
+  return list.reduce((t, a) => ({amount: t.amount + (Number(a.amount)||0), owner: t.owner + shareAmount(a,'owner'), partner: t.partner + shareAmount(a,'partner')}), {amount:0, owner:0, partner:0});
+}
+
+function cplPaidLabel(a) {
+  return a.paidBy === 'owner' ? 'You paid' : a.paidBy === 'partner' ? 'Partner paid' : a.paidBy === 'split' ? 'Split' : '';
+}
+
+function cplRow(a, cid) {
+  const isH = a.type === 'Harvest' && a.unit === 'Maund';
+  const isRev = a.type === 'Sale';
+  const amt = isH ? `${round1(a.amount)} Mnd` : `${isRev ? '+' : '-'}${fmtRs(a.amount)}`;
+  const side = isH ? esc(a.allocation || 'Unassigned') : `You ${fmtRs(shareAmount(a,'owner'))} - Partner ${fmtRs(shareAmount(a,'partner'))}${cplPaidLabel(a) ? ' - ' + cplPaidLabel(a) : ''}`;
+  return `<div class="cpl-row" onclick="cplGo('${cid}','txn','${a.id}')">
+    <div class="cpl-top"><span class="act-badge ${BADGE[a.type]||'be'}">${esc(a.type)}</span><span class="cpl-date">${fmtDate(a.date)}</span><span class="cpl-amt ${isH ? 'hv' : (isRev ? 'pos' : 'neg')}">${amt}</span></div>
+    ${a.note ? `<div class="cpl-note">${esc(a.note)}</div>` : ''}
+    <div class="cpl-sub"><span>${esc((a.fields||[]).join(', '))}</span><span>${side}</span></div>
+  </div>`;
+}
+
+function cplTiles(items) {
+  return `<div class="cpl-tiles">${items.map(([l, v, c]) => `<div class="cpl-tile"><div class="cpl-tl">${l}</div><div class="cpl-tv" style="${c ? 'color:' + c : ''}">${v}</div></div>`).join('')}</div>`;
+}
+
+function cplGo(cid, view, key) {
+  _cplNav.push({..._cplCur});
+  _cplCur = {view, key: key || ''};
+  cplRender(cid);
+}
+function cplBack(cid) {
+  _cplCur = _cplNav.pop() || {view:'summary', key:''};
+  cplRender(cid);
+}
+function cplEdit(cid, aid) {
+  const a = (S.activities||[]).find(x => x.id === aid);
+  if(!a) return;
+  if(a.source === 'harvestSac' || a.source === 'cottonPicking') { openHarvestLedgerEntry(aid); return; }
+  window._cplReturn = cid;
+  editAct(aid);
+}
+function cplSetRate(cid, v) {
+  const c = S.cycles.find(x => x.id === cid); if(!c) return;
+  c.valuationRate = parseFloat(v) || 0;
+  save(); cplRender(cid); renderLedgerDerivedViewsIfActive();
+}
+
 function renderCycleProfitability(cycleId) {
-  const c=S.cycles.find(x=>x.id===cycleId); if(!c) return;
-  const p=getCycleProfitability(c);
-  const tasks=(S.tasks||[]).filter(t=>t.cycleId===cycleId);
-  const tasksDone=tasks.filter(t=>t.status==='done').length;
-  const tasksTotal=tasks.length;
-  const catEntries=Object.entries(p.catBreakdown).filter(([,v])=>v>0);
-  const maxCat=catEntries.reduce((m,[,v])=>Math.max(m,v),1);
+  _cplNav = [];
+  _cplCur = {view:'summary', key:''};
+  cplRender(cycleId);
+}
 
-  document.getElementById('generic-modal-title').textContent=`📊 ${c.emoji} ${c.crop} — Live P&L`;
-  document.getElementById('generic-modal-body').innerHTML=`
-    <div style="font-size:11px;color:var(--g4);margin-bottom:10px">${c.fields.join(' · ')} · ${p.totalAcres.toFixed(2)} acres · Computed from ledger entries</div>
+function cplRender(cycleId) {
+  const c = S.cycles.find(x => x.id === cycleId); if(!c) return;
+  const p = getCycleProfitability(c);
+  const data = cplCollect(c);
+  const v = _cplCur.view, key = _cplCur.key;
+  const back = _cplNav.length ? `<button class="cpl-back" onclick="cplBack('${cycleId}')">← Back</button>` : '';
+  const crumb = (t) => `<div class="cpl-crumb">${back}<span>${esc(t)}</span></div>`;
+  const body = document.getElementById('generic-modal-body');
+  const title = document.getElementById('generic-modal-title');
+  title.textContent = `📊 ${c.emoji} ${c.crop} - Live P&L`;
+  let html = '';
 
-    <!-- Key metrics grid -->
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
-      <div style="background:var(--gp);border-radius:10px;padding:10px;text-align:center"><div style="font-size:10px;color:var(--g4);text-transform:uppercase;letter-spacing:.3px">Revenue</div><div style="font-size:16px;font-weight:700;color:var(--gd)">${fmtRs(p.rev)}</div><div style="font-size:10px;color:var(--g4)">${fmtRs(p.revenuePerAcre)}/ac</div></div>
-      <div style="background:var(--rl);border-radius:10px;padding:10px;text-align:center"><div style="font-size:10px;color:var(--g4);text-transform:uppercase;letter-spacing:.3px">Total Cost</div><div style="font-size:16px;font-weight:700;color:var(--rd)">${fmtRs(p.exp)}</div><div style="font-size:10px;color:var(--g4)">${fmtRs(p.costPerAcre)}/ac</div></div>
-      <div style="background:${p.netPerAcre>=0?'var(--gp)':'var(--rl)'};border-radius:10px;padding:10px;text-align:center"><div style="font-size:10px;color:var(--g4);text-transform:uppercase;letter-spacing:.3px">Net Profit/Acre</div><div style="font-size:16px;font-weight:700;color:${p.netPerAcre>=0?'var(--gm)':'var(--rd)'}">${fmtRs(p.netPerAcre)}</div><div style="font-size:10px;color:var(--g4)">${p.yieldPerAcre} Mnd/ac</div></div>
-      <div style="background:var(--bll);border-radius:10px;padding:10px;text-align:center"><div style="font-size:10px;color:var(--g4);text-transform:uppercase;letter-spacing:.3px">Harvest</div><div style="font-size:16px;font-weight:700;color:var(--bl)">${p.harvestMnd} Mnd</div><div style="font-size:10px;color:var(--g4)">${p.yieldPerAcre} Mnd/ac</div></div>
-    </div>
-
-    <!-- Partner settlement -->
-    <div style="background:var(--al);border-radius:10px;padding:12px;margin-bottom:12px;border:1px solid #fde68a">
-      <div style="font-size:12px;font-weight:700;color:#856404;margin-bottom:8px">🤝 Partner Settlement</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-        <div style="background:rgba(255,255,255,.6);border-radius:8px;padding:8px;text-align:center"><div style="font-size:10px;color:var(--g4)">Owner Net</div><div style="font-size:15px;font-weight:700;color:${p.ownerNet>=0?'var(--gm)':'var(--rd)'}">${fmtRs(p.ownerNet)}</div></div>
-        <div style="background:rgba(255,255,255,.6);border-radius:8px;padding:8px;text-align:center"><div style="font-size:10px;color:var(--g4)">Partner Net</div><div style="font-size:15px;font-weight:700;color:${p.partnerNet>=0?'var(--gm)':'var(--rd)'}">${fmtRs(p.partnerNet)}</div></div>
+  if(v === 'cat') {
+    const rows = data.cost.filter(a => costCategoryForActivity(a) === key);
+    const t = cplSides(rows);
+    const groups = {};
+    rows.forEach(a => { (groups[a.type] = groups[a.type] || []).push(a); });
+    html = crumb(`${key} - ${rows.length} transactions`) + cplTiles([['Total', fmtRs(t.amount), 'var(--rd)'], ['% of cost', (p.exp ? Math.round(t.amount / p.exp * 100) : 0) + '%'], ['You', fmtRs(t.owner)], ['Partner', fmtRs(t.partner)]]) +
+      Object.entries(groups).sort((x, y) => cplSides(y[1]).amount - cplSides(x[1]).amount).map(([type, list]) => {
+        const g = cplSides(list);
+        return `<div class="cpl-group"><span>${esc(type)} (${list.length})</span><span>${fmtRs(g.amount)}</span></div>${list.map(a => cplRow(a, cycleId)).join('')}`;
+      }).join('') || '<div class="cpl-empty">No transactions in this category.</div>';
+  } else if(v === 'cost') {
+    const cats = Object.entries(p.catBreakdown).filter(([, x]) => x > 0).sort((x, y) => y[1] - x[1]);
+    html = crumb('Total cost by category') + cplTiles([['Total cost', fmtRs(p.exp), 'var(--rd)'], ['You', fmtRs(p.ownerExp)], ['Partner', fmtRs(p.partnerExp)]]) +
+      (cats.map(([cat, amt]) => {
+        const rows = data.cost.filter(a => costCategoryForActivity(a) === cat);
+        const t = cplSides(rows);
+        return `<div class="cpl-row" onclick="cplGo('${cycleId}','cat','${cat}')"><div class="cpl-top"><span style="font-weight:700">${cat}</span><span class="cpl-date">${rows.length} entries</span><span class="cpl-amt neg">${fmtRs(amt)}</span></div><div class="cpl-sub"><span>${p.exp ? Math.round(amt / p.exp * 100) : 0}% of cost</span><span>You ${fmtRs(t.owner)} - Partner ${fmtRs(t.partner)}</span></div></div>`;
+      }).join('') || '<div class="cpl-empty">No costs linked to this cycle.</div>');
+  } else if(v === 'rev') {
+    const t = cplSides(data.rev);
+    html = crumb(`Revenue - ${data.rev.length} sales`) + cplTiles([['Revenue', fmtRs(t.amount), 'var(--gd)'], ['You', fmtRs(t.owner)], ['Partner', fmtRs(t.partner)]]) +
+      (data.rev.map(a => cplRow(a, cycleId)).join('') || '<div class="cpl-empty">No sales linked to this cycle yet.</div>');
+  } else if(v === 'all') {
+    const all = [...data.rev, ...data.cost].sort((x, y) => (y.date||'').localeCompare(x.date||''));
+    html = crumb(`All transactions - ${all.length}`) +
+      cplTiles([['Revenue', fmtRs(p.rev), 'var(--gd)'], ['Cost', fmtRs(p.exp), 'var(--rd)'], ['Net', fmtRs(p.rev - p.exp), p.rev - p.exp >= 0 ? 'var(--gm)' : 'var(--rd)'], ['You net', fmtRs(p.ownerNet)], ['Partner net', fmtRs(p.partnerNet)]]) +
+      (all.map(a => cplRow(a, cycleId)).join('') || '<div class="cpl-empty">No transactions.</div>');
+  } else if(v === 'harvest') {
+    html = crumb(`Harvest - ${data.harvest.length} entries`) +
+      cplTiles([['Harvested', round1(p.harvestMnd) + ' Mnd', 'var(--bl)'], ['Sold', round1(p.soldMnd) + ' Mnd'], ['Unsold', round1(p.unsoldMnd) + ' Mnd'], ['You hold', round1(p.ownerHeldMnd) + ' Mnd'], ['Partner holds', round1(p.partnerHeldMnd) + ' Mnd'], ['Stored / open', round1(p.storedMnd) + ' / ' + round1(p.openMnd)]]) +
+      `<div class="cpl-rate"><label>Value unsold grain at Rs/Mnd</label><input class="fi" type="number" value="${Number(c.valuationRate) || ''}" placeholder="${p.valuationRate || '0'}" onchange="cplSetRate('${cycleId}', this.value)"><div class="cpl-hint">${p.valuationRate ? `${round1(p.unsoldMnd)} Mnd x ${fmtRs(p.valuationRate)} = ${fmtRs(p.unsoldValue)} (${p.valuationSrc})` : 'Enter a rate to value unsold grain in the net result.'}</div></div>` +
+      (data.harvest.map(a => cplRow(a, cycleId)).join('') || '<div class="cpl-empty">No harvest entries linked to this cycle.</div>');
+  } else if(v === 'txn') {
+    const a = (S.activities || []).find(x => x.id === key);
+    if(!a) { _cplCur = {view:'summary', key:''}; _cplNav = []; return cplRender(cycleId); }
+    const isH = a.type === 'Harvest' && a.unit === 'Maund';
+    const line = (l, val) => `<div class="cpl-kv"><span>${l}</span><b>${val}</b></div>`;
+    const op = pctVal(a.ownerPct, 50), pp = pctVal(a.partnerPct, 100 - op);
+    const lab = a.laborOwnerOnly ? 'Owner-only labour' : a.laborPartnerOnly ? 'Partner-only labour' : `${op}% you / ${pp}% partner`;
+    const managed = REGISTER_MANAGED_SOURCES.includes(a.source);
+    html = crumb(`${a.type} - ${fmtDate(a.date)}`) +
+      `<div class="cpl-detail">` +
+      line('Type', esc(a.type)) + line('Date', fmtDate(a.date)) +
+      (isH ? line('Quantity', `${round1(a.amount)} Mnd (${Math.round(a.amount * 40 * 10) / 10} kg)`) + line('Where it is', esc(a.allocation || 'Unassigned')) + line('Sold', round1(a.soldQty || 0) + ' Mnd')
+           : line('Amount', fmtRs(a.amount)) + line('Category', a.type === 'Sale' ? 'Revenue' : costCategoryForActivity(a)) + line('Your share', fmtRs(shareAmount(a, 'owner'))) + line('Partner share', fmtRs(shareAmount(a, 'partner'))) + (cplPaidLabel(a) ? line(a.type === 'Sale' ? 'Received by' : 'Paid by', cplPaidLabel(a)) : '')) +
+      line('Split', lab) + line('Fields', esc((a.fields || []).join(', ') || '-')) + line('Crop', esc(a.crop || '-')) +
+      (a.note ? line('Note', esc(a.note)) : '') +
+      (a.source ? line('Created from', esc(a.source === 'harvestSac' ? 'Sac register' : a.source === 'cottonPicking' ? 'Cotton picking' : a.source === 'cottonPickerPayment' ? 'Cotton picker payment' : a.source === 'tubewellLog' ? 'Tubewell log' : a.source)) : '') +
+      (attachmentList(a).length ? line('Photos', attachmentList(a).length + ' attached') : '') +
+      `</div><button class="btn-p" onclick="cplEdit('${cycleId}','${a.id}')">${managed && a.source !== 'cottonPickerPayment' ? 'Open in Harvest Register' : 'Edit this entry'}</button>`;
+  } else {
+    const cats = Object.entries(p.catBreakdown).filter(([, x]) => x > 0).sort((x, y) => y[1] - x[1]);
+    const maxCat = cats.reduce((m, [, x]) => Math.max(m, x), 1);
+    const tasks = (S.tasks || []).filter(t => t.cycleId === cycleId);
+    const tasksDone = tasks.filter(t => t.status === 'done').length;
+    const tile = (cls, label, val, sub, target, col) => `<div class="cpl-card ${cls}" onclick="cplGo('${cycleId}','${target}')"><div class="cpl-tl">${label}</div><div class="cpl-big" style="color:${col}">${val}</div><div class="cpl-tl">${sub}</div></div>`;
+    const stockBlock = p.harvestMnd > 0 ? `<div class="cpl-stock" onclick="cplGo('${cycleId}','harvest')">
+        <div style="display:flex;justify-content:space-between"><b>🌾 Grain and valuation</b><span class="cpl-link">Details ›</span></div>
+        <div class="cpl-hint">Harvested ${round1(p.harvestMnd)} Mnd - Sold ${round1(p.soldMnd)} - Unsold ${round1(p.unsoldMnd)}</div>
+        ${p.unsoldValue ? `<div class="cpl-hint">Unsold stock ~ ${fmtRs(p.unsoldValue)} at ${fmtRs(p.valuationRate)}/Mnd (${p.valuationSrc})</div><div style="font-size:13px;margin-top:4px">Net incl. unsold stock: <b style="color:${p.netInclStock >= 0 ? 'var(--gm)' : 'var(--rd)'}">${fmtRs(p.netInclStock)}</b> (${fmtRs(p.netPerAcreInclStock)}/ac)</div>` : (p.unsoldMnd > 0 ? '<div class="cpl-hint" style="color:#856404">Unsold grain is not valued yet. Tap to set a rate.</div>' : '')}
+      </div>` : '';
+    html = `<div style="font-size:11px;color:var(--g4);margin-bottom:10px">${esc(c.fields.join(' · '))} · ${p.totalAcres.toFixed(2)} acres · Tap any figure to drill down</div>
+      <div class="cpl-grid">
+        ${tile('cpl-g', 'Revenue', fmtRs(p.rev), fmtRs(p.revenuePerAcre) + '/ac', 'rev', 'var(--gd)')}
+        ${tile('cpl-r', 'Total Cost', fmtRs(p.exp), fmtRs(p.costPerAcre) + '/ac', 'cost', 'var(--rd)')}
+        ${tile(p.netPerAcre >= 0 ? 'cpl-g' : 'cpl-r', 'Net Profit/Acre', fmtRs(p.netPerAcre), 'cash basis', 'all', p.netPerAcre >= 0 ? 'var(--gm)' : 'var(--rd)')}
+        ${tile('cpl-b', 'Harvest', p.harvestMnd + ' Mnd', p.yieldPerAcre + ' Mnd/ac', 'harvest', 'var(--bl)')}
       </div>
-    </div>
-
-    <!-- Cost breakdown bars -->
-    ${catEntries.length?`<div style="margin-bottom:12px"><div style="font-size:11px;font-weight:700;color:var(--g7);text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px">Cost Breakdown</div>
-    ${catEntries.map(([cat,amt])=>`<div style="margin-bottom:6px"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:2px"><span>${cat}</span><span style="font-weight:600">${fmtRs(amt)}</span></div><div style="height:6px;background:var(--g2);border-radius:3px;overflow:hidden"><div style="height:100%;background:var(--gl);width:${Math.round(amt/maxCat*100)}%;border-radius:3px"></div></div></div>`).join('')}
-    </div>`:''}
-
-    <!-- Task progress -->
-    ${tasksTotal>0?`<div style="background:var(--g1);border-radius:8px;padding:10px 12px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;font-size:12px"><span style="font-weight:600">Tasks: ${tasksDone}/${tasksTotal} done</span><span style="color:var(--gl);cursor:pointer;font-weight:600" onclick="closeGenericModal();showPage('tasks')">View all →</span></div><div style="height:5px;background:var(--g2);border-radius:3px;overflow:hidden;margin-top:6px"><div style="height:100%;background:var(--gl);width:${tasksTotal>0?Math.round(tasksDone/tasksTotal*100):0}%;border-radius:3px"></div></div></div>`:''}
-
-    ${p.rev===0&&p.exp===0?`<div style="background:var(--al);border-radius:8px;padding:10px;font-size:12px;color:#856404;text-align:center">⚠️ No ledger entries linked to this cycle yet.<br>Use the + button and select this crop cycle to see live P&L.</div>`:''}
-    <button class="btn-s" onclick="closeGenericModal()">Close</button>`;
+      ${stockBlock}
+      <div class="cpl-partner" onclick="cplGo('${cycleId}','all')">
+        <div style="font-size:12px;font-weight:700;color:#856404;margin-bottom:8px">🤝 Partner Settlement <span class="cpl-link">Transactions ›</span></div>
+        <div class="cpl-grid" style="margin:0">
+          <div class="cpl-mini"><div class="cpl-tl">Owner Net</div><b style="color:${p.ownerNet >= 0 ? 'var(--gm)' : 'var(--rd)'}">${fmtRs(p.ownerNet)}</b>${p.unsoldValue ? `<div class="cpl-tl">${fmtRs(p.ownerNetInclStock)} incl. stock</div>` : ''}</div>
+          <div class="cpl-mini"><div class="cpl-tl">Partner Net</div><b style="color:${p.partnerNet >= 0 ? 'var(--gm)' : 'var(--rd)'}">${fmtRs(p.partnerNet)}</b>${p.unsoldValue ? `<div class="cpl-tl">${fmtRs(p.partnerNetInclStock)} incl. stock</div>` : ''}</div>
+        </div>
+      </div>
+      ${cats.length ? `<div style="margin:12px 0"><div class="cpl-h">Cost Breakdown <span class="cpl-link" onclick="cplGo('${cycleId}','cost')">By category ›</span></div>
+        ${cats.map(([cat, amt]) => `<div class="cpl-bar" onclick="cplGo('${cycleId}','cat','${cat}')"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:2px"><span>${cat} ›</span><span style="font-weight:600">${fmtRs(amt)}</span></div><div style="height:6px;background:var(--g2);border-radius:3px;overflow:hidden"><div style="height:100%;background:var(--gl);width:${Math.round(amt / maxCat * 100)}%;border-radius:3px"></div></div></div>`).join('')}</div>` : ''}
+      ${tasks.length ? `<div style="background:var(--g1);border-radius:8px;padding:10px 12px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;font-size:12px"><span style="font-weight:600">Tasks: ${tasksDone}/${tasks.length} done</span><span style="color:var(--gl);cursor:pointer;font-weight:600" onclick="closeGenericModal();showPage('tasks')">View all →</span></div><div style="height:5px;background:var(--g2);border-radius:3px;overflow:hidden;margin-top:6px"><div style="height:100%;background:var(--gl);width:${Math.round(tasksDone / tasks.length * 100)}%;border-radius:3px"></div></div></div>` : ''}
+      ${p.rev === 0 && p.exp === 0 && !p.harvestMnd ? `<div style="background:var(--al);border-radius:8px;padding:10px;font-size:12px;color:#856404;text-align:center">⚠️ No ledger entries linked to this cycle yet.<br>Use the + button and select this crop cycle to see live P&L.</div>` : ''}`;
+  }
+  body.innerHTML = html + `<button class="btn-s" onclick="closeGenericModal()">Close</button>`;
+  body.scrollTop = 0;
   document.getElementById('generic-modal').classList.remove('hidden');
 }
 
@@ -6493,7 +7078,7 @@ function renderSeasonYieldComparison() {
     // Actual yield from harvestLogs linked to this cycle's fields (filter by cycle date range)
     const cycleFields = c.fields || [];
     const startDate = c.start || '1900-01-01';
-    const endDate   = c.harvest || new Date().toISOString().split('T')[0];
+    const endDate   = c.harvest || todayStr();
     const hLogs = (S.harvestLogs||[]).filter(l =>
       (l.fields||[]).some(fn => cycleFields.includes(fn)) &&
       l.date >= startDate && l.date <= endDate
@@ -6800,7 +7385,7 @@ function openInventoryModal(id) {
       <div class="fg"><label class="fl">Cost per Unit (Rs)</label><input class="fi" type="number" id="iv-cost" value="${item?.costPerUnit||''}" placeholder="e.g. 1200"></div>
     </div>
     <div class="frow">
-      <div class="fg"><label class="fl">Purchase Date</label><input class="fi" type="date" id="iv-pdate" value="${item?.purchaseDate||new Date().toISOString().split('T')[0]}"></div>
+      <div class="fg"><label class="fl">Purchase Date</label><input class="fi" type="date" id="iv-pdate" value="${item?.purchaseDate||todayStr()}"></div>
       <div class="fg"><label class="fl">Expiry Date</label><input class="fi" type="date" id="iv-expiry" value="${item?.expiry||''}"></div>
     </div>
     <!-- Equipment-specific fields -->
@@ -6932,7 +7517,7 @@ function renderTubewellLogs() {
     const totalHrs = S.tubewellLogs.reduce((s,l)=>s+l.hours,0);
     const totalCost = S.tubewellLogs.reduce((s,l)=>s+l.cost,0);
     const totalWater = S.tubewellLogs.reduce((s,l)=>s+(l.waterM3||0),0);
-    const thisMonth = S.tubewellLogs.filter(l=>l.date&&l.date.startsWith(new Date().toISOString().slice(0,7)));
+    const thisMonth = S.tubewellLogs.filter(l=>l.date&&l.date.startsWith(todayStr().slice(0,7)));
     const monthHrs = thisMonth.reduce((s,l)=>s+l.hours,0);
     sumEl.innerHTML = '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">'
       +`<div class="stat-card-sm"><div class="scv">${totalHrs.toFixed(1)}h</div><div class="scl">Total Runtime</div></div>`
@@ -7056,7 +7641,7 @@ function openTubewellLogModal(id) {
   document.getElementById('generic-modal-body').innerHTML=`
     <div class="frow">
       <div class="fg"><label class="fl">Tubewell</label><select class="fsel" id="twl-tw">${S.tubewells.length?twOpts:'<option value="">— Add tubewell first —</option>'}</select></div>
-      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="twl-date" value="${log?.date||new Date().toISOString().split('T')[0]}"></div>
+      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="twl-date" value="${log?.date||todayStr()}"></div>
     </div>
     <div class="frow">
       <div class="fg"><label class="fl">Runtime (hours)</label><input class="fi" type="number" id="twl-hrs" value="${log?.hours||''}" placeholder="e.g. 4.5" oninput="calcTwCost()"></div>
@@ -7093,6 +7678,8 @@ function saveTwLog() {
   const twId=document.getElementById('twl-tw').value;
   const hrs=parseFloat(document.getElementById('twl-hrs').value)||0;
   if(!twId||!hrs) { toast('⚠️ Select tubewell and enter hours'); return; }
+  const _twCost = parseFloat(document.getElementById('twl-cost').value)||0;
+  if(_twCost > 0 && !document.querySelectorAll('.twf-chk:checked').length) { toast('⚠️ Select the field(s) irrigated so the cost lands on the right crop'); return; }
   const log={
     id:_editTwLogId||uid(), tubewellId:twId,
     date:document.getElementById('twl-date').value,
@@ -7109,7 +7696,7 @@ function saveTwLog() {
     // New session: push a fresh ledger activity if cost > 0
     if(log.cost>0) {
       const tw=S.tubewells.find(t=>t.id===twId);
-      const newAct = {id:uid(),type:'Irrigation',fields:log.fields.length?log.fields:S.fields.map(f=>f.name),crop:log.crop||'',amount:log.cost,unit:'Rs',date:log.date,note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`,ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,source:'tubewellLog',sourceId:log.id};
+      const newAct = {id:uid(),type:'Irrigation',fields:log.fields.length?log.fields:[],crop:log.crop||'',amount:log.cost,unit:'Rs',date:log.date,note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`,ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:(tw&&tw.paidBy)||'owner',source:'tubewellLog',sourceId:log.id};
       S.activities.unshift(newAct);
       log.ledgerActivityId = newAct.id;
     }
@@ -7121,7 +7708,7 @@ function saveTwLog() {
       const tw=S.tubewells.find(t=>t.id===twId);
       S.activities = S.activities.map(a => {
         if(a.id !== linkedActId) return a;
-        return {...a, amount:log.cost, date:log.date, fields:log.fields.length?log.fields:S.fields.map(f=>f.name), crop:log.crop||'', note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`};
+        return {...a, amount:log.cost, date:log.date, fields:log.fields.length?log.fields:[], crop:log.crop||'', note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`};
       });
       log.ledgerActivityId = linkedActId;
     } else if(linkedActId && log.cost===0) {
@@ -7131,7 +7718,7 @@ function saveTwLog() {
     } else if(!linkedActId && log.cost>0) {
       // Was zero before, now has cost — create new ledger entry
       const tw=S.tubewells.find(t=>t.id===twId);
-      const newAct = {id:uid(),type:'Irrigation',fields:log.fields.length?log.fields:S.fields.map(f=>f.name),crop:log.crop||'',amount:log.cost,unit:'Rs',date:log.date,note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`,ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,source:'tubewellLog',sourceId:log.id};
+      const newAct = {id:uid(),type:'Irrigation',fields:log.fields.length?log.fields:[],crop:log.crop||'',amount:log.cost,unit:'Rs',date:log.date,note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`,ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:(tw&&tw.paidBy)||'owner',source:'tubewellLog',sourceId:log.id};
       S.activities.unshift(newAct);
       log.ledgerActivityId = newAct.id;
     }
@@ -7403,7 +7990,7 @@ function openReceivableModal(id) {
     </div>
     <div class="frow">
       <div class="fg"><label class="fl">Amount Lent (Rs)</label><input class="fi" type="number" id="rv-principal" value="${r?.principal||''}" placeholder="e.g. 50000"></div>
-      <div class="fg"><label class="fl">Date Lent</label><input class="fi" type="date" id="rv-date" value="${r?.date||new Date().toISOString().split('T')[0]}"></div>
+      <div class="fg"><label class="fl">Date Lent</label><input class="fi" type="date" id="rv-date" value="${r?.date||todayStr()}"></div>
     </div>
     <div class="frow">
       <div class="fg"><label class="fl">Interest Rate (% p.a.)</label><input class="fi" type="number" id="rv-rate" value="${r?.rate||''}" placeholder="0 for interest-free"></div>
@@ -7450,7 +8037,7 @@ function openRecPaymentModal(recId) {
       Outstanding: <b>${fmtRs(bal)}</b>
     </div>
     <div class="frow">
-      <div class="fg"><label class="fl">Date Received</label><input class="fi" type="date" id="rp-date" value="${new Date().toISOString().split('T')[0]}"></div>
+      <div class="fg"><label class="fl">Date Received</label><input class="fi" type="date" id="rp-date" value="${todayStr()}"></div>
       <div class="fg"><label class="fl">Amount (Rs)</label><input class="fi" type="number" id="rp-amount" placeholder="${bal}"></div>
     </div>
     <div class="fg"><label class="fl">Note</label><input class="fi" id="rp-note" placeholder="Cash / Transfer / Partial..."></div>
@@ -7753,6 +8340,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if(!S.wxActionLog) S.wxActionLog=[];
   if(!S.cycleCostLog) S.cycleCostLog=[];
   migrateAuxiliaryLogsToLedger();
+  runAfmMigrations();
 
   // Update crop selector from dynamic crops list
   const csel = document.getElementById('act-crop-select');
@@ -7767,7 +8355,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderSavedFertPlans();
   renderSavedIrrPlans();
   renderSavedPestPlans();
-  const de=document.getElementById('act-date'); if(de) de.value=new Date().toISOString().split('T')[0];
+  const de=document.getElementById('act-date'); if(de) de.value=todayStr();
   rebuildFieldChips();
   fetchWeather(false);
 });
@@ -9017,7 +9605,7 @@ function openCycleCostModal(id) {
       <div class="fg"><label class="fl">Unit</label><input class="fi" id="cl-unit" value="${l?.unit||''}" placeholder="Bag / L / Kg"></div>
     </div>
     <div class="frow">
-      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="cl-date" value="${l?.date||new Date().toISOString().split('T')[0]}"></div>
+      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="cl-date" value="${l?.date||todayStr()}"></div>
       <div class="fg"><label class="fl">Supplier</label><input class="fi" id="cl-supplier" value="${l?.supplier||''}" placeholder="Shop name"></div>
     </div>
     <div class="fg"><label class="fl">Note</label><input class="fi" id="cl-note" value="${l?.note||''}" placeholder="optional"></div>
@@ -9091,7 +9679,7 @@ function renderWxActionLog() {
   const logs = getLedgerWeatherRows();
 
   if(sumEl) {
-    const month = new Date().toISOString().slice(0,7);
+    const month = todayStr().slice(0,7);
     const thisMonth = logs.filter(l=>l.date.startsWith(month)).length;
     const postponed = logs.filter(l=>l.actionType.includes('postponed')||l.actionType.includes('skipped')).length;
     const applied = logs.filter(l=>l.actionType.includes('applied')||l.actionType.includes('triggered')).length;
@@ -9161,7 +9749,7 @@ function openWxActionModal(id) {
   document.getElementById('generic-modal-title').textContent = id?'Edit Weather Action':'Log Weather-Triggered Action';
   document.getElementById('generic-modal-body').innerHTML = `
     <div class="frow">
-      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="wx-al-date" value="${l?.date||new Date().toISOString().split('T')[0]}"></div>
+      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="wx-al-date" value="${l?.date||todayStr()}"></div>
       <div class="fg"><label class="fl">Crop</label><select class="fsel" id="wx-al-crop">${cropOpts}</select></div>
     </div>
     <div class="fg"><label class="fl">Weather Trigger</label><select class="fsel" id="wx-al-trigger">

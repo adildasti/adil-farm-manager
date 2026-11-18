@@ -266,7 +266,7 @@ const ENGINE = (() => {
   // UTILITY FUNCTIONS
   // ──────────────────────────────────────────────────────────────
 
-  function today() { return new Date().toISOString().split('T')[0]; }
+  function today() { return todayStr(); }
 
   function daysBetween(d1, d2) {
     // Returns d2 - d1 in days (positive = d2 is after d1)
@@ -279,7 +279,7 @@ const ENGINE = (() => {
   function addDays(dateStr, n) {
     const d = new Date(dateStr + 'T00:00:00');
     d.setDate(d.getDate() + n);
-    return d.toISOString().split('T')[0];
+    return localDateStr(d);
   }
 
   function fmtShort(dateStr) {
@@ -1087,7 +1087,7 @@ const ENGINE = (() => {
       return;
     }
 
-    const tod = new Date().toISOString().split('T')[0];
+    const tod = todayStr();
     const todayEvents = timeline.filter(e => e.dateSort <= tod);
     const upcomingEvents = timeline.filter(e => e.dateSort > tod);
 
@@ -1432,13 +1432,13 @@ const ENGINE = (() => {
   let opsCropFilter = [];
   let opsCycleFilter = [];
 
-  function today() { return new Date().toISOString().split('T')[0]; }
+  function today() { return todayStr(); }
   function parseDate(d) { return d ? new Date(d + 'T00:00:00') : null; }
   function addDays(d, n) {
     const dt = parseDate(d);
     if(!dt) return '';
     dt.setDate(dt.getDate() + n);
-    return dt.toISOString().split('T')[0];
+    return localDateStr(dt);
   }
   function daysBetween(a, b) {
     const da = parseDate(a), db = parseDate(b);

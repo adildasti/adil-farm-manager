@@ -584,7 +584,7 @@ Rules:
 
   async function _fetchLivePrices() {
     const live = {};
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayStr();
     const T = ms => new Promise((_, r) => setTimeout(() => r(new Error('to')), ms));
 
     // ── 1. USD/PKR live rate (open.er-api — free, no key) ─────────
@@ -1102,7 +1102,7 @@ Rules:
         commodities: new Map(), inputs: new Map(),
       };
       existing._kgCatalog   = liveData._kgCatalog;
-      existing._kgCatalogTs = liveData._kgCatalogTs || new Date().toISOString().split('T')[0];
+      existing._kgCatalogTs = liveData._kgCatalogTs || todayStr();
       _cache = existing;
       _saveCache(_cache);
     }

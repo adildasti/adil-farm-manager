@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-96.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=erp-2026-05-23">
+<link rel="stylesheet" href="style.css?v=erp-2026-11-18">
 </head>
 <body>
 
@@ -226,6 +226,7 @@
     <button class="erp-hub-card" onclick="showPage('ledger')"><span>Activity Ledger</span><small>Single source for field work, costs, sales, and weather actions</small></button>
     <button class="erp-hub-card" onclick="showPage('cycles')"><span>Crop Cycles</span><small>Season execution by field, crop, status, cost, and yield</small></button>
     <button class="erp-hub-card" onclick="showPage('tasks')"><span>Tasks</span><small>Pending work, approvals, reminders, and follow-ups</small></button>
+    <button class="erp-hub-card" onclick="showPage('harvest-ledger')"><span>Harvest Ledger</span><small>All yield entries by crop, linked to settlement and partner split</small></button>
     <button class="erp-hub-card" onclick="showPage('harvest-register')"><span>Harvest Register</span><small>Yield capture, picking logs, bags, and distribution</small></button>
     <button class="erp-hub-card" onclick="showPage('tracker')"><span>Crop Execution</span><small>Milestones and crop-stage variance tracking</small></button>
     <button class="erp-hub-card" onclick="showPage('plans')"><span>Season Planning</span><small>Crop season setup and agronomic plan templates</small></button>
@@ -300,7 +301,7 @@
     <div class="fp active" onclick="filterLedger(this,'all')">All</div>
     <div class="fp" onclick="filterLedger(this,'spray')">Spray</div>
     <div class="fp" onclick="filterLedger(this,'fertilizer')">Fertilizer</div>
-    <div class="fp" onclick="filterLedger(this,'harvest')">Harvest</div>
+    <div class="fp" onclick="showPage('harvest-ledger')">🌾 Harvest Ledger ›</div>
     <div class="fp" onclick="filterLedger(this,'irrigation')">Irrigation</div>
     <div class="fp" onclick="filterLedger(this,'sale')">Sale</div>
     <div class="fp" onclick="filterLedger(this,'labor')">Labor</div>
@@ -316,6 +317,25 @@
     <button onclick="exportLedgerJPEG()" style="flex:1;min-width:80px;padding:8px 4px;background:#e3f2fd;color:#1565c0;border:1px solid #bbdefb;border-radius:9px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">🖼️ JPEG</button>
   </div>
   <div class="timeline" id="timeline-feed"></div>
+</div>
+
+<!-- ===== HARVEST LEDGER ===== -->
+<div class="page" id="page-harvest-ledger">
+  <div class="ledger-header"><div><div class="pt">Harvest Ledger</div><div style="font-size:11px;color:var(--g4);margin-top:2px">All yield entries. Feeds crop cycles, settlement and partner split.</div></div><button style="background:none;border:none;font-size:22px;cursor:pointer;padding:0" onclick="openAddActivity('Harvest')">＋</button></div>
+  <div style="padding:0 12px 8px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+    <select class="fsel" id="hl-crop-filter" onchange="renderHarvestLedger()"><option value="all">All crops</option></select>
+    <select class="fsel" id="hl-source-filter" onchange="renderHarvestLedger()">
+      <option value="all">All sources</option><option value="harvestSac">Sac register</option><option value="cottonPicking">Cotton picking</option><option value="manual">Manual entries</option>
+    </select>
+  </div>
+  <div style="padding:0 12px 8px;display:flex;gap:8px;flex-wrap:wrap">
+    <button class="btn-s" style="margin-top:0" onclick="openHarvestDistModal()">⚖️ Partner Split</button>
+    <button class="btn-s" style="margin-top:0" onclick="showPage('settlement')">Settlement</button>
+    <button class="btn-s" style="margin-top:0" onclick="showPage('harvest-register')">Harvest Register</button>
+  </div>
+  <div id="hl-summary" style="padding:0 12px"></div>
+  <div class="timeline" id="hl-feed"></div>
+  <div class="sep16"></div>
 </div>
 
 <!-- ===== FIELDS ===== -->
@@ -766,6 +786,8 @@
     <div id="settlement-balance-card" style="border-radius:14px;padding:14px 16px;margin-bottom:12px"></div>
     <div class="sh" style="margin:0 0 8px"><div class="st">Unsettled Transactions</div><div class="sl2" onclick="showPage('ledger')">All Ledger →</div></div>
     <div id="settlement-items-list"></div>
+    <div class="sh" style="margin:12px 0 8px"><div class="st">Grain In Hand (Harvest Register)</div><div class="sl2" onclick="showPage('harvest-register')">Register →</div></div>
+    <div id="settlement-grain-list"></div>
     <div class="sh" style="margin:12px 0 8px"><div class="st">Yield Distributions</div><button class="btn-p" style="padding:6px 14px;font-size:13px" onclick="openHarvestDistModal()">+ Log Distribution</button></div>
     <div id="settlement-yield-list"></div>
     <div class="sh" style="margin:12px 0 8px"><div class="st">Settlement Payments</div><button class="btn-p" style="padding:6px 14px;font-size:13px" onclick="openSettlementModal()">+ Record Payment</button></div>
@@ -788,6 +810,7 @@
   </div>
   <div class="hr-tabs">
     <button class="hr-tab active" id="hr-tab-sacs" onclick="setHarvestRegisterTab('sacs')">Sac Calculator</button>
+    <button class="hr-tab" id="hr-tab-totals" onclick="setHarvestRegisterTab('totals')">Totals</button>
     <button class="hr-tab" id="hr-tab-cotton" onclick="setHarvestRegisterTab('cotton')">Cotton Picking</button>
     <button class="hr-tab" id="hr-tab-legacy" onclick="setHarvestRegisterTab('legacy')">Other Logs</button>
     <button class="hr-tab" id="hr-tab-analytics" onclick="setHarvestRegisterTab('analytics')">📊 Analytics</button>

@@ -863,7 +863,7 @@ const CROP_TRACKER = (() => {
         if (!ds.done) {
           const old = new Date(ds.plannedDate);
           old.setDate(old.getDate() + slipDays);
-          ds.plannedDate = old.toISOString().split('T')[0];
+          ds.plannedDate = localDateStr(old);
         }
       });
 
@@ -951,7 +951,7 @@ const CROP_TRACKER = (() => {
     if (!baseDate) return null;
     const d = new Date(baseDate);
     d.setDate(d.getDate() + offsetDays);
-    return d.toISOString().split('T')[0];
+    return localDateStr(d);
   }
 
   function _daysFromNow(dateStr) {
@@ -981,7 +981,7 @@ const CROP_TRACKER = (() => {
       return;
     }
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayStr();
     let html = '';
     active.forEach(t => {
       const kb = TAUNSA_KB[t.crop];
@@ -1040,7 +1040,7 @@ const CROP_TRACKER = (() => {
         </select>
         <div id="ct-kb-note" style="font-size:11px;color:#856404;background:var(--al);border-radius:7px;padding:7px 9px;margin-bottom:8px;line-height:1.6"></div>
         <label class="fl">Start Date <span style="font-size:10px;color:var(--g4)">(sow date or transplant date)</span></label>
-        <input type="date" id="ct-start-date" class="fi" value="${new Date().toISOString().split('T')[0]}" style="margin-bottom:8px">
+        <input type="date" id="ct-start-date" class="fi" value="${todayStr()}" style="margin-bottom:8px">
         <label class="fl">Fields (hold Ctrl/tap for multi)</label>
         <select id="ct-fields" class="fi" multiple size="3" style="margin-bottom:8px">${fieldOptions}</select>
         <label class="fl">Link to Active Cycle (optional)</label>
@@ -1187,7 +1187,7 @@ const CROP_TRACKER = (() => {
         </div>
         ${ms.criticalNote ? `<div style="background:var(--al);border-radius:8px;padding:8px 10px;margin-bottom:12px;font-size:11px;color:#856404;line-height:1.5">⚠️ ${ms.criticalNote}</div>` : ''}
         <label class="fl">Actual Date Done</label>
-        <input type="date" id="ct-log-date" class="fi" value="${new Date().toISOString().split('T')[0]}" style="margin-bottom:10px">
+        <input type="date" id="ct-log-date" class="fi" value="${todayStr()}" style="margin-bottom:10px">
         <label class="fl">Item / Input Used (optional)</label>
         <input type="text" id="ct-log-item" class="fi" placeholder="e.g. DAP 1 bag, Chlorpyrifos 500ml…" style="margin-bottom:10px">
         <div style="display:flex;gap:8px;margin-bottom:10px">

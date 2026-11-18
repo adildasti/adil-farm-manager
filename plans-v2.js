@@ -752,7 +752,7 @@ function cspSavePlan() {
     rows: _csp.rows.map(r => ({ ...r })),
     costPerAc,
     grandTotal: costPerAc * totalAcres,
-    date: new Date().toISOString().split('T')[0],
+    date: todayStr(),
   };
   S.cropSeasonPlans.push(plan);
   save();
