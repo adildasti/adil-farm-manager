@@ -236,6 +236,7 @@ function updateStorageStatusUI() {
   if(storageEl) storageEl.textContent = _afmStorageReady ? 'IndexedDB local database active' : 'Legacy storage fallback';
   const backupEl = document.getElementById('last-backup-status');
   if(backupEl) backupEl.textContent = backupAgeLabel(getLastBackupDate());
+  if(typeof renderBackupSettings === 'function' && S && S.dataMeta) renderBackupSettings();
   updateNetworkStatusUI();
 }
 
@@ -276,34 +277,120 @@ function recordAuditTrail(entity, recordId, action, before, after) {
 // ================================================================
 // EXPORT / IMPORT
 // ================================================================
-function exportData() {
+function buildBackupBlob() {
+  // Include GeoMeasure saved plots so the backup is truly complete
+  let geoMeasureSaved = [];
   try {
-    // Include GeoMeasure saved plots so the backup is truly complete
-    let geoMeasureSaved = [];
-    try {
-      const gmpRaw = localStorage.getItem('gmp_v4');
-      if(gmpRaw) geoMeasureSaved = JSON.parse(gmpRaw);
-    } catch(_) {}
+    const gmpRaw = localStorage.getItem('gmp_v4');
+    if(gmpRaw) geoMeasureSaved = JSON.parse(gmpRaw);
+  } catch(_) {}
+  const backupIso = new Date().toISOString();
+  const backup = Object.assign({}, S, {
+    _geoMeasureSaved: geoMeasureSaved,
+    _backupVersion: 4,
+    _backupDate: backupIso,
+    _appVersion: 'AFM v2',
+    _storageEngine: _afmStorageReady ? 'IndexedDB' : 'Legacy fallback',
+  });
+  return {blob: new Blob([JSON.stringify(backup, null, 2)], {type: 'application/json'}), backupIso, geoCount: geoMeasureSaved.length};
+}
 
-    const backupIso = new Date().toISOString();
-    setLastBackupDate(backupIso);
-    const backup = Object.assign({}, S, {
-      _geoMeasureSaved: geoMeasureSaved,
-      _backupVersion: 4,
-      _backupDate: backupIso,
-      _appVersion: 'AFM v2',
-      _storageEngine: _afmStorageReady ? 'IndexedDB' : 'Legacy fallback',
-    });
-
-    const json = JSON.stringify(backup, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const date = todayStr();
-    const geoCount = geoMeasureSaved.length;
-    saveFileToDevice(blob, `afm-backup-${date}.json`, '✅ Backup saved — farm data + ' + geoCount + ' GeoMeasure plot' + (geoCount!==1?'s':''));
+// Save the file AND open the share sheet (WhatsApp, Drive, email...). A backup only counts once the file was really written.
+async function exportData() {
+  try {
+    const {blob, backupIso, geoCount} = buildBackupBlob();
+    const ok = await saveFileToDevice(blob, `afm-backup-${todayStr()}.json`, '✅ Backup saved - farm data + ' + geoCount + ' GeoMeasure plot' + (geoCount!==1?'s':''));
+    if(ok) { setLastBackupDate(backupIso); S.dataMeta.backupSnoozeUntil = ''; save(); renderBackupBanner(); renderBackupSettings(); }
+    return ok;
   } catch(e) {
     toast('⚠️ Export failed: ' + e.message);
+    return false;
   }
 }
+
+// ---------- Backup reminders + automatic copy on the phone ----------
+function backupReminderDays() {
+  const v = S?.dataMeta?.backupReminderDays;
+  return Number.isFinite(Number(v)) && v !== undefined && v !== null && v !== '' ? Number(v) : 7;
+}
+function autoBackupEnabled() { return S?.dataMeta?.autoBackup !== false; }
+function isNativeApp() { const c = window.Capacitor; return !!(c && c.isNativePlatform && c.isNativePlatform()); }
+
+function daysSinceBackup() {
+  const iso = getLastBackupDate();
+  if(!iso) return Infinity;
+  const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  return Number.isFinite(d) ? Math.max(0, d) : Infinity;
+}
+
+function backupIsDue() {
+  const days = backupReminderDays();
+  if(!days) return false;
+  const snooze = S?.dataMeta?.backupSnoozeUntil;
+  if(snooze && new Date(snooze) > new Date()) return false;
+  return daysSinceBackup() >= days;
+}
+
+function snoozeBackupReminder() {
+  const t = new Date(); t.setDate(t.getDate() + 1);
+  S.dataMeta.backupSnoozeUntil = t.toISOString();
+  save(); renderBackupBanner();
+}
+
+function renderBackupBanner() {
+  const el = document.getElementById('dash-backup-banner'); if(!el) return;
+  if(!backupIsDue()) { el.innerHTML = ''; return; }
+  const d = daysSinceBackup();
+  const stale = d === Infinity || d >= backupReminderDays() * 2;
+  const auto = S?.dataMeta?.lastAutoBackupAt ? `<div style="font-size:11px;margin-top:3px;opacity:.85">An automatic copy is on this phone, but it is lost if the phone is.</div>` : '';
+  el.innerHTML = `<div style="background:${stale ? 'var(--rl)' : 'var(--al)'};border:1px solid ${stale ? '#f5c6cb' : '#fde68a'};border-radius:12px;padding:11px 14px;margin:8px 0">
+    <div style="font-size:13px;font-weight:700;color:${stale ? 'var(--rd)' : '#856404'}">💾 Back up your farm data</div>
+    <div style="font-size:12px;color:var(--g7);margin-top:2px">${esc(d === Infinity ? 'No backup has been shared yet.' : backupAgeLabel(getLastBackupDate()) + '.')} Send a copy to WhatsApp or Google Drive.</div>${auto}
+    <div style="display:flex;gap:8px;margin-top:8px"><button class="btn-p" style="padding:8px 14px;font-size:13px;margin:0" onclick="exportData()">📤 Share backup now</button><button class="btn-s" style="padding:8px 14px;font-size:13px;margin:0" onclick="snoozeBackupReminder()">Later</button></div>
+  </div>`;
+}
+
+function setBackupReminderDays(v) { S.dataMeta.backupReminderDays = parseInt(v, 10) || 0; save(); renderBackupBanner(); }
+function setAutoBackup(on) { S.dataMeta.autoBackup = !!on; save(); renderBackupSettings(); if(on) autoBackupIfDue(true); }
+
+function renderBackupSettings() {
+  const sel = document.getElementById('bk-days'); if(sel) sel.value = String(backupReminderDays());
+  const chk = document.getElementById('bk-auto'); if(chk) { chk.checked = autoBackupEnabled(); chk.disabled = !isNativeApp(); }
+  const st = document.getElementById('bk-auto-status');
+  if(st) {
+    const m = S?.dataMeta || {};
+    st.textContent = !isNativeApp() ? 'Automatic phone copies work in the installed Android app only.'
+      : m.autoBackupError ? 'Last automatic copy failed: ' + m.autoBackupError
+      : m.lastAutoBackupAt ? 'Last automatic copy: ' + new Date(m.lastAutoBackupAt).toLocaleString() + ' (Documents/AdilFarm)'
+      : 'No automatic copy yet. The first one is made the next time the app opens.';
+  }
+}
+
+// Writes Documents/AdilFarm/AFM_AutoBackup_1.json or _2.json (alternating, so only the last two stay)
+async function autoBackupIfDue(force) {
+  try {
+    if(!isNativeApp() || !autoBackupEnabled()) return false;
+    const FS = window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem;
+    if(!FS) return false;
+    const last = S.dataMeta.lastAutoBackupAt ? new Date(S.dataMeta.lastAutoBackupAt).getTime() : 0;
+    const everyMs = Math.max(1, Math.min(7, backupReminderDays() || 7)) * 86400000;
+    if(!force && Date.now() - last < everyMs) return false;
+    const {blob, backupIso} = buildBackupBlob();
+    const data = await blobToBase64(blob);
+    const slot = (S.dataMeta.autoBackupSlot === 1) ? 2 : 1;
+    await FS.writeFile({path: `AdilFarm/AFM_AutoBackup_${slot}.json`, data, directory: 'DOCUMENTS', recursive: true});
+    S.dataMeta.autoBackupSlot = slot;
+    S.dataMeta.lastAutoBackupAt = backupIso;
+    S.dataMeta.autoBackupError = '';
+    save(); renderBackupSettings();
+    return true;
+  } catch(e) {
+    S.dataMeta.autoBackupError = (e && e.message) || String(e);
+    save(); renderBackupSettings();
+    return false;
+  }
+}
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') { try { renderBackupBanner(); autoBackupIfDue(); } catch(_) {} } });
 
 function importData() {
   const input = document.createElement('input');
@@ -1618,6 +1705,7 @@ function renderDash() {
   if(el('dash-partner-share')) el('dash-partner-share').textContent = fmtRs(fin.partnerNet);
   renderDashboardOps();
 
+  renderBackupBanner();
   // Alerts — dynamic
   const alertEl = el('dash-alerts');
   if(alertEl) {
@@ -4152,7 +4240,9 @@ function _cplReturnIfAny() {
 function deleteAct(id) {
   const target = S.activities.find(a => a.id === id);
   if(target && REGISTER_MANAGED_SOURCES.includes(target.source)) { toast('This entry is managed by the Harvest Register. Delete it there so both stay in sync.'); return; }
-  if(!confirm('Delete this activity? This cannot be undone.')) return;
+  const stockNote = target && target.inventoryUse ? `\n\n${target.inventoryUse.qty} ${target.inventoryUse.unit || ''} of ${target.inventoryUse.name} will go back into stock.` : '';
+  if(!confirm('Delete this activity? This cannot be undone.' + stockNote)) return;
+  if(target && target.inventoryUse) restoreInventory(target);
   S.activities = S.activities.filter(a => a.id !== id);
   refreshCycleHarvestState();
   save(); closeGenericModal(); renderLedger(); renderDash(); renderLedgerDerivedViewsIfActive(); toast('Activity deleted'); _cplReturnIfAny();
@@ -4170,7 +4260,13 @@ function repeatActivity(id) {
     attachments: attachmentList(a).map(att => ({...att, id:uid(), createdAt:new Date().toISOString()})),
   };
   if(!clone.note) clone.note = 'Repeated from '+fmtDate(a.date);
+  if(a.inventoryUse) {
+    const item = (S.inventory || []).find(i => i.id === a.inventoryUse.itemId);
+    clone.inventoryUse = item ? {...a.inventoryUse} : undefined;
+    if(item && item.qty !== null && item.qty !== undefined && item.qty < a.inventoryUse.qty && !confirm(`Only ${item.qty} ${item.unit || ''} of ${item.name} is in stock. Repeat anyway?`)) return;
+  }
   S.activities.unshift(clone);
+  if(clone.inventoryUse) consumeInventory((S.inventory || []).find(i => i.id === clone.inventoryUse.itemId), clone.inventoryUse.qty, clone);
   syncCycleFromActivity(clone);
   save(); closeGenericModal(); renderLedger(); renderDash(); renderLedgerDerivedViewsIfActive(); toast('Activity repeated');
 }
@@ -4179,6 +4275,7 @@ function repeatActivity(id) {
 // ADD ACTIVITY MODAL
 // ================================================================
 let actType = null, selFields = {}, actPaidBy = 'owner';
+let _actShareTouched = false;
 
 function selectPaidBy(el, val) {
   actPaidBy = val;
@@ -4231,6 +4328,25 @@ function rebuildCycleSelectForAdd(preferredId) {
   if(prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
   else if(matches.length === 1) sel.value = matches[0].id;
   else sel.value = '';
+  applyCycleShareDefault();
+}
+
+// New entries start with the share agreed for the chosen / matching crop cycle (until the user edits the split by hand)
+function applyCycleShareDefault() {
+  const hint = document.getElementById('act-share-hint');
+  if(_actShareTouched) return;
+  if(actType === 'Labor (Partner)' || actType === 'Labor (Owner)') { if(hint) hint.textContent = ''; return; }
+  const cid = document.getElementById('act-cycle-select')?.value || '';
+  const fields = selectedActivityFieldNames();
+  const crop = document.getElementById('act-crop-select')?.value || '';
+  const date = document.getElementById('act-date')?.value || '';
+  const cyc = cid ? (S.cycles || []).find(c => c.id === cid) : (fields.length ? findCycleForActivity({fields, crop, date}) : null);
+  const op = cyc ? arrangementOwnerPct(cyc.id) : 50;
+  const oe = document.getElementById('act-owner-pct'), pe = document.getElementById('act-partner-pct');
+  if(oe) oe.value = op;
+  if(pe) pe.value = 100 - op;
+  if(hint) hint.textContent = cyc && op !== 50 ? `Using the ${cyc.crop} cycle share: you ${op}% / partner ${100 - op}%` : '';
+  try { updateSharePreview(); calcDistribution(); updateSettlementPreview(); } catch(_) {}
 }
 
 function toggleActWeatherFields(force) {
@@ -4251,6 +4367,8 @@ function openAddActivity(type) {
   activityAttachmentDraft = [];
   actType = null;
   actPaidBy = 'owner';
+  _actShareTouched = false;
+  try { refreshStockUseSection(); } catch(_) {}
   document.querySelectorAll('.fchip').forEach(c => c.classList.remove('selected'));
   document.querySelectorAll('.atb').forEach(b => b.classList.remove('selected'));
   const de = document.getElementById('act-date'); if(de) de.value = todayStr();
@@ -4291,6 +4409,8 @@ function selectActType(t) {
   const op = document.getElementById('act-owner-pct'), pp = document.getElementById('act-partner-pct');
   if(op) op.value = isLO ? 100 : (isLP ? 0 : 50);
   if(pp) pp.value = isLO ? 0 : (isLP ? 100 : 50);
+  _actShareTouched = false;
+  refreshStockUseSection();
   rebuildFieldChips();
   rebuildCycleSelectForAdd();
   populateActContextSelects();
@@ -4342,6 +4462,7 @@ function calcDistribution() {
 }
 
 function syncSplit(caller) {
+  _actShareTouched = true;
   const opEl = document.getElementById('act-owner-pct');
   const ppEl = document.getElementById('act-partner-pct');
   const warnEl = document.getElementById('split-warn');
@@ -4417,6 +4538,16 @@ function saveActivity() {
     const inferred = findCycleForActivity(newAct);
     if(inferred) newAct.cycleId = inferred.id;
   }
+  let stockItem = null, stockQty = 0;
+  const stockId = (!isH && STOCK_CATEGORY_BY_TYPE[actType]) ? (document.getElementById('stock-item')?.value || '') : '';
+  if(stockId) {
+    stockItem = (S.inventory || []).find(i => i.id === stockId) || null;
+    stockQty = parseFloat(document.getElementById('stock-qty')?.value) || 0;
+    if(stockItem && !(stockQty > 0)) { toast('⚠️ Enter how much stock was used'); return; }
+    if(stockItem && stockItem.qty !== null && stockItem.qty !== undefined && stockQty > stockItem.qty &&
+       !confirm(`Only ${stockItem.qty} ${stockItem.unit || ''} of ${stockItem.name} is in stock, but you entered ${stockQty}.\n\nUse it anyway? Stock will show a negative balance.`)) return;
+    if(stockItem) newAct.inventoryUse = {itemId: stockItem.id, name: stockItem.name, qty: stockQty, unit: stockItem.unit || '', unitCost: parseFloat(document.getElementById('stock-unit-cost')?.value) || stockItem.costPerUnit || 0};
+  }
   if(isH) {
     const _hp = parseFloat(document.getElementById('harvest-price')?.value) || 0;
     const _disp = document.getElementById('harvest-disposition')?.value || 'Storage';
@@ -4428,6 +4559,7 @@ function saveActivity() {
   }
   syncCycleFromActivity(newAct);
   S.activities.unshift(newAct);
+  if(stockItem) consumeInventory(stockItem, stockQty, newAct);
   // FIX #6: auto-create matching Sale activity if harvest disposition = Sale and price entered
   if(isH) {
     const harvestPrice = parseFloat(document.getElementById('harvest-price')?.value)||0;
@@ -4634,10 +4766,40 @@ function openCycleModal(id) {
       <div class="fg"><label class="fl">Target Yield (Mnd)</label><input class="fi" type="number" id="cy-yield" value="${c?.targetYield||''}" placeholder="e.g. 25"></div>
       <div class="fg"><label class="fl">Status</label><select class="fsel" id="cy-status">${statusOpts}</select></div>
     </div>
+    <div style="background:var(--al);border:1px solid #fde68a;border-radius:10px;padding:10px 12px;margin-bottom:10px">
+      <div style="font-size:12px;font-weight:700;color:#856404;margin-bottom:6px">🤝 Share arrangement for this crop</div>
+      <div class="frow">
+        <div class="fg"><label class="fl">Your share %</label><input class="fi" type="number" id="cy-owner-pct" min="0" max="100" value="${c ? arrangementOwnerPct(c.id) : 50}" oninput="cySyncShare('owner')"></div>
+        <div class="fg"><label class="fl">Partner share %</label><input class="fi" type="number" id="cy-partner-pct" min="0" max="100" value="${c ? 100 - arrangementOwnerPct(c.id) : 50}" oninput="cySyncShare('partner')"></div>
+      </div>
+      <div style="font-size:11px;color:var(--g4);line-height:1.5">New entries for this crop start with this split. It also decides each side's share of the harvest and of grain taken home.</div>
+      ${c && cycleShareEntryCount(c) ? `<label style="display:flex;align-items:flex-start;gap:8px;margin-top:8px;font-size:12px;cursor:pointer"><input type="checkbox" id="cy-apply-share" style="width:17px;height:17px;margin-top:1px;accent-color:var(--gm)"><span>Also change the split on the <b>${cycleShareEntryCount(c)}</b> existing entries of this cycle (labour-only entries keep their own rule)</span></label>` : ''}
+    </div>
     <div style="font-size:11px;color:var(--g4);margin:2px 0 10px;line-height:1.5">Cost, harvest and owner net are calculated from ledger + entries. Use the main + button for seed, fertilizer, spray, irrigation, harvest, sale and labor.</div>
     <button class="btn-p mt8" onclick="saveCycleModal()">💾 ${id?'Update':'Create'} Cycle</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
+}
+
+function cySyncShare(caller) {
+  const o = document.getElementById('cy-owner-pct'), p = document.getElementById('cy-partner-pct');
+  if(!o || !p) return;
+  const v = Math.min(100, Math.max(0, parseFloat(caller === 'owner' ? o.value : p.value) || 0));
+  if(caller === 'owner') { o.value = v; p.value = 100 - v; } else { p.value = v; o.value = 100 - v; }
+}
+
+function cycleShareEntryCount(c) {
+  return (S.activities || []).filter(a => activityBelongsToCycle(a, c) && !a.laborPartnerOnly && !a.laborOwnerOnly).length;
+}
+
+// Rewrite the owner/partner split of a cycle's existing entries (labour-only entries are left alone)
+function applyCycleShareToEntries(cycle, ownerPct) {
+  let n = 0;
+  (S.activities || []).forEach(a => {
+    if(!activityBelongsToCycle(a, cycle) || a.laborPartnerOnly || a.laborOwnerOnly) return;
+    a.ownerPct = ownerPct; a.partnerPct = 100 - ownerPct; n++;
+  });
+  return n;
 }
 
 function saveCycleModal() {
@@ -4646,7 +4808,11 @@ function saveCycleModal() {
   const fields = [...document.querySelectorAll('.cy-fchk:checked')].map(x=>x.value);
   if(!fields.length) { toast('⚠️ Select at least one field'); return; }
   const existing = editingId ? S.cycles.find(c=>c.id===editingId) : null;
+  const _shareRaw = parseFloat(document.getElementById('cy-owner-pct')?.value);
+  const shareOwner = Number.isFinite(_shareRaw) ? Math.min(100, Math.max(0, _shareRaw)) : 50;
+  const prevShare = existing ? arrangementOwnerPct(existing.id) : 50;
   const rec = {
+    ...(existing || {}),
     id: editingId||uid(),
     crop: cropName,
     emoji: crop?.emoji||'🌱',
@@ -4657,11 +4823,18 @@ function saveCycleModal() {
     totalCost: existing?.totalCost || 0,
     ownerProfit: existing?.ownerProfit || 0,
     status: document.getElementById('cy-status').value,
+    ownerPct: shareOwner,
+    partnerPct: 100 - shareOwner,
   };
   if(editingId) S.cycles = S.cycles.map(c=>c.id===editingId?rec:c);
   else S.cycles.push(rec);
-  save(); closeGenericModal(); renderCycles(); renderDash();
-  toast(editingId?'✅ Cycle updated':'✅ Cycle created'); editingId=null;
+  let applied = 0;
+  if(document.getElementById('cy-apply-share')?.checked) {
+    applied = applyCycleShareToEntries(rec, shareOwner);
+    recordAuditTrail('cycleShare', rec.id, 'update', {ownerPct: prevShare}, {ownerPct: shareOwner, entriesChanged: applied});
+  }
+  save(); closeGenericModal(); renderCycles(); renderDash(); renderLedgerDerivedViewsIfActive();
+  toast(editingId ? (applied ? `✅ Cycle updated - split changed on ${applied} entries` : '✅ Cycle updated') : '✅ Cycle created'); editingId=null;
 }
 
 
@@ -6912,6 +7085,7 @@ function cplRender(cycleId) {
       (isH ? line('Quantity', `${round1(a.amount)} Mnd (${Math.round(a.amount * 40 * 10) / 10} kg)`) + line('Where it is', esc(a.allocation || 'Unassigned')) + line('Sold', round1(a.soldQty || 0) + ' Mnd')
            : line('Amount', fmtRs(a.amount)) + line('Category', a.type === 'Sale' ? 'Revenue' : costCategoryForActivity(a)) + line('Your share', fmtRs(shareAmount(a, 'owner'))) + line('Partner share', fmtRs(shareAmount(a, 'partner'))) + (cplPaidLabel(a) ? line(a.type === 'Sale' ? 'Received by' : 'Paid by', cplPaidLabel(a)) : '')) +
       line('Split', lab) + line('Fields', esc((a.fields || []).join(', ') || '-')) + line('Crop', esc(a.crop || '-')) +
+      (a.inventoryUse ? line('Stock used', `${round1(a.inventoryUse.qty)} ${esc(a.inventoryUse.unit || '')} of ${esc(a.inventoryUse.name || 'item')} @ ${fmtRs(a.inventoryUse.unitCost || 0)}`) : '') +
       (a.note ? line('Note', esc(a.note)) : '') +
       (a.source ? line('Created from', esc(a.source === 'harvestSac' ? 'Sac register' : a.source === 'cottonPicking' ? 'Cotton picking' : a.source === 'cottonPickerPayment' ? 'Cotton picker payment' : a.source === 'tubewellLog' ? 'Tubewell log' : a.source)) : '') +
       (attachmentList(a).length ? line('Photos', attachmentList(a).length + ' attached') : '') +
@@ -6927,7 +7101,7 @@ function cplRender(cycleId) {
         <div class="cpl-hint">Harvested ${round1(p.harvestMnd)} Mnd - Sold ${round1(p.soldMnd)} - Unsold ${round1(p.unsoldMnd)}</div>
         ${p.unsoldValue ? `<div class="cpl-hint">Unsold stock ~ ${fmtRs(p.unsoldValue)} at ${fmtRs(p.valuationRate)}/Mnd (${p.valuationSrc})</div><div style="font-size:13px;margin-top:4px">Net incl. unsold stock: <b style="color:${p.netInclStock >= 0 ? 'var(--gm)' : 'var(--rd)'}">${fmtRs(p.netInclStock)}</b> (${fmtRs(p.netPerAcreInclStock)}/ac)</div>` : (p.unsoldMnd > 0 ? '<div class="cpl-hint" style="color:#856404">Unsold grain is not valued yet. Tap to set a rate.</div>' : '')}
       </div>` : '';
-    html = `<div style="font-size:11px;color:var(--g4);margin-bottom:10px">${esc(c.fields.join(' · '))} · ${p.totalAcres.toFixed(2)} acres · Tap any figure to drill down</div>
+    html = `<div style="font-size:11px;color:var(--g4);margin-bottom:10px">${esc(c.fields.join(' · '))} · ${p.totalAcres.toFixed(2)} acres · Share you ${arrangementOwnerPct(c.id)}% / partner ${100 - arrangementOwnerPct(c.id)}% · Tap any figure to drill down</div>
       <div class="cpl-grid">
         ${tile('cpl-g', 'Revenue', fmtRs(p.rev), fmtRs(p.revenuePerAcre) + '/ac', 'rev', 'var(--gd)')}
         ${tile('cpl-r', 'Total Cost', fmtRs(p.exp), fmtRs(p.costPerAcre) + '/ac', 'cost', 'var(--rd)')}
@@ -7294,7 +7468,8 @@ function renderInventory() {
       +`<div style="background:${expired?'var(--rl)':'#fff'};border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:var(--rd)">${expired}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Expired</div></div>`
       +`<div style="background:${lowStock?'var(--al)':'#fff'};border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:#856404">${lowStock}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Low Stock</div></div>`
       +`<div style="background:${eqServiceDue?'var(--rl)':'#fff'};border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:${eqServiceDue?'var(--rd)':'var(--g4)'}">${eqServiceDue}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Svc Due</div></div>`
-      +'</div>';
+      +'</div>'
+      +`<div style="font-size:12px;color:var(--g4);margin:0 2px 8px">Stock on hand (consumables): <b style="color:var(--g7)">${fmtRs(Math.round(S.inventory.filter(i=>i.category!=='Equipment'&&i.status!=='finished').reduce((t,i)=>t+Math.max(0,i.qty||0)*(i.costPerUnit||0),0)))}</b> - costed to crops when used</div>`;
   }
 
   // List
@@ -7348,6 +7523,8 @@ function renderInventory() {
       ${item.notes?`<div style="font-size:11px;color:var(--g4);background:var(--g1);border-radius:6px;padding:5px 8px;margin-bottom:6px">${item.notes}</div>`:''}
       <div style="display:flex;gap:6px">
         <button class="edit-btn" onclick="openInventoryModal('${item.id}')">✏️ Edit</button>
+        ${item.category!=='Equipment' ? `<button onclick="openRestockModal('${item.id}')" style="background:var(--bll);color:var(--bl);border:none;border-radius:6px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">➕ Restock</button>` : ''}
+        <button onclick="openInventoryHistory('${item.id}')" style="background:var(--g1);color:var(--g7);border:none;border-radius:6px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">📜</button>
         <button onclick="adjustInventoryQty('${item.id}')" style="background:var(--gp);color:var(--gm);border:none;border-radius:6px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">± Qty</button>
         <button class="del-btn" onclick="deleteInventoryItem('${item.id}')">🗑</button>
       </div>
@@ -7404,6 +7581,7 @@ function openInventoryModal(id) {
         <div class="fg"><label class="fl">Depreciation (Rs/yr)</label><input class="fi" type="number" id="iv-eq-dep" value="${item?.eqDepreciation||''}" placeholder="e.g. 50000"></div>
       </div>
     </div>
+    <div class="fg"><label class="fl">Who paid for this purchase</label><select class="fsel" id="iv-paidby">${[['owner','You'],['partner','Partner'],['split','Split']].map(([v,l])=>`<option value="${v}" ${(item?.paidBy||'owner')===v?'selected':''}>${l}</option>`).join('')}</select><div style="font-size:10px;color:var(--g4);margin-top:3px">Cost is charged to the crop when you use this stock in an activity, and uses this payer.</div></div>
     <div class="fg"><label class="fl">Supplier / Shop</label><input class="fi" id="iv-supplier" value="${item?.supplier||''}" placeholder="e.g. Ahmed Agri Store, Taunsa"></div>
     <div class="fg"><label class="fl">Notes</label><input class="fi" id="iv-notes" value="${item?.notes||''}" placeholder="Application rate, storage notes..."></div>
     <button class="btn-p mt8" onclick="saveInventoryItem()">💾 ${id?'Update':'Save'} Item</button>
@@ -7411,16 +7589,24 @@ function openInventoryModal(id) {
   document.getElementById('generic-modal').classList.remove('hidden');
 }
 
+const STOCK_CATEGORY_BY_TYPE = {Seed:'Seed', Fertilizer:'Fertilizer', Spray:'Pesticide'};
+const _numOrNull = v => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
+
 function saveInventoryItem() {
   const name = document.getElementById('iv-name').value.trim();
   if(!name) { toast('⚠️ Enter item name'); return; }
+  const existingItem = _editInvId ? (S.inventory || []).find(x => x.id === _editInvId) : null;
+  const newQty = _numOrNull(document.getElementById('iv-qty').value);
   const item = {
+    ...(existingItem || {}),
     id: _editInvId||uid(),
     name, category: document.getElementById('iv-cat').value,
     status: document.getElementById('iv-status').value,
-    qty: parseFloat(document.getElementById('iv-qty').value)||null,
+    qty: newQty,
+    paidBy: document.getElementById('iv-paidby')?.value || existingItem?.paidBy || 'owner',
+    moves: existingItem?.moves || [],
     unit: document.getElementById('iv-unit').value.trim(),
-    minQty: parseFloat(document.getElementById('iv-minqty').value)||null,
+    minQty: _numOrNull(document.getElementById('iv-minqty').value) || null,
     costPerUnit: parseFloat(document.getElementById('iv-cost').value)||null,
     purchaseDate: document.getElementById('iv-pdate').value,
     expiry: document.getElementById('iv-expiry').value||null,
@@ -7433,10 +7619,131 @@ function saveInventoryItem() {
     eqDepreciation: parseFloat(document.getElementById('iv-eq-dep')?.value)||null,
   };
   if(!S.inventory) S.inventory=[];
+  if(existingItem) {
+    const delta = (newQty || 0) - (existingItem.qty || 0);
+    if(newQty !== null && delta !== 0) item.moves.push({id:uid(), date:todayStr(), type:'adjust', qty:delta, note:'Edited stock quantity'});
+  } else if(newQty) {
+    item.moves.push({id:uid(), date:item.purchaseDate || todayStr(), type:'purchase', qty:newQty, unitCost:item.costPerUnit || 0, note:'Opening stock'});
+  }
+  if(item.qty !== null && item.qty <= 0) item.status = 'finished';
   if(_editInvId) S.inventory = S.inventory.map(x=>x.id===_editInvId?item:x);
   else S.inventory.push(item);
   save(); closeGenericModal(); renderInventory(); renderDashIfActive();
   toast(_editInvId?'✅ Item updated':'✅ Item added'); _editInvId=null;
+}
+
+function openRestockModal(id) {
+  const item = (S.inventory||[]).find(x=>x.id===id); if(!item) return;
+  document.getElementById('generic-modal-title').textContent = `➕ Restock: ${item.name}`;
+  document.getElementById('generic-modal-body').innerHTML = `
+    <div style="background:var(--g1);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px">In stock: <strong>${item.qty ?? 0} ${esc(item.unit||'')}</strong>${item.costPerUnit ? ` at ${fmtRs(item.costPerUnit)}/${esc(item.unit||'unit')}` : ''}</div>
+    <div class="frow">
+      <div class="fg"><label class="fl">Quantity bought</label><input class="fi" type="number" id="rs-qty" placeholder="e.g. 10"></div>
+      <div class="fg"><label class="fl">Cost per unit (Rs)</label><input class="fi" type="number" id="rs-cost" value="${item.costPerUnit||''}" placeholder="e.g. 1200"></div>
+    </div>
+    <div class="frow">
+      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="rs-date" value="${todayStr()}"></div>
+      <div class="fg"><label class="fl">Paid by</label><select class="fsel" id="rs-paidby">${[['owner','You'],['partner','Partner'],['split','Split']].map(([v,l])=>`<option value="${v}" ${(item.paidBy||'owner')===v?'selected':''}>${l}</option>`).join('')}</select></div>
+    </div>
+    <div class="fg"><label class="fl">Supplier / Shop</label><input class="fi" id="rs-supplier" value="${esc(item.supplier||'')}"></div>
+    <div style="font-size:11px;color:var(--g4);margin-bottom:10px">The unit cost becomes a weighted average of old and new stock, so crops are charged a fair cost.</div>
+    <button class="btn-p" onclick="saveRestock('${id}')">✓ Add to stock</button>
+    <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
+  document.getElementById('generic-modal').classList.remove('hidden');
+}
+
+function saveRestock(id) {
+  const item = (S.inventory||[]).find(x=>x.id===id); if(!item) return;
+  const add = parseFloat(document.getElementById('rs-qty').value);
+  if(!(add > 0)) { toast('⚠️ Enter the quantity bought'); return; }
+  const cost = parseFloat(document.getElementById('rs-cost').value) || 0;
+  const oldQty = Math.max(0, item.qty || 0);
+  const oldCost = item.costPerUnit || 0;
+  const newQty = oldQty + add;
+  if(cost > 0) item.costPerUnit = oldCost > 0 && oldQty > 0 ? Math.round((oldQty * oldCost + add * cost) / newQty * 100) / 100 : cost;
+  item.qty = Math.round(((item.qty || 0) + add) * 1000) / 1000;
+  item.status = item.qty > 0 ? 'active' : item.status;
+  item.purchaseDate = document.getElementById('rs-date').value || todayStr();
+  item.supplier = document.getElementById('rs-supplier').value.trim() || item.supplier;
+  item.paidBy = document.getElementById('rs-paidby').value || item.paidBy || 'owner';
+  (item.moves = item.moves || []).push({id:uid(), date:item.purchaseDate, type:'purchase', qty:add, unitCost:cost, paidBy:item.paidBy, note:item.supplier || ''});
+  save(); closeGenericModal(); renderInventory(); renderDashIfActive(); toast('✅ Stock added');
+}
+
+function openInventoryHistory(id) {
+  const item = (S.inventory||[]).find(x=>x.id===id); if(!item) return;
+  const label = {purchase:'Bought', use:'Used', return:'Returned', adjust:'Adjusted'};
+  const moves = [...(item.moves||[])].sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  document.getElementById('generic-modal-title').textContent = `📜 ${item.name} - stock history`;
+  document.getElementById('generic-modal-body').innerHTML = `
+    <div style="background:var(--g1);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:13px">In stock: <strong>${item.qty ?? '?'} ${esc(item.unit||'')}</strong></div>
+    ${moves.map(m => `<div class="cpl-row" style="cursor:default"><div class="cpl-top"><span style="font-weight:700">${label[m.type]||m.type}</span><span class="cpl-date">${m.date ? fmtDate(m.date) : ''}</span><span class="cpl-amt ${m.qty < 0 ? 'neg' : 'pos'}">${m.qty > 0 ? '+' : ''}${round1(m.qty)} ${esc(item.unit||'')}</span></div>
+      <div class="cpl-sub"><span>${m.unitCost ? fmtRs(m.unitCost) + '/' + esc(item.unit||'unit') : ''}${m.crop ? ' - ' + esc(m.crop) : ''}${m.fields && m.fields.length ? ' - ' + esc(m.fields.join(', ')) : ''}</span><span>${esc(m.note||'')}</span></div></div>`).join('') || '<div class="cpl-empty">No movements recorded yet.</div>'}
+    <button class="btn-s" onclick="closeGenericModal()">Close</button>`;
+  document.getElementById('generic-modal').classList.remove('hidden');
+}
+
+// Take stock out when an activity uses it
+function consumeInventory(item, qty, act) {
+  if(!item || !(qty > 0)) return;
+  if(item.qty !== null && item.qty !== undefined) {
+    item.qty = Math.round((item.qty - qty) * 1000) / 1000;
+    if(item.qty <= 0) item.status = 'finished';
+  }
+  (item.moves = item.moves || []).push({id:uid(), date:act.date, type:'use', qty:-qty, unitCost:act.inventoryUse?.unitCost || item.costPerUnit || 0, activityId:act.id, crop:act.crop, fields:act.fields, note:act.type});
+}
+
+// Put stock back when the activity that used it is deleted
+function restoreInventory(act) {
+  const u = act && act.inventoryUse; if(!u) return;
+  const item = (S.inventory || []).find(i => i.id === u.itemId); if(!item) return;
+  if(item.qty !== null && item.qty !== undefined) {
+    item.qty = Math.round((item.qty + u.qty) * 1000) / 1000;
+    if(item.qty > 0 && item.status === 'finished') item.status = 'active';
+  }
+  (item.moves = item.moves || []).push({id:uid(), date:todayStr(), type:'return', qty:u.qty, activityId:act.id, note:'Activity deleted'});
+}
+
+// ----- "Use from stock" in Add Activity -----
+function refreshStockUseSection() {
+  const sec = document.getElementById('stock-use-section'); if(!sec) return;
+  const cat = STOCK_CATEGORY_BY_TYPE[actType];
+  sec.classList.toggle('hidden', !cat);
+  const sel = document.getElementById('stock-item'); if(!sel) return;
+  const items = cat ? (S.inventory||[]).filter(i => i.status !== 'finished' && (i.category === cat || i.category === 'Other')) : [];
+  sel.innerHTML = '<option value="">Not from stock</option>' + items.map(i => `<option value="${i.id}">${esc(i.name)} (${i.qty ?? '?'} ${esc(i.unit||'')} left)</option>`).join('');
+  document.getElementById('stock-qty-row').style.display = 'none';
+  ['stock-qty','stock-unit-cost'].forEach(id => { const e = document.getElementById(id); if(e) e.value = ''; });
+  const hint = document.getElementById('stock-hint'); if(hint) hint.textContent = cat && !items.length ? 'No stock items in this category. Add them in Inventory to cost them automatically.' : '';
+}
+
+function onStockItemChange() {
+  const id = document.getElementById('stock-item').value;
+  const item = (S.inventory||[]).find(i => i.id === id);
+  document.getElementById('stock-qty-row').style.display = item ? '' : 'none';
+  if(!item) { document.getElementById('stock-hint').textContent = ''; return; }
+  document.getElementById('stock-unit-cost').value = item.costPerUnit || '';
+  document.getElementById('stock-qty-label').textContent = `Quantity used (${item.unit || 'units'})`;
+  const btn = document.querySelector(`.pb-btn[data-val="${item.paidBy || 'owner'}"]`);
+  if(btn) selectPaidBy(btn, item.paidBy || 'owner');
+  onStockQtyChange();
+}
+
+function onStockQtyChange() {
+  const item = (S.inventory||[]).find(i => i.id === document.getElementById('stock-item').value);
+  const hint = document.getElementById('stock-hint');
+  if(!item) return;
+  const qty = parseFloat(document.getElementById('stock-qty').value) || 0;
+  const unitCost = parseFloat(document.getElementById('stock-unit-cost').value) || 0;
+  if(qty > 0 && unitCost > 0) {
+    const tc = document.getElementById('total-cost');
+    if(tc) tc.value = Math.round(qty * unitCost);
+    calcDistribution(); updateSettlementPreview();
+  }
+  if(item.qty === null || item.qty === undefined) { hint.style.color = 'var(--g4)'; hint.textContent = 'Quantity is not tracked for this item.'; return; }
+  const left = Math.round((item.qty - qty) * 1000) / 1000;
+  hint.style.color = left < 0 ? 'var(--rd)' : 'var(--g4)';
+  hint.textContent = left < 0 ? `Only ${item.qty} ${item.unit||''} in stock. This will go ${left}.` : `Stock after use: ${left} ${item.unit||''}${unitCost > 0 && qty > 0 ? ' - cost ' + fmtRs(Math.round(qty * unitCost)) : ''}`;
 }
 
 function adjustInventoryQty(id) {
@@ -7461,6 +7768,7 @@ function saveQtyAdjust(id) {
   const delta = parseFloat(document.getElementById('adj-delta').value);
   if(isNaN(delta)) { toast('⚠️ Enter a number'); return; }
   item.qty = Math.max(0, (item.qty||0)+delta);
+  (item.moves = item.moves || []).push({id:uid(), date:todayStr(), type:'adjust', qty:delta, note:document.getElementById('adj-note')?.value.trim() || ''});
   // FIX #24: only auto-set status on zero; don't override user's manual 'finished' on restock
   if(item.qty === 0) {
     item.status = 'finished';
@@ -8341,6 +8649,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if(!S.cycleCostLog) S.cycleCostLog=[];
   migrateAuxiliaryLogsToLedger();
   runAfmMigrations();
+  setTimeout(() => { try { autoBackupIfDue(); renderBackupBanner(); renderBackupSettings(); } catch(_) {} }, 4000);
 
   // Update crop selector from dynamic crops list
   const csel = document.getElementById('act-crop-select');

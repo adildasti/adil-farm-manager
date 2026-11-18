@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-96.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=erp-2026-11-18">
+<link rel="stylesheet" href="style.css?v=erp-2026-11-19">
 </head>
 <body>
 
@@ -76,6 +76,7 @@
   <div style="padding:0 12px 4px" id="tracker-dash-strip">
     <div style="font-size:12px;color:var(--g4);padding:8px 0">⏳ Loading crop trackers…</div>
   </div>
+  <div id="dash-backup-banner" style="padding:0 12px"></div>
   <div class="sh"><div class="st">⚠️ Alerts</div><div class="sl2" onclick="showPage('ledger')">Ledger</div></div>
   <div class="alert-list" id="dash-alerts"></div>
   <div class="sh"><div class="st">Quick Entry</div></div>
@@ -992,7 +993,7 @@
         <div class="fg"><div class="fl">Select Fields</div><div class="field-select-list" id="field-select-list"></div></div>
         <!-- Crop -->
         <div class="fg"><label class="fl">Crop</label><select class="fsel" id="act-crop-select" onchange="rebuildCycleSelectForAdd()"></select></div>
-        <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="act-cycle-select"></select><div style="font-size:10px;color:var(--g4);margin-top:3px">Auto links by crop, fields and date. Select a cycle if needed.</div></div>
+        <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="act-cycle-select" onchange="applyCycleShareDefault()"></select><div style="font-size:10px;color:var(--g4);margin-top:3px">Auto links by crop, fields and date. Select a cycle if needed.</div></div>
         <!-- Harvest converter -->
         <div id="harvest-section" class="hidden">
           <div class="converter-box">
@@ -1015,6 +1016,15 @@
         <div id="market-price-hint" style="display:none"></div>
         <!-- Expense -->
         <div id="expense-section">
+          <div id="stock-use-section" class="hidden" style="background:var(--gp);border-radius:10px;padding:10px 12px;margin-bottom:10px">
+            <label class="fl">📦 Use from stock (optional)</label>
+            <select class="fsel" id="stock-item" onchange="onStockItemChange()"><option value="">Not from stock</option></select>
+            <div class="frow" id="stock-qty-row" style="display:none;margin-top:8px">
+              <div class="fg"><label class="fl" id="stock-qty-label">Quantity used</label><input class="fi" type="number" inputmode="decimal" id="stock-qty" oninput="onStockQtyChange()"></div>
+              <div class="fg"><label class="fl">Cost per unit (Rs)</label><input class="fi" type="number" inputmode="decimal" id="stock-unit-cost" oninput="onStockQtyChange()"></div>
+            </div>
+            <div id="stock-hint" style="font-size:11px;color:var(--g4);margin-top:4px"></div>
+          </div>
           <div class="fg"><label class="fl">Total Amount (Rs)</label><input class="fi" type="number" inputmode="numeric" placeholder="0" id="total-cost" oninput="calcDistribution()"></div>
           <div class="fg" id="paid-by-section">
             <label class="fl" id="paid-by-label">Paid By</label>
@@ -1029,6 +1039,7 @@
         <!-- Share override -->
         <div class="share-override">
           <div class="so-title">Contribution Split</div>
+          <div id="act-share-hint" style="font-size:11px;color:var(--gm);margin-bottom:6px"></div>
           <div class="so-row">
             <div><div class="so-label" style="color:var(--gm)">Owner %</div><input class="fi-sm" type="number" id="act-owner-pct" value="50" min="0" max="100" oninput="syncSplit('owner')"></div>
             <div class="so-eq">+</div>
@@ -1093,11 +1104,23 @@
       <strong>Why this matters:</strong> Your farm data and ledger photos are stored locally on this phone in IndexedDB. Export a backup before uninstalling, clearing app data, or moving to another device.
     </div>
 
+    <!-- Backup reminders -->
+    <div style="background:#fff8e1;border:1px solid #ffe082;border-radius:14px;padding:16px;margin-bottom:12px">
+      <div style="font-size:15px;font-weight:700;color:#8d6e00;margin-bottom:4px">⏰ Backup Reminders</div>
+      <div style="font-size:12px;color:#8d6e00;margin-bottom:10px;line-height:1.5">A copy that only lives on this phone is lost with the phone. Share a backup to WhatsApp, Google Drive or email regularly.</div>
+      <div class="fg"><label class="fl">Remind me</label>
+        <select class="fsel" id="bk-days" onchange="setBackupReminderDays(this.value)">
+          <option value="0">Never</option><option value="1">Every day</option><option value="3">Every 3 days</option><option value="7">Every week</option><option value="14">Every 2 weeks</option>
+        </select></div>
+      <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13px;margin-top:6px"><input type="checkbox" id="bk-auto" onchange="setAutoBackup(this.checked)" style="width:18px;height:18px;margin-top:2px;accent-color:var(--gm)"><span>Also save an automatic copy on this phone (Documents/AdilFarm), keeping the last two</span></label>
+      <div id="bk-auto-status" style="font-size:11px;color:var(--g4);margin-top:6px"></div>
+    </div>
+
     <!-- Export -->
     <div style="background:#e8f5e9;border:1px solid #c8e6c9;border-radius:14px;padding:16px;margin-bottom:12px">
       <div style="font-size:15px;font-weight:700;color:#2e7d32;margin-bottom:4px">📤 Export Data</div>
       <div style="font-size:12px;color:#388e3c;margin-bottom:12px;line-height:1.5">Downloads your complete farm data as a <strong>.json</strong> file — includes all fields, activities, cycles, ledger, plans, tubewell logs, GeoMeasure saved plots, and all other records. Save it to WhatsApp, Google Drive, or any folder. Use this file to restore on any device.</div>
-      <button onclick="exportData()" style="width:100%;padding:13px;background:#2e7d32;color:#fff;border:none;border-radius:10px;font-size:15px;font-weight:700;cursor:pointer;font-family:var(--fn)">📥 Download Backup (.json)</button>
+      <button onclick="exportData()" style="width:100%;padding:13px;background:#2e7d32;color:#fff;border:none;border-radius:10px;font-size:15px;font-weight:700;cursor:pointer;font-family:var(--fn)">📤 Save &amp; Share Backup (.json)</button>
     </div>
 
     <!-- Import -->
