@@ -7,6 +7,7 @@ const entries = [
   'index.html',
   'style.css',
   'app.js',
+  'khata.js',
   'engine.js',
   'market-intelligence.js',
   'ai-intelligence.js',

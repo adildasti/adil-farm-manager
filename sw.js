@@ -11,7 +11,7 @@
 //   • Bumped cache name so old broken SW is evicted on first load.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const CACHE = 'afm-erp-shell-v6';
+const CACHE = 'afm-erp-shell-v7';
 
 // Inside the Capacitor Android app the page is served from https://localhost
 // (no port). The APK already contains every file, so a service worker there
@@ -27,6 +27,7 @@ const SHELL = [
   '/index.html',
   '/style.css',
   '/app.js',
+  '/khata.js',
   '/engine.js',
   '/plans-v2.js',
   '/crop-tracker.js',

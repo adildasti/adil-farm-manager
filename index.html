@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-96.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=erp-2026-11-19">
+<link rel="stylesheet" href="style.css?v=erp-2026-11-20">
 </head>
 <body>
 
@@ -77,6 +77,7 @@
     <div style="font-size:12px;color:var(--g4);padding:8px 0">⏳ Loading crop trackers…</div>
   </div>
   <div id="dash-backup-banner" style="padding:0 12px"></div>
+  <div id="dash-khata-card" style="padding:0 12px"></div>
   <div class="sh"><div class="st">⚠️ Alerts</div><div class="sl2" onclick="showPage('ledger')">Ledger</div></div>
   <div class="alert-list" id="dash-alerts"></div>
   <div class="sh"><div class="st">Quick Entry</div></div>
@@ -152,9 +153,9 @@
       <div class="tool-icon-wrap ti-green"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><path d="M7 15h.01M11 15h2"/></svg></div>
       <div class="tool-label">Cashflow</div>
     </div>
-    <div class="tool-tile" onclick="showPage('receivables')">
+    <div class="tool-tile" onclick="showPage('khata')">
       <div class="tool-icon-wrap ti-teal"><svg viewBox="0 0 24 24"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
-      <div class="tool-label">Receivables</div>
+      <div class="tool-label">Khata</div>
     </div>
     <div class="tool-tile" onclick="showPage('settlement')">
       <div class="tool-icon-wrap ti-amber"><svg viewBox="0 0 24 24"><path d="M12 3L2 12h3v8h6v-5h2v5h6v-8h3L12 3z"/><path d="M9 12l2 2 4-4"/></svg></div>
@@ -250,8 +251,7 @@
   <div class="erp-hub-grid">
     <button class="erp-hub-card" onclick="showPage('ledger')"><span>Ledger</span><small>All revenue and cost entries</small></button>
     <button class="erp-hub-card" onclick="showPage('cashflow')"><span>Cashflow</span><small>Monthly movement, vendors, and outstanding amounts</small></button>
-    <button class="erp-hub-card" onclick="showPage('receivables')"><span>Receivables</span><small>Money owed to the farm</small></button>
-    <button class="erp-hub-card" onclick="showPage('liab')"><span>Liabilities</span><small>Loans, repayments, and EMI tracking</small></button>
+    <button class="erp-hub-card" onclick="showPage('khata')"><span>Khata</span><small>Suppliers, customers, loans. Rolling balances and statements</small></button>
     <button class="erp-hub-card" onclick="showPage('settlement')"><span>Settlement</span><small>Partner balances and payment settlement</small></button>
     <button class="erp-hub-card" onclick="showPage('cycle-analytics')"><span>Profitability</span><small>Cycle, field, and season P&amp;L</small></button>
   </div>
@@ -318,6 +318,28 @@
     <button onclick="exportLedgerJPEG()" style="flex:1;min-width:80px;padding:8px 4px;background:#e3f2fd;color:#1565c0;border:1px solid #bbdefb;border-radius:9px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">🖼️ JPEG</button>
   </div>
   <div class="timeline" id="timeline-feed"></div>
+</div>
+
+<!-- ===== KHATA (party ledger, loans) ===== -->
+<div class="page" id="page-khata">
+  <div class="ledger-header"><div><div class="pt">📒 Khata</div><div style="font-size:11px;color:var(--g4);margin-top:2px">Suppliers, customers, lenders. One rolling balance per person.</div></div>
+    <div style="display:flex;gap:6px"><button class="kh-hbtn" onclick="khOpenExport()">⬇ Export</button><button class="kh-hbtn kh-hprimary" onclick="khOpenParty()">＋ Party</button></div></div>
+  <div style="padding:0 12px">
+    <div id="kh-summary"></div>
+    <input class="fi" id="kh-search" type="search" placeholder="Search name or phone" oninput="khSetSearch(this.value)" style="margin:8px 0">
+    <div class="kh-periods" id="kh-filters"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
+      <select class="fsel" id="kh-type" onchange="khSetType(this.value)"></select>
+      <select class="fsel" id="kh-sort" onchange="khSetSort(this.value)"><option value="amount">Biggest balance</option><option value="overdue">Most overdue</option><option value="recent">Recent activity</option><option value="name">Name A-Z</option></select>
+    </div>
+    <div id="kh-list"></div>
+  </div>
+  <div class="sep16"></div>
+</div>
+<div class="page" id="page-khata-party">
+  <div class="ledger-header"><div style="display:flex;align-items:center;gap:10px"><button class="kh-back" onclick="showPage('khata')">←</button><div><div class="pt" id="kh-party-name"></div><div style="font-size:11px;color:var(--g4)" id="kh-party-type"></div></div></div></div>
+  <div style="padding:0 12px" id="kh-party-body"></div>
+  <div class="sep16"></div>
 </div>
 
 <!-- ===== HARVEST LEDGER ===== -->
@@ -1198,6 +1220,7 @@ function filterTasks(el, filter) {
 <script src="vendor/exports/html2canvas.min.js"></script>
 <script src="settings.js"></script>
 <script src="app.js"></script>
+<script src="khata.js"></script>
 <script src="engine.js"></script>
 <script src="market-intelligence.js"></script>
 <script src="ai-intelligence.js"></script>

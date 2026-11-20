@@ -32,6 +32,8 @@ function defaultState() {
     repayments: [],
     receivables: [],
     receivablePayments: [],
+    khataParties: [],
+    khataEntries: [],
     settlements: [],
     notes: [],
     reminders: [],
@@ -68,7 +70,7 @@ const AFM_STATE_ID = 'farm';
 const AFM_ARRAY_KEYS = ['activities','cycles','fields','partners','crops','fertPlans','irrPlans',
   'pestPlans','cropSeasonPlans','loans','repayments','receivables','receivablePayments','settlements','notes',
   'reminders','tasks','inventory','tubewells','tubewellLogs','harvestLogs','harvestDist',
-  'harvestSacLogs','cottonPickings','cottonPickerPayments',
+  'harvestSacLogs','cottonPickings','cottonPickerPayments','khataParties','khataEntries',
   'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail'];
 let _afmDbPromise = null;
 let _afmStorageReady = false;
@@ -437,7 +439,7 @@ function importData() {
           'pestPlans','cropSeasonPlans','loans','repayments','receivables','receivablePayments','settlements','notes',
           'reminders','tasks','inventory','tubewells','tubewellLogs','harvestLogs','harvestDist',
           'harvestSacLogs','cottonPickings','cottonPickerPayments',
-          'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail'];
+          'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail','khataParties','khataEntries'];
         arrayKeys.forEach(k => { if(!Array.isArray(S[k])) S[k] = []; });
         if(typeof S.mandiOverrides !== 'object' || Array.isArray(S.mandiOverrides)) S.mandiOverrides = {};
         if(!S.harvestSacSeq || typeof S.harvestSacSeq !== 'object') S.harvestSacSeq = {prefixA:'ABCD', prefixB:'ABCD', nextNo:1};
@@ -959,6 +961,7 @@ function renderDashIfActive() {
 }
 
 function showPage(p) {
+  if(p === 'liab' || p === 'receivables') p = 'khata';
   document.querySelectorAll('.page').forEach(e => e.classList.remove('active'));
   document.querySelectorAll('.nb').forEach(e => e.classList.remove('active'));
   const pg = document.getElementById('page-'+p);
@@ -968,11 +971,12 @@ function showPage(p) {
     tracker:'operations', 'harvest-register':'operations', 'harvest-ledger':'operations', inventory:'admin',
     analytics:'intelligence', weather:'intelligence', market:'intelligence',
     engine:'intelligence', 'crop-calendar':'intelligence', 'wx-action-log':'intelligence',
-    cashflow:'finance', receivables:'finance', liab:'finance', settlement:'finance',
+    cashflow:'finance', receivables:'finance', liab:'finance', khata:'finance', 'khata-party':'finance', settlement:'finance',
     'cycle-analytics':'finance', 'cycle-cost-log':'finance',
     fields:'admin', crops:'admin', mgmt:'admin', tubewell:'admin',
     datasync:'admin', settings:'admin', nb:'admin'
   };
+  const _fab = document.querySelector('.fab'); if(_fab) _fab.style.display = (p === 'khata' || p === 'khata-party') ? 'none' : '';
   const nb = document.getElementById('nav-'+(navParent[p] || p));
   if(nb) nb.classList.add('active');
   window.scrollTo(0,0);
@@ -1006,6 +1010,8 @@ function showPage(p) {
   if(p==='settlement') renderSettlementPage();
   if(p==='harvest-register') renderHarvestRegister();
   if(p==='harvest-ledger') renderHarvestLedger();
+  if(p==='khata' && typeof renderKhata==='function') renderKhata();
+  if(p==='khata-party' && typeof renderKhataParty==='function') renderKhataParty();
   if(p==='weather') fetchWeather(false);
   if(p==='datasync') { /* static page, no render needed */ }
   if(p==='settings') { if(typeof FARM_SETTINGS !== 'undefined') FARM_SETTINGS.renderSettingsPage(); }
@@ -1623,6 +1629,7 @@ function runAfmMigrations() {
     (S.activities || []).forEach(a => { if(a.source === 'tubewellLog' && !a.paidBy) a.paidBy = 'owner'; });
     m.tubewellPaidByV1 = true; changed = true;
   }
+  if(!m.khataV1 && typeof khRunMigration === 'function') { /* runs inside khRunMigration (saves itself) */ khRunMigration(); }
   if(!m.harvestSpanV1) {
     refreshCycleHarvestState();
     m.harvestSpanV1 = true; changed = true;
@@ -1706,6 +1713,7 @@ function renderDash() {
   renderDashboardOps();
 
   renderBackupBanner();
+  if(typeof renderKhataDashCard === 'function') renderKhataDashCard();
   // Alerts — dynamic
   const alertEl = el('dash-alerts');
   if(alertEl) {
@@ -1751,13 +1759,8 @@ function renderDash() {
       if(daysLeft<=3) alerts.push({type:daysLeft<0?'danger':'', text:`⏰ ${esc(r.title)}`, sub:daysLeft<0?`Overdue by ${Math.abs(daysLeft)} day(s)`:`Due in ${daysLeft} day(s)`, page:'nb', filter:''});
     });
 
-    // Loan EMI due this month
-    (S.loans||[]).filter(l=>l.status==='active').forEach(l => {
-      if(!l.emiDay) return;
-      const thisMonth = new Date(today.getFullYear(), today.getMonth(), l.emiDay);
-      const daysLeft = Math.round((thisMonth-today)/(1000*60*60*24));
-      if(daysLeft>=0&&daysLeft<=7) alerts.push({type:'', text:`💳 EMI due: ${esc(l.lender)}`, sub:`${fmtRs(l.emi||0)} due in ${daysLeft} day(s)`, page:'liab', filter:''});
-    });
+    // Khata: overdue parties, EMIs and loan due dates
+    if(typeof khAlertItems === 'function') khAlertItems().forEach(x => alerts.push(x));
 
     // Inventory — expiry alerts (within 30 days) and low stock
     (S.inventory||[]).filter(i=>i.status!=='finished').forEach(i => {
@@ -1767,14 +1770,6 @@ function renderDash() {
         if(days<=30) alerts.push({type:days<0?'danger':'', text:`🧴 ${esc(i.name)} ${days<0?'EXPIRED':'expiring in '+days+'d'}`, sub:`${esc(i.category)} · ${i.qty} ${esc(i.unit||'')} remaining`, page:'inventory', filter:''});
       }
       if(i.qty!==null&&i.minQty&&i.qty<=i.minQty) alerts.push({type:'', text:`📦 Low stock: ${esc(i.name)}`, sub:`${i.qty} ${esc(i.unit||'')} left (min: ${i.minQty})`, page:'inventory', filter:''});
-    });
-
-    // Receivables — overdue
-    (S.receivables||[]).filter(r=>r.status!=='cleared').forEach(r => {
-      if(!r.dueDate) return;
-      const due = new Date(r.dueDate+'T00:00:00');
-      const days = Math.round((due-today)/(1000*60*60*24));
-      if(days<=0) alerts.push({type:'danger', text:`💸 Overdue: ${esc(r.borrower)} owes ${fmtRs(getReceivableBalance(r))}`, sub:`Due ${fmtDate(r.dueDate)}`, page:'receivables', filter:''});
     });
 
     if(!alerts.length) {
@@ -4190,7 +4185,7 @@ function toggleEditWeatherFields() {
 
 function saveEditAct(id) {
   const prev = S.activities.find(a => a.id === id) || {};
-  if(REGISTER_MANAGED_SOURCES.includes(prev.source)) { toast('This entry is generated by the Harvest Register. Change it there so both stay in sync.'); return; }
+  if(REGISTER_MANAGED_SOURCES.includes(prev.source)) { toast(`This entry is generated by ${managedWhere(prev.source)}. Change it there so both stay in sync.`); return; }
   const fields = [...document.querySelectorAll('.ea-fchk:checked')].map(x=>x.value);
   if(!fields.length) { toast('⚠️ Select at least one field'); return; }
   const isLP = document.getElementById('ea-lp').checked;
@@ -4233,13 +4228,14 @@ function saveEditAct(id) {
   save(); closeGenericModal(); renderLedger(); renderDash(); renderLedgerDerivedViewsIfActive(); toast('✅ Activity updated'); _cplReturnIfAny();
 }
 
-const REGISTER_MANAGED_SOURCES = ['harvestSac','cottonPicking','cottonPickerPayment'];
+const REGISTER_MANAGED_SOURCES = ['harvestSac','cottonPicking','cottonPickerPayment','khata'];
+const managedWhere = src => src === 'khata' ? 'the Khata' : 'the Harvest Register';
 function _cplReturnIfAny() {
   if(window._cplReturn) { const cid = window._cplReturn; window._cplReturn = null; if((S.cycles||[]).some(c => c.id === cid)) cplRender(cid); }
 }
 function deleteAct(id) {
   const target = S.activities.find(a => a.id === id);
-  if(target && REGISTER_MANAGED_SOURCES.includes(target.source)) { toast('This entry is managed by the Harvest Register. Delete it there so both stay in sync.'); return; }
+  if(target && REGISTER_MANAGED_SOURCES.includes(target.source)) { toast(`This entry is managed by ${managedWhere(target.source)}. Delete it there so both stay in sync.`); return; }
   const stockNote = target && target.inventoryUse ? `\n\n${target.inventoryUse.qty} ${target.inventoryUse.unit || ''} of ${target.inventoryUse.name} will go back into stock.` : '';
   if(!confirm('Delete this activity? This cannot be undone.' + stockNote)) return;
   if(target && target.inventoryUse) restoreInventory(target);
@@ -5092,6 +5088,7 @@ function saveFieldModal() {
 
 // Replace a field name in every record that references fields (plans, logs, observations, ...)
 function renameFieldEverywhere(oldName, newName) {
+  if(typeof khRenameField === 'function') khRenameField(oldName, newName);
   const swap = arr => arr.map(fn => fn === oldName ? newName : fn);
   AFM_ARRAY_KEYS.forEach(k => {
     if(k === 'fields') return;
@@ -7012,6 +7009,7 @@ function cplEdit(cid, aid) {
   const a = (S.activities||[]).find(x => x.id === aid);
   if(!a) return;
   if(a.source === 'harvestSac' || a.source === 'cottonPicking') { openHarvestLedgerEntry(aid); return; }
+  if(a.source === 'khata') { const en = (S.khataEntries||[]).find(x => x.id === a.sourceId); if(en) { closeGenericModal(); khOpenPartyPage(en.partyId); } return; }
   window._cplReturn = cid;
   editAct(aid);
 }
@@ -7087,9 +7085,9 @@ function cplRender(cycleId) {
       line('Split', lab) + line('Fields', esc((a.fields || []).join(', ') || '-')) + line('Crop', esc(a.crop || '-')) +
       (a.inventoryUse ? line('Stock used', `${round1(a.inventoryUse.qty)} ${esc(a.inventoryUse.unit || '')} of ${esc(a.inventoryUse.name || 'item')} @ ${fmtRs(a.inventoryUse.unitCost || 0)}`) : '') +
       (a.note ? line('Note', esc(a.note)) : '') +
-      (a.source ? line('Created from', esc(a.source === 'harvestSac' ? 'Sac register' : a.source === 'cottonPicking' ? 'Cotton picking' : a.source === 'cottonPickerPayment' ? 'Cotton picker payment' : a.source === 'tubewellLog' ? 'Tubewell log' : a.source)) : '') +
+      (a.source ? line('Created from', esc(a.source === 'harvestSac' ? 'Sac register' : a.source === 'cottonPicking' ? 'Cotton picking' : a.source === 'cottonPickerPayment' ? 'Cotton picker payment' : a.source === 'tubewellLog' ? 'Tubewell log' : a.source === 'khata' ? 'Khata' : a.source)) : '') +
       (attachmentList(a).length ? line('Photos', attachmentList(a).length + ' attached') : '') +
-      `</div><button class="btn-p" onclick="cplEdit('${cycleId}','${a.id}')">${managed && a.source !== 'cottonPickerPayment' ? 'Open in Harvest Register' : 'Edit this entry'}</button>`;
+      `</div><button class="btn-p" onclick="cplEdit('${cycleId}','${a.id}')">${a.source === 'khata' ? 'Open in Khata' : (managed && a.source !== 'cottonPickerPayment' ? 'Open in Harvest Register' : 'Edit this entry')}</button>`;
   } else {
     const cats = Object.entries(p.catBreakdown).filter(([, x]) => x > 0).sort((x, y) => y[1] - x[1]);
     const maxCat = cats.reduce((m, [, x]) => Math.max(m, x), 1);
@@ -8078,17 +8076,11 @@ function renderCfMonthly() {
   };
   S.activities.forEach(a=>{
     if(a.unit!=='Rs') return;
+    if(a.source==='khata') return;   // credit purchases / sales are not cash until the Khata payment is recorded
     if(a.type==='Sale') addEntry(a.date, a.amount, 0, `Sale: ${a.fields.join('+')} ${a.crop?'('+a.crop+')':''}`);
     else addEntry(a.date, 0, a.amount, `${a.type}: ${a.fields.join('+')}${a.note?' — '+a.note:''}`);
   });
-  (S.repayments||[]).forEach(r=>{
-    const loan=S.loans.find(l=>l.id===r.loanId);
-    addEntry(r.date,0,r.amount,`Loan repayment: ${loan?.lender||'?'}${r.note?' — '+r.note:''}`);
-  });
-  (S.receivablePayments||[]).forEach(p=>{
-    const rec=S.receivables.find(r=>r.id===p.receivableId);
-    addEntry(p.date,p.amount,0,`Received from ${rec?.borrower||'?'}${p.note?' — '+p.note:''}`);
-  });
+  (typeof khCashEntries === 'function' ? khCashEntries() : []).forEach(c => addEntry(c.date, c.inflow, c.outflow, c.label));
 
   const sortedMonths=Object.entries(months).sort((a,b)=>b[0].localeCompare(a[0]));
   if(!sortedMonths.length){el.innerHTML='<div class="ca-empty">No transactions yet.</div>';return;}
@@ -8154,28 +8146,7 @@ function renderCfOutstanding() {
   const today=new Date(); today.setHours(0,0,0,0);
   let html='';
 
-  // Active loans
-  const activeLoans=(S.loans||[]).filter(l=>l.status==='active');
-  if(activeLoans.length) {
-    html+='<div style="font-size:11px;font-weight:700;color:var(--rd);text-transform:uppercase;letter-spacing:.5px;padding:8px 0 5px">💳 Loans Outstanding</div>';
-    html+=activeLoans.map(l=>{
-      const bal=getLoanBalance(l);
-      const daysLeft=l.dueDate?Math.round((new Date(l.dueDate+'T00:00:00')-today)/86400000):null;
-      return `<div class="card-sm" style="margin-bottom:6px;border-left:3px solid var(--rd)"><div style="display:flex;justify-content:space-between"><div><div style="font-size:13px;font-weight:600">${l.lender}</div><div style="font-size:11px;color:var(--g4)">${l.type} · ${l.category}${daysLeft!==null?' · Due in '+daysLeft+'d':''}</div></div><div style="text-align:right"><div style="font-size:14px;font-weight:700;color:var(--rd)">${fmtRs(bal)}</div><div style="font-size:10px;color:var(--g4)">Balance</div></div></div></div>`;
-    }).join('');
-  }
-
-  // Active receivables
-  const activeRec=(S.receivables||[]).filter(r=>r.status!=='cleared');
-  if(activeRec.length) {
-    html+='<div style="font-size:11px;font-weight:700;color:var(--gm);text-transform:uppercase;letter-spacing:.5px;padding:8px 0 5px">🤲 To Receive</div>';
-    html+=activeRec.map(r=>{
-      const bal=getReceivableBalance(r);
-      const daysLeft=r.dueDate?Math.round((new Date(r.dueDate+'T00:00:00')-today)/86400000):null;
-      const isOverdue=daysLeft!==null&&daysLeft<0;
-      return `<div class="card-sm" style="margin-bottom:6px;border-left:3px solid ${isOverdue?'var(--rd)':'var(--gm)'}"><div style="display:flex;justify-content:space-between"><div><div style="font-size:13px;font-weight:600">${r.borrower}${isOverdue?'<span style="font-size:10px;color:var(--rd);margin-left:6px">⚠ OVERDUE</span>':''}</div><div style="font-size:11px;color:var(--g4)">${r.purpose||'Loan'}${r.dueDate?' · Due '+fmtDate(r.dueDate):''}</div></div><div style="text-align:right"><div style="font-size:14px;font-weight:700;color:var(--gm)">${fmtRs(bal)}</div><div style="font-size:10px;color:var(--g4)">To receive</div></div></div></div>`;
-    }).join('');
-  }
+  html += (typeof khOutstandingHtml === 'function') ? khOutstandingHtml() : '';
 
   if(!html) html='<div class="ca-empty">No outstanding balances.</div>';
   el.innerHTML=html;
