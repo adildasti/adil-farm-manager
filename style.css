@@ -547,18 +547,8 @@ body{font-family:var(--fn);background:var(--bg);color:var(--g7);min-height:100%;
 .vendor-row:last-child{border-bottom:none}
 
 /* ── Receivables ─────────────────────────────────────────────── */
-.rec-card{background:var(--card);border-radius:var(--r);padding:14px 15px;margin-bottom:9px;border:1px solid var(--g1);box-shadow:var(--sh0)}
-.rec-badge-active{background:var(--bll);color:var(--bl);padding:3px 10px;border-radius:var(--rm);font-size:10px;font-weight:800}
-.rec-badge-cleared{background:var(--gp);color:var(--gm);padding:3px 10px;border-radius:var(--rm);font-size:10px;font-weight:800}
-.rec-badge-overdue{background:var(--rl);color:var(--rd);padding:3px 10px;border-radius:var(--rm);font-size:10px;font-weight:800}
 
 /* ── Loans ───────────────────────────────────────────────────── */
-.loan-card{background:var(--card);border-radius:var(--r);padding:15px;margin-bottom:11px;border:1px solid var(--g1);box-shadow:var(--sh1)}
-.loan-cleared{opacity:.7}
-.rep-row{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--g1);font-size:12px;gap:8px;flex-wrap:wrap}
-.rep-row:last-child{border-bottom:none}
-.btn-pay{flex:2;padding:9px;background:#fce4ec;color:#880e4f;border:1.5px solid #f8bbd0;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)}
-.btn-pay:active{background:#f8bbd0}
 
 /* ── Notes ───────────────────────────────────────────────────── */
 .note-card{border-radius:var(--r);padding:14px 15px;margin-bottom:10px;transition:transform .1s;box-shadow:var(--sh0)}

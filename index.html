@@ -240,7 +240,7 @@
   <div class="ph">
     <div>
       <div class="pt">Finance</div>
-      <div class="erp-subtitle">Costs, receivables, liabilities, settlements, cashflow, and profitability.</div>
+      <div class="erp-subtitle">Costs, Khata (receivables and loans), settlements, cashflow forecast, and profitability.</div>
     </div>
   </div>
   <div class="stat-row erp-stat-row-flat">
@@ -251,7 +251,7 @@
   <div class="erp-hub-grid">
     <button class="erp-hub-card" onclick="showPage('ledger')"><span>Ledger</span><small>All revenue and cost entries</small></button>
     <button class="erp-hub-card" onclick="showPage('cashflow')"><span>Cashflow</span><small>Monthly movement, vendors, and outstanding amounts</small></button>
-    <button class="erp-hub-card" onclick="showPage('khata')"><span>Khata</span><small>Suppliers, customers, loans. Rolling balances and statements</small></button>
+    <button class="erp-hub-card" onclick="showPage('khata')"><span>Khata</span><small>Money owed to you and by you: collections, loans, interest, forecast</small></button>
     <button class="erp-hub-card" onclick="showPage('settlement')"><span>Settlement</span><small>Partner balances and payment settlement</small></button>
     <button class="erp-hub-card" onclick="showPage('cycle-analytics')"><span>Profitability</span><small>Cycle, field, and season P&amp;L</small></button>
   </div>
@@ -510,25 +510,6 @@
   <div style="padding:0 12px 16px" id="cycles-list"></div>
 </div>
 
-<!-- ===== LIABILITIES ===== -->
-<div class="page" id="page-liab">
-  <div class="ph">
-    <div class="pt">💳 Loans & Liabilities</div>
-    <button style="background:var(--gm);color:#fff;border:none;padding:8px 16px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openLoanModal()">+ Add Loan</button>
-  </div>
-  <!-- Summary strip -->
-  <div id="liab-summary" style="padding:0 12px 10px"></div>
-  <!-- Filter tabs -->
-  <div class="ledger-filters" id="liab-filter-tabs">
-    <div class="fp active" onclick="filterLiab(this,'all')">All</div>
-    <div class="fp" onclick="filterLiab(this,'active')">Active</div>
-    <div class="fp" onclick="filterLiab(this,'farm')">Farm</div>
-    <div class="fp" onclick="filterLiab(this,'personal')">Personal</div>
-    <div class="fp" onclick="filterLiab(this,'cleared')">Cleared</div>
-  </div>
-  <div style="padding:0 12px 80px" id="liab-list"></div>
-</div>
-
 <!-- ===== NOTEBOOK ===== -->
 <div class="page" id="page-nb">
   <div class="ph" style="padding-bottom:8px">
@@ -713,6 +694,7 @@
     <div class="section-tab active" id="cf-tab-monthly" onclick="switchCfTab('monthly',this)">Monthly</div>
     <div class="section-tab" id="cf-tab-vendor" onclick="switchCfTab('vendor',this)">Vendors</div>
     <div class="section-tab" id="cf-tab-outstanding" onclick="switchCfTab('outstanding',this)">Outstanding</div>
+    <div class="section-tab" id="cf-tab-forecast" onclick="switchCfTab('forecast',this)">Forecast</div>
   </div>
   <div id="cf-section-monthly" style="padding:0 12px 80px">
     <div id="cf-monthly-content"></div>
@@ -723,22 +705,9 @@
   <div id="cf-section-outstanding" class="hidden" style="padding:0 12px 80px">
     <div id="cf-outstanding-content"></div>
   </div>
-</div>
-
-<!-- ===== RECEIVABLES ===== -->
-<div class="page" id="page-receivables">
-  <div class="ph">
-    <div class="pt">🤲 Receivables</div>
-    <button style="background:var(--gm);color:#fff;border:none;padding:8px 16px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openReceivableModal()">+ Lend</button>
+  <div id="cf-section-forecast" class="hidden" style="padding:0 12px 80px">
+    <div id="cf-forecast-content"></div>
   </div>
-  <div class="ledger-filters" id="rec-filter-tabs">
-    <div class="fp active" onclick="filterReceivables(this,'all')">All</div>
-    <div class="fp" onclick="filterReceivables(this,'active')">Active</div>
-    <div class="fp" onclick="filterReceivables(this,'overdue')">Overdue</div>
-    <div class="fp" onclick="filterReceivables(this,'cleared')">Cleared</div>
-  </div>
-  <div id="rec-summary" style="padding:0 12px 6px"></div>
-  <div style="padding:0 12px 80px" id="rec-list"></div>
 </div>
 
 </div><!-- end main -->
@@ -1031,7 +1000,16 @@
           </div>
           <div class="frow">
             <div class="fg"><label class="fl">Price/Maund (Rs)</label><input class="fi" type="number" id="harvest-price" placeholder="7500" style="padding:10px"></div>
-            <div class="fg"><label class="fl">Disposition</label><select class="fsel" id="harvest-disposition"><option>Sale</option><option>Storage</option></select></div>
+            <div class="fg"><label class="fl">Disposition</label><select class="fsel" id="harvest-disposition" onchange="khHarvestSaleToggle()"><option>Sale</option><option>Storage</option></select></div>
+          </div>
+          <div id="harvest-sale-extra" style="background:var(--gp);border-radius:10px;padding:10px 12px;margin-bottom:10px">
+            <div style="font-size:12px;font-weight:700;margin-bottom:6px">📒 Sold to a buyer or arhti? (optional)</div>
+            <div class="fg"><label class="fl">Buyer / arhti</label><input class="fi" id="harvest-buyer" list="kh-party-dl" onfocus="khFillPartyDatalist('kh-party-dl')" placeholder="Leave empty for a cash sale"><datalist id="kh-party-dl"></datalist></div>
+            <div class="frow">
+              <div class="fg"><label class="fl">Received now (Rs)</label><input class="fi" type="number" inputmode="decimal" id="harvest-received" placeholder="0"></div>
+              <div class="fg"><label class="fl">Balance due on</label><input class="fi" type="date" id="harvest-due"></div>
+            </div>
+            <div style="font-size:11px;color:var(--g4);line-height:1.5">With a buyer named, the sale goes on their Khata. It counts as cash only when they pay.</div>
           </div>
         </div>
         <!-- Market price hint (injected by MARKET_INTEL.enrichActivityModal) -->

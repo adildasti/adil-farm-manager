@@ -1426,6 +1426,7 @@ const ENGINE = (() => {
     HARVEST:{icon:'🌾', label:'Harvest'},
     PHI:{icon:'⚠️', label:'PHI'},
     RESISTANCE:{icon:'🔄', label:'Resistance'},
+    FINANCE:{icon:'💰', label:'Money'},
   };
 
   const stateBox = { state:null, eventIndex:{} };
@@ -1556,6 +1557,7 @@ const ENGINE = (() => {
       threshold:seed.threshold || '',
       source:seed.source || 'engine',
       operation:seed.operation || '',
+      pid:seed.pid || '',
     };
     ev.key = eventKey(ev);
     ev.logged = isLogged(ev.key);
@@ -1888,6 +1890,8 @@ const ENGINE = (() => {
       timeline.push(...cc.scouting.events, ...cc.sprayEvents, ...cc.weedEvents, ...cc.harvest.events, ...cc.stageEvents);
     });
     timeline.push(...climateEvents, ...resistanceEvents, ...phiEvents);
+    // Money: overdue collections, EMIs, missed promises and cash gaps from the Khata
+    try { if(typeof khEngineEvents === 'function') khEngineEvents().forEach(seed => timeline.push(makeEvent(seed))); } catch(err) { console.warn('Khata events skipped', err); }
 
     const severityOrder = { HIGH:0, MEDIUM:1, INFO:2, OK:3 };
     timeline.sort((a, b) => {
@@ -2108,6 +2112,7 @@ const ENGINE = (() => {
 
   function renderEventButtons(e) {
     if(e.logged) return '';
+    if(e.type === 'FINANCE') return `<div style="display:flex;gap:6px;margin-top:8px"><button onclick="${e.pid ? `khOpenPartyPage('${e.pid}')` : 'khOpenForecast()'}" style="border:1px solid var(--bl);background:var(--bll);color:var(--bl);border-radius:8px;padding:6px 9px;font-size:11px;font-weight:800;font-family:var(--fn);cursor:pointer">${e.pid ? 'Open in Khata' : 'Open forecast'}</button></div>`;
     const quickLabel = e.type === 'IRRIGATION' ? '✓ Done' : (e.type === 'SCOUTING' || e.type === 'DISEASE' || e.type === 'WEED') ? '✓ Clear' : '';
     return `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
       ${quickLabel ? `<button onclick="ENGINE.quickTick('${e.key}')" style="border:1px solid var(--gl);background:var(--gp);color:var(--gm);border-radius:8px;padding:6px 9px;font-size:11px;font-weight:800;font-family:var(--fn);cursor:pointer">${quickLabel}</button>` : ''}

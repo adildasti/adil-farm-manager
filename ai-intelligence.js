@@ -83,6 +83,9 @@ const AI_INTEL = (() => {
       } catch(e) {}
     }
 
+    let khataCtx = '';
+    try { if(typeof khAiContext === 'function') khataCtx = khAiContext(); } catch(e) {}
+
     return `
 FARM: ${farmName}
 LOCATION: ${location}
@@ -103,6 +106,7 @@ ${recentActs || '- None logged'}
 
 ENGINE ALERTS:
 ${engineAlerts || '- None'}
+${khataCtx ? '\n' + khataCtx : ''}
 `.trim();
   }
 

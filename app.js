@@ -1000,13 +1000,11 @@ function showPage(p) {
       renderFertPage(); renderSavedFertPlans();
     }
   }
-  if(p==='liab') renderLiabilities();
   if(p==='nb') { renderNotes(); renderReminders(); }
   if(p==='cycle-analytics') renderCycleAnalyticsPage();
   if(p==='inventory') renderInventory();
   if(p==='tubewell') renderTubewellPage();
   if(p==='cashflow') renderCashflow();
-  if(p==='receivables') renderReceivables();
   if(p==='settlement') renderSettlementPage();
   if(p==='harvest-register') renderHarvestRegister();
   if(p==='harvest-ledger') renderHarvestLedger();
@@ -1454,6 +1452,8 @@ function isLedgerCostActivity(a) {
 }
 
 function costCategoryForActivity(a) {
+  if(a && a.finance === 'interest') return 'Financing';
+  if(a && a.finance === 'baddebt') return 'Bad debt';
   return COST_CATEGORY_BY_TYPE[a?.type] || 'Other';
 }
 
@@ -1629,7 +1629,7 @@ function runAfmMigrations() {
     (S.activities || []).forEach(a => { if(a.source === 'tubewellLog' && !a.paidBy) a.paidBy = 'owner'; });
     m.tubewellPaidByV1 = true; changed = true;
   }
-  if(!m.khataV1 && typeof khRunMigration === 'function') { /* runs inside khRunMigration (saves itself) */ khRunMigration(); }
+  if((!m.khataV1 || !m.khataV2) && typeof khRunMigration === 'function') { /* runs inside khRunMigration (saves itself) */ khRunMigration(); }
   if(!m.harvestSpanV1) {
     refreshCycleHarvestState();
     m.harvestSpanV1 = true; changed = true;
@@ -4574,6 +4574,11 @@ function saveActivity() {
         laborPartnerOnly: false, laborOwnerOnly: false,
         paidBy: 'owner',
       };
+      const _buyer = (document.getElementById('harvest-buyer')?.value || '').trim();
+      if(_buyer && typeof khLinkHarvestSale === 'function') {
+        khLinkHarvestSale(saleAct, {buyer:_buyer, received:parseFloat(document.getElementById('harvest-received')?.value)||0, dueDate:document.getElementById('harvest-due')?.value||'', qty:amount, rate:harvestPrice});
+      }
+      ['harvest-buyer','harvest-received','harvest-due'].forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
       syncCycleFromActivity(saleAct);
       S.activities.unshift(saleAct);
     }
@@ -5857,361 +5862,6 @@ function deleteIrrPlan(id) {
   if(!confirm('Delete this irrigation plan?')) return;
   S.irrPlans=(S.irrPlans||[]).filter(p=>p.id!==id);
   save(); renderSavedIrrPlans(); toast('Plan deleted');
-}
-
-// ================================================================
-// LIABILITIES — Loans & Repayments
-// ================================================================
-let liabFilter = 'all';
-
-function calcEMI(principal, annualRate, months) {
-  if(!principal||!months) return 0;
-  if(!annualRate) return Math.round(principal/months);
-  const r = annualRate/12/100;
-  return Math.round(principal * r * Math.pow(1+r,months) / (Math.pow(1+r,months)-1));
-}
-
-function getLoanPaid(loanId) {
-  return (S.repayments||[]).filter(r=>r.loanId===loanId).reduce((s,r)=>s+r.amount,0);
-}
-
-function getLoanBalance(loan) {
-  const paid = getLoanPaid(loan.id);
-  let totalPayable = loan.principal;
-  if(loan.interestType==='flat') {
-    totalPayable = loan.principal + loan.principal*(loan.rate||0)/100*(loan.tenure||12)/12;
-  } else if(loan.interestType==='simple') {
-    totalPayable = loan.principal + loan.principal*(loan.rate||0)*(loan.tenure||12)/(100*12);
-  }
-  // reducing balance: EMI-based amortisation; use principal as proxy for simplicity
-  // (totalPayable === principal for reducing/zero types)
-  return Math.max(0, totalPayable - paid);
-}
-
-function renderLiabilities(filter) {
-  if(filter!==undefined) liabFilter = filter;
-  // Ensure arrays
-  if(!S.loans) S.loans=[];
-  if(!S.repayments) S.repayments=[];
-
-  // Summary
-  const summaryEl = document.getElementById('liab-summary');
-  if(summaryEl) {
-    const totalBorrowed = S.loans.reduce((s,l)=>s+l.principal,0);
-    const totalPaid = S.repayments.reduce((s,r)=>s+r.amount,0);
-    const outstanding = S.loans.filter(l=>l.status!=='cleared').reduce((s,l)=>s+getLoanBalance(l),0);
-    summaryEl.innerHTML = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
-      <div style="background:#fce4ec;border-radius:10px;padding:10px;text-align:center"><div style="font-size:10px;color:#880e4f;font-weight:600;text-transform:uppercase;letter-spacing:.3px">Borrowed</div><div style="font-size:15px;font-weight:700;color:#880e4f;margin-top:3px">${fmtRs(totalBorrowed)}</div></div>
-      <div style="background:var(--gp);border-radius:10px;padding:10px;text-align:center"><div style="font-size:10px;color:var(--gm);font-weight:600;text-transform:uppercase;letter-spacing:.3px">Repaid</div><div style="font-size:15px;font-weight:700;color:var(--gm);margin-top:3px">${fmtRs(totalPaid)}</div></div>
-      <div style="background:var(--al);border-radius:10px;padding:10px;text-align:center"><div style="font-size:10px;color:#856404;font-weight:600;text-transform:uppercase;letter-spacing:.3px">Outstanding</div><div style="font-size:15px;font-weight:700;color:#856404;margin-top:3px">${fmtRs(outstanding)}</div></div>
-    </div>`;
-  }
-
-  // Filter loans
-  let loans = [...S.loans];
-  if(liabFilter==='active') loans=loans.filter(l=>l.status==='active');
-  else if(liabFilter==='cleared') loans=loans.filter(l=>l.status==='cleared');
-  else if(liabFilter==='farm') loans=loans.filter(l=>l.category==='Farm');
-  else if(liabFilter==='personal') loans=loans.filter(l=>l.category==='Personal'||l.category==='Business');
-
-  const el = document.getElementById('liab-list');
-  if(!loans.length) {
-    el.innerHTML='<div style="text-align:center;padding:48px 20px;color:var(--g4)"><div style="font-size:44px">💳</div><div style="font-size:14px;margin-top:10px">No loans recorded.<br>Tap + Add Loan to start.</div></div>';
-    return;
-  }
-
-  // Sort: active first, then by date desc
-  loans.sort((a,b) => {
-    if(a.status==='cleared'&&b.status!=='cleared') return 1;
-    if(b.status==='cleared'&&a.status!=='cleared') return -1;
-    return (b.startDate||'').localeCompare(a.startDate||'');
-  });
-
-  el.innerHTML = loans.map(loan => {
-    const paid = getLoanPaid(loan.id);
-    const balance = getLoanBalance(loan);
-    const paidPct = loan.principal>0 ? Math.min(100,Math.round(paid/loan.principal*100)) : 0;
-    const reps = (S.repayments||[]).filter(r=>r.loanId===loan.id).sort((a,b)=>b.date.localeCompare(a.date));
-    const catBg = loan.category==='Farm'?'var(--gp)':loan.category==='Business'?'var(--bll)':'#f3e5f5';
-    const catCol = loan.category==='Farm'?'var(--gm)':loan.category==='Business'?'var(--bl)':'#6a1b9a';
-    const typeBadge = {Bank:'🏦',Person:'🤝',Informal:'💵',Microfinance:'🏢',HBFC:'🏠'}[loan.type]||'💳';
-    const isCleared = loan.status==='cleared';
-    return `<div class="loan-card ${isCleared?'loan-cleared':''}">
-      <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:10px">
-        <div style="flex:1">
-          <div style="font-size:16px;font-weight:700">${typeBadge} ${esc(loan.lender)}</div>
-          <div style="font-size:11px;color:var(--g4);margin-top:2px">${esc(loan.type||'Loan')} · ${fmtDate(loan.startDate)}</div>
-        </div>
-        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">
-          <span style="background:${catBg};color:${catCol};padding:3px 9px;border-radius:20px;font-size:10px;font-weight:700">${esc(loan.category)}</span>
-          <span style="background:${isCleared?'var(--gp)':'#fce4ec'};color:${isCleared?'var(--gm)':'#880e4f'};padding:3px 9px;border-radius:20px;font-size:10px;font-weight:700">${isCleared?'✅ Cleared':'🔴 Active'}</span>
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px">
-        <div style="text-align:center"><div style="font-size:11px;color:var(--g4)">Principal</div><div style="font-size:14px;font-weight:700;color:#880e4f">${fmtRs(loan.principal)}</div></div>
-        <div style="text-align:center"><div style="font-size:11px;color:var(--g4)">Rate</div><div style="font-size:14px;font-weight:700">${loan.rate||0}% p.a.</div></div>
-        <div style="text-align:center"><div style="font-size:11px;color:var(--g4)">EMI</div><div style="font-size:14px;font-weight:700;color:var(--bl)">${loan.emi?fmtRs(loan.emi):'—'}</div></div>
-      </div>
-
-      <div style="margin-bottom:6px">
-        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--g4);margin-bottom:3px">
-          <span>Repaid ${fmtRs(paid)} (${paidPct}%)</span>
-          <span style="font-weight:700;color:${isCleared?'var(--gm)':'#880e4f'}">Balance: ${fmtRs(balance)}</span>
-        </div>
-        <div style="height:7px;background:var(--g2);border-radius:4px;overflow:hidden"><div style="height:100%;background:${isCleared?'var(--gl)':'var(--bl)'};width:${paidPct}%;border-radius:4px;transition:width .4s"></div></div>
-      </div>
-
-      ${loan.collateral?`<div style="font-size:11px;color:var(--g4);background:var(--al);border-radius:6px;padding:5px 9px;margin-bottom:8px">🔒 Security: ${esc(loan.collateral)}</div>`:''}
-      ${loan.notes?`<div style="font-size:11px;color:var(--g4);margin-bottom:8px;line-height:1.5">${esc(loan.notes)}</div>`:''}
-
-      <!-- Repayment history (last 3) -->
-      ${reps.length?`<div style="margin-bottom:8px"><div style="font-size:10px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">Recent Payments</div>
-        ${reps.slice(0,3).map(r=>`<div class="rep-row"><span>${fmtDate(r.date)}</span><span style="font-weight:600;color:var(--gm)">${fmtRs(r.amount)}</span>${r.note?`<span style="font-size:10px;color:var(--g4)">${esc(r.note)}</span>`:''}<span style="display:flex;gap:8px"><button onclick="editRepayment('${r.id}')" style="background:none;border:none;color:var(--bl);cursor:pointer;font-size:12px;padding:0" title="Edit payment">✎</button><button onclick="deleteRepayment('${r.id}')" style="background:none;border:none;color:var(--rd);cursor:pointer;font-size:12px;padding:0" title="Delete payment">✕</button></span></div>`).join('')}
-        <div style="font-size:11px;color:var(--bl);cursor:pointer;text-align:center;padding:4px" onclick="showAllReps('${loan.id}')">📄 View full statement (${reps.length} payment${reps.length>1?'s':''}) ›</div>
-      </div>`:''}
-
-      <div style="display:flex;gap:6px;margin-top:4px">
-        ${!isCleared?`<button class="btn-pay" onclick="openPaymentModal('${loan.id}')">💸 Record Payment</button>`:''}
-        <button class="edit-btn" onclick="openLoanModal('${loan.id}')">✏️ Edit</button>
-        <button class="del-btn" onclick="deleteLoan('${loan.id}')">🗑</button>
-      </div>
-    </div>`;
-  }).join('');
-}
-
-function filterLiab(el, filter) {
-  document.querySelectorAll('#liab-filter-tabs .fp').forEach(p=>p.classList.remove('active'));
-  el.classList.add('active');
-  renderLiabilities(filter);
-}
-
-function showAllReps(loanId) {
-  const loan = S.loans.find(l=>l.id===loanId);
-  if(!loan) return;
-  const reps = (S.repayments||[]).filter(r=>r.loanId===loanId).sort((a,b)=>b.date.localeCompare(a.date));
-  document.getElementById('generic-modal-title').textContent = `${loan.lender} — Payment Statement`;
-  document.getElementById('generic-modal-body').innerHTML = `
-    <div style="display:flex;justify-content:space-between;background:var(--gp);border-radius:8px;padding:10px 12px;margin-bottom:12px">
-      <div><div style="font-size:10px;color:var(--g4);text-transform:uppercase">Total Paid</div><div style="font-size:15px;font-weight:700;color:var(--gm)">${fmtRs(reps.reduce((s,r)=>s+r.amount,0))}</div></div>
-      <div style="text-align:right"><div style="font-size:10px;color:var(--g4);text-transform:uppercase">Balance</div><div style="font-size:15px;font-weight:700;color:#880e4f">${fmtRs(getLoanBalance(loan))}</div></div>
-    </div>
-    ${reps.length?reps.map(r=>`<div class="rep-row" style="padding:9px 0;border-bottom:1px solid var(--bd,#eee)">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <span>${fmtDate(r.date)}</span>
-        <span style="font-weight:700;color:var(--gm)">${fmtRs(r.amount)}</span>
-      </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:3px">
-        <span style="font-size:11px;color:var(--g4)">${r.note?esc(r.note):'—'}</span>
-        <span style="display:flex;gap:12px">
-          <button onclick="editRepayment('${r.id}')" style="background:none;border:none;color:var(--bl);cursor:pointer;font-size:13px;padding:0">✎ Edit</button>
-          <button onclick="deleteRepayment('${r.id}')" style="background:none;border:none;color:var(--rd);cursor:pointer;font-size:13px;padding:0">✕ Delete</button>
-        </span>
-      </div>
-    </div>`).join(''):'<div style="text-align:center;color:var(--g4);padding:20px 0">No payments recorded yet.</div>'}
-    <button class="btn-s" style="margin-top:12px" onclick="closeGenericModal()">Close</button>`;
-  document.getElementById('generic-modal').classList.remove('hidden');
-}
-
-function deleteRepayment(id) {
-  if(!confirm('Delete this payment record?')) return;
-  const rep = (S.repayments||[]).find(r=>r.id===id);
-  S.repayments = S.repayments.filter(r=>r.id!==id);
-  // Re-check loan status in case deleting a payment reopens a cleared loan
-  if(rep) {
-    const loan = S.loans.find(l=>l.id===rep.loanId);
-    if(loan && loan.status==='cleared' && getLoanBalance(loan)>0) loan.status='active';
-  }
-  save(); closeGenericModal(); renderLiabilities(); renderDash(); toast('Payment deleted');
-}
-
-// ---- Loan Modal ----
-let _editLoanId = null;
-function openLoanModal(id) {
-  _editLoanId = id||null;
-  const l = id ? S.loans.find(x=>x.id===id) : null;
-  const emi = l?.emi||0;
-  document.getElementById('generic-modal-title').textContent = id?'Edit Loan':'Add New Loan';
-  document.getElementById('generic-modal-body').innerHTML = `
-    <div class="frow">
-      <div class="fg"><label class="fl">Lender / Source</label><input class="fi" id="lm-lender" value="${esc(l?.lender||'')}" placeholder="e.g. MCB Bank, Ali Bhai"></div>
-      <div class="fg"><label class="fl">Category</label><select class="fsel" id="lm-cat">
-        ${['Farm','Personal','Business'].map(c=>`<option ${(l?.category||'Farm')===c?'selected':''}>${c}</option>`).join('')}
-      </select></div>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Loan Type</label><select class="fsel" id="lm-type">
-        ${['Bank','Person','Informal','Microfinance','HBFC'].map(t=>`<option ${(l?.type||'Bank')===t?'selected':''}>${t}</option>`).join('')}
-      </select></div>
-      <div class="fg"><label class="fl">Status</label><select class="fsel" id="lm-status">
-        <option ${(l?.status||'active')==='active'?'selected':''} value="active">🔴 Active</option>
-        <option ${l?.status==='cleared'?'selected':''} value="cleared">✅ Cleared</option>
-      </select></div>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Principal (Rs)</label><input class="fi" type="number" id="lm-principal" value="${l?.principal||''}" placeholder="e.g. 200000" min="0" oninput="updateEMIPreview()"></div>
-      <div class="fg"><label class="fl">Interest Rate (% p.a.)</label><input class="fi" type="number" id="lm-rate" value="${l?.rate||''}" placeholder="e.g. 18" step="0.1" min="0" oninput="updateEMIPreview()"></div>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Interest Type</label><select class="fsel" id="lm-itype" onchange="updateEMIPreview()">
-        <option ${(l?.interestType||'reducing')==='reducing'?'selected':''} value="reducing">Reducing Balance</option>
-        <option ${l?.interestType==='flat'?'selected':''} value="flat">Flat Rate</option>
-        <option ${l?.interestType==='simple'?'selected':''} value="simple">Simple Interest</option>
-        <option ${l?.interestType==='zero'?'selected':''} value="zero">Zero Interest</option>
-      </select></div>
-      <div class="fg"><label class="fl">Tenure (months)</label><input class="fi" type="number" id="lm-tenure" value="${l?.tenure||''}" placeholder="e.g. 12" min="0" oninput="updateEMIPreview()"></div>
-    </div>
-    <div id="emi-preview" style="background:var(--bll);border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:13px;color:var(--bl);display:${l?.tenure?'block':'none'}"></div>
-    <div class="frow">
-      <div class="fg"><label class="fl">EMI Day of Month</label><input class="fi" type="number" id="lm-emiday" value="${l?.emiDay||''}" placeholder="e.g. 5" min="1" max="31"></div>
-      <div class="fg"><label class="fl">Manual EMI Override (Rs)</label><input class="fi" type="number" id="lm-emi" value="${l?.emi||''}" placeholder="leave blank to auto-calc" min="0"></div>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Start Date</label><input class="fi" type="date" id="lm-start" value="${l?.startDate||todayStr()}"></div>
-      <div class="fg"><label class="fl">Due / End Date</label><input class="fi" type="date" id="lm-due" value="${l?.dueDate||''}"></div>
-    </div>
-    <div class="fg"><label class="fl">Security / Collateral</label><input class="fi" id="lm-collateral" value="${esc(l?.collateral||'')}" placeholder="e.g. Property deed, guarantor name"></div>
-    <div class="fg"><label class="fl">Notes</label><textarea class="fi" id="lm-notes" placeholder="Repayment terms, agreement details..." rows="2" style="resize:none;height:auto">${esc(l?.notes||'')}</textarea></div>
-    <button class="btn-p mt8" onclick="saveLoanModal()">💾 ${id?'Update':'Save'} Loan</button>
-    <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
-  document.getElementById('generic-modal').classList.remove('hidden');
-  if(l?.principal&&l?.rate) updateEMIPreview();
-}
-
-function updateEMIPreview() {
-  const p = parseFloat(document.getElementById('lm-principal')?.value)||0;
-  const r = parseFloat(document.getElementById('lm-rate')?.value)||0;
-  const n = parseInt(document.getElementById('lm-tenure')?.value)||0;
-  const itype = document.getElementById('lm-itype')?.value||'reducing';
-  const el = document.getElementById('emi-preview');
-  if(!el||!p||!n) { if(el) el.style.display='none'; return; }
-  let emi=0, totalPayable=0, totalInterest=0;
-  if(itype==='zero') { emi=Math.round(p/n); totalPayable=p; totalInterest=0; }
-  else if(itype==='flat') { totalInterest=p*r/100*(n/12); totalPayable=p+totalInterest; emi=Math.round(totalPayable/n); }
-  else if(itype==='simple') { totalInterest=p*r*n/(100*12); totalPayable=p+totalInterest; emi=Math.round(totalPayable/n); }
-  else { emi=calcEMI(p,r,n); totalInterest=emi*n-p; totalPayable=emi*n; }
-  el.style.display='block';
-  el.innerHTML=`📊 <b>EMI: ${fmtRs(emi)}/month</b> · Total payable: ${fmtRs(totalPayable)} · Interest: ${fmtRs(Math.max(0,totalInterest))}`;
-  const manualEl=document.getElementById('lm-emi'); if(manualEl&&!manualEl.value) manualEl.placeholder=`Auto: Rs ${emi.toLocaleString()}`;
-}
-
-function saveLoanModal() {
-  const lender=document.getElementById('lm-lender').value.trim();
-  const principal=parseFloat(document.getElementById('lm-principal').value)||0;
-  if(!lender||!principal) { toast('⚠️ Enter lender and principal'); return; }
-  const startDate = document.getElementById('lm-start').value;
-  const dueDate = document.getElementById('lm-due').value;
-  if(startDate && dueDate && dueDate < startDate) { toast('Due date cannot be before start date'); return; }
-  const p=principal, r=parseFloat(document.getElementById('lm-rate').value)||0, n=parseInt(document.getElementById('lm-tenure').value)||0;
-  const itype=document.getElementById('lm-itype').value;
-  let autoEMI=0;
-  if(itype==='zero') autoEMI=n?Math.round(p/n):0;
-  else if(itype==='flat'||itype==='simple') { const ti=p*r*(n/12)/100; autoEMI=n?Math.round((p+ti)/n):0; }
-  else autoEMI=calcEMI(p,r,n);
-  const manualEMI=parseFloat(document.getElementById('lm-emi').value)||0;
-  const loan={
-    id:_editLoanId||uid(), lender, category:document.getElementById('lm-cat').value,
-    type:document.getElementById('lm-type').value, status:document.getElementById('lm-status').value,
-    principal, rate:r, interestType:itype, tenure:n,
-    emi:manualEMI||autoEMI, emiDay:parseInt(document.getElementById('lm-emiday').value)||null,
-    startDate, dueDate,
-    collateral:document.getElementById('lm-collateral').value.trim(),
-    notes:document.getElementById('lm-notes').value.trim()
-  };
-  if(!S.loans) S.loans=[];
-  if(_editLoanId) {
-    const prevLoan = S.loans.find(l=>l.id===_editLoanId);
-    recordAuditTrail('loan', _editLoanId, 'update', prevLoan, loan);
-    S.loans=S.loans.map(l=>l.id===_editLoanId?loan:l);
-  }
-  else S.loans.push(loan);
-  save(); closeGenericModal(); renderLiabilities(); renderDash();
-  toast(_editLoanId?'✅ Loan updated':'✅ Loan added'); _editLoanId=null;
-}
-
-function deleteLoan(id) {
-  const l=S.loans.find(x=>x.id===id);
-  if(!l) return;
-  if(!confirm(`Delete loan "${l.lender}"? All payment records will also be removed.`)) return;
-  S.loans=S.loans.filter(x=>x.id!==id);
-  S.repayments=(S.repayments||[]).filter(r=>r.loanId!==id);
-  save(); renderLiabilities(); toast('Loan deleted');
-}
-
-// ---- Payment Modal ----
-let _payLoanId = null;
-let _editRepaymentId = null;
-function openPaymentModal(loanId, repaymentId) {
-  _payLoanId = loanId;
-  _editRepaymentId = repaymentId || null;
-  const loan = S.loans.find(l=>l.id===loanId);
-  if(!loan) return;
-  const editing = !!_editRepaymentId;
-  const existing = editing ? (S.repayments||[]).find(r=>r.id===_editRepaymentId) : null;
-  // Balance shown excludes the payment being edited, so the breakdown reflects reality
-  const balance = editing ? getLoanBalance(loan) + (existing?existing.amount:0) : getLoanBalance(loan);
-  document.getElementById('generic-modal-title').textContent = `${editing?'Edit':'Record'} Payment — ${loan.lender}`;
-  document.getElementById('generic-modal-body').innerHTML = `
-    <div style="background:var(--al);border-radius:8px;padding:9px 12px;margin-bottom:12px;font-size:13px;color:#856404">
-      Outstanding balance: <b>${fmtRs(balance)}</b> · EMI: <b>${loan.emi?fmtRs(loan.emi):'—'}</b>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Payment Date</label><input class="fi" type="date" id="pm-date" value="${existing?existing.date:todayStr()}"></div>
-      <div class="fg"><label class="fl">Amount Paid (Rs)</label><input class="fi" type="number" id="pm-amount" value="${existing?existing.amount:''}" placeholder="${loan.emi||0}" oninput="updatePayBreakdown()"></div>
-    </div>
-    <div id="pay-breakdown" style="display:none;background:var(--bll);border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:12px;color:var(--bl)"></div>
-    <div class="fg"><label class="fl">Note (optional)</label><input class="fi" id="pm-note" value="${existing&&existing.note?esc(existing.note):''}" placeholder="e.g. Via bank transfer, monthly installment"></div>
-    <button class="btn-p mt8" onclick="savePayment()">💾 ${editing?'Update':'Save'} Payment</button>
-    ${editing?`<button class="del-btn" style="width:100%;margin-top:8px" onclick="deleteRepayment('${_editRepaymentId}')">🗑 Delete This Payment</button>`:''}
-    <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
-  document.getElementById('generic-modal').classList.remove('hidden');
-  if(existing) { updatePayBreakdown(); }
-  else if(loan.emi) { document.getElementById('pm-amount').value=loan.emi; updatePayBreakdown(); }
-}
-
-function editRepayment(id) {
-  const rep = (S.repayments||[]).find(r=>r.id===id);
-  if(!rep) return;
-  openPaymentModal(rep.loanId, id);
-}
-
-function updatePayBreakdown() {
-  const loan = S.loans.find(l=>l.id===_payLoanId); if(!loan) return;
-  const amt = parseFloat(document.getElementById('pm-amount')?.value)||0;
-  const el=document.getElementById('pay-breakdown'); if(!el||!amt) { if(el) el.style.display='none'; return; }
-  const existing = _editRepaymentId ? (S.repayments||[]).find(r=>r.id===_editRepaymentId) : null;
-  const balance = getLoanBalance(loan) + (existing?existing.amount:0);
-  const r=(loan.rate||0)/12/100;
-  const interestPortion = loan.interestType==='zero'?0:Math.round(balance*r);
-  const principalPortion=Math.max(0,amt-interestPortion);
-  el.style.display='block';
-  el.innerHTML=`Principal: <b>${fmtRs(principalPortion)}</b> · Interest: <b>${fmtRs(interestPortion)}</b> · Remaining balance after: <b>${fmtRs(Math.max(0,balance-amt))}</b>`;
-}
-
-function savePayment() {
-  const loan=S.loans.find(l=>l.id===_payLoanId); if(!loan) return;
-  const amt=parseFloat(document.getElementById('pm-amount').value)||0;
-  if(!amt) { toast('⚠️ Enter payment amount'); return; }
-  if(!S.repayments) S.repayments=[];
-  const existing = _editRepaymentId ? S.repayments.find(r=>r.id===_editRepaymentId) : null;
-  // Balance excluding the payment being edited (or the full current balance if adding new)
-  const balance = existing ? getLoanBalance(loan) + existing.amount : getLoanBalance(loan);
-  const r=(loan.rate||0)/12/100;
-  const interestPortion=loan.interestType==='zero'?0:Math.round(balance*r);
-  const principalPortion=Math.max(0,amt-interestPortion);
-  const date=document.getElementById('pm-date').value;
-  const note=document.getElementById('pm-note').value;
-  if(existing) {
-    existing.date=date; existing.amount=amt; existing.principalPortion=principalPortion; existing.interestPortion=interestPortion; existing.note=note;
-  } else {
-    const rep={id:uid(),loanId:_payLoanId,date,amount:amt,principalPortion,interestPortion,note};
-    S.repayments.push(rep);
-  }
-  // Auto-clear / reopen based on new balance
-  const newBalance=Math.max(0,balance-amt);
-  if(newBalance<=0) { loan.status='cleared'; toast(`✅ Payment ${existing?'updated':'saved'} — Loan cleared! 🎉`); }
-  else { if(loan.status==='cleared') loan.status='active'; toast(`✅ Payment ${existing?'updated':'saved'} · Balance: ${fmtRs(newBalance)}`); }
-  save(); closeGenericModal(); renderLiabilities(); renderDash(); _payLoanId=null; _editRepaymentId=null;
 }
 
 // ================================================================
@@ -7580,7 +7230,8 @@ function openInventoryModal(id) {
       </div>
     </div>
     <div class="fg"><label class="fl">Who paid for this purchase</label><select class="fsel" id="iv-paidby">${[['owner','You'],['partner','Partner'],['split','Split']].map(([v,l])=>`<option value="${v}" ${(item?.paidBy||'owner')===v?'selected':''}>${l}</option>`).join('')}</select><div style="font-size:10px;color:var(--g4);margin-top:3px">Cost is charged to the crop when you use this stock in an activity, and uses this payer.</div></div>
-    <div class="fg"><label class="fl">Supplier / Shop</label><input class="fi" id="iv-supplier" value="${item?.supplier||''}" placeholder="e.g. Ahmed Agri Store, Taunsa"></div>
+    <div class="fg"><label class="fl">Supplier / Shop</label><input class="fi" id="iv-supplier" list="iv-supplier-dl" onfocus="khFillPartyDatalist('iv-supplier-dl')" value="${item?.supplier||''}" placeholder="e.g. Ahmed Agri Store, Taunsa"><datalist id="iv-supplier-dl"></datalist></div>
+    ${!id && typeof khPurchaseBlockHtml === 'function' ? khPurchaseBlockHtml('iv') : ''}
     <div class="fg"><label class="fl">Notes</label><input class="fi" id="iv-notes" value="${item?.notes||''}" placeholder="Application rate, storage notes..."></div>
     <button class="btn-p mt8" onclick="saveInventoryItem()">💾 ${id?'Update':'Save'} Item</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
@@ -7626,6 +7277,9 @@ function saveInventoryItem() {
   if(item.qty !== null && item.qty <= 0) item.status = 'finished';
   if(_editInvId) S.inventory = S.inventory.map(x=>x.id===_editInvId?item:x);
   else S.inventory.push(item);
+  if(!existingItem && typeof khPurchaseFromForm === 'function') {
+    khPurchaseFromForm('iv', {supplier:item.supplier, date:item.purchaseDate || todayStr(), total:Math.round((item.qty||0)*(item.costPerUnit||0)*100)/100, item:item.name, qty:item.qty||'', unit:item.unit||'', rate:item.costPerUnit||'', invId:item.id});
+  }
   save(); closeGenericModal(); renderInventory(); renderDashIfActive();
   toast(_editInvId?'✅ Item updated':'✅ Item added'); _editInvId=null;
 }
@@ -7643,7 +7297,8 @@ function openRestockModal(id) {
       <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="rs-date" value="${todayStr()}"></div>
       <div class="fg"><label class="fl">Paid by</label><select class="fsel" id="rs-paidby">${[['owner','You'],['partner','Partner'],['split','Split']].map(([v,l])=>`<option value="${v}" ${(item.paidBy||'owner')===v?'selected':''}>${l}</option>`).join('')}</select></div>
     </div>
-    <div class="fg"><label class="fl">Supplier / Shop</label><input class="fi" id="rs-supplier" value="${esc(item.supplier||'')}"></div>
+    <div class="fg"><label class="fl">Supplier / Shop</label><input class="fi" id="rs-supplier" list="rs-supplier-dl" onfocus="khFillPartyDatalist('rs-supplier-dl')" value="${esc(item.supplier||'')}"><datalist id="rs-supplier-dl"></datalist></div>
+    ${typeof khPurchaseBlockHtml === 'function' ? khPurchaseBlockHtml('rs') : ''}
     <div style="font-size:11px;color:var(--g4);margin-bottom:10px">The unit cost becomes a weighted average of old and new stock, so crops are charged a fair cost.</div>
     <button class="btn-p" onclick="saveRestock('${id}')">✓ Add to stock</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
@@ -7665,6 +7320,7 @@ function saveRestock(id) {
   item.supplier = document.getElementById('rs-supplier').value.trim() || item.supplier;
   item.paidBy = document.getElementById('rs-paidby').value || item.paidBy || 'owner';
   (item.moves = item.moves || []).push({id:uid(), date:item.purchaseDate, type:'purchase', qty:add, unitCost:cost, paidBy:item.paidBy, note:item.supplier || ''});
+  if(typeof khPurchaseFromForm === 'function') khPurchaseFromForm('rs', {supplier:item.supplier, date:item.purchaseDate, total:Math.round(add*cost*100)/100, item:item.name, qty:add, unit:item.unit||'', rate:cost||'', invId:item.id});
   save(); closeGenericModal(); renderInventory(); renderDashIfActive(); toast('✅ Stock added');
 }
 
@@ -8054,13 +7710,14 @@ function switchCfTab(tab, el) {
   cfTab=tab;
   document.querySelectorAll('#page-cashflow .section-tab').forEach(t=>t.classList.remove('active'));
   el.classList.add('active');
-  ['monthly','vendor','outstanding'].forEach(s=>{const e=document.getElementById('cf-section-'+s);if(e)e.classList.toggle('hidden',s!==tab);});
+  ['monthly','vendor','outstanding','forecast'].forEach(s=>{const e=document.getElementById('cf-section-'+s);if(e)e.classList.toggle('hidden',s!==tab);});
   renderCashflow();
 }
 
 function renderCashflow() {
   if(cfTab==='monthly') renderCfMonthly();
   else if(cfTab==='vendor') renderCfVendor();
+  else if(cfTab==='forecast') { if(typeof renderCfForecast==='function') renderCfForecast(); }
   else renderCfOutstanding();
 }
 
@@ -8150,192 +7807,6 @@ function renderCfOutstanding() {
 
   if(!html) html='<div class="ca-empty">No outstanding balances.</div>';
   el.innerHTML=html;
-}
-
-// ================================================================
-// ================================================================
-// RECEIVABLES — MONEY LENT TO OTHERS
-// ================================================================
-// ================================================================
-let recFilter='all';
-let _editRecId=null;
-
-function getReceivableBalance(rec) {
-  const paid=(S.receivablePayments||[]).filter(p=>p.receivableId===rec.id).reduce((s,p)=>s+p.amount,0);
-  // FIX #7: interestType stored as full strings ('Zero Interest','Flat Rate','Simple Interest')
-  const itype = (rec.interestType||'').toLowerCase();
-  const isZero = itype==='' || itype.includes('zero');
-  let totalPayable = rec.principal;
-  if(!isZero && rec.rate > 0) {
-    if(itype.includes('flat')) {
-      totalPayable = rec.principal + rec.principal*(rec.rate/100);
-    } else if(itype.includes('simple')) {
-      // compute interest on remaining duration if due date set
-      const months = rec.dueDate && rec.date
-        ? Math.max(1, Math.round((new Date(rec.dueDate+'T00:00:00')-new Date(rec.date+'T00:00:00'))/(1000*60*60*24*30)))
-        : 12;
-      totalPayable = rec.principal + rec.principal*(rec.rate/100)*(months/12);
-    }
-  }
-  return Math.max(0, totalPayable - paid);
-}
-
-function renderReceivables() {
-  if(!S.receivables) S.receivables=[];
-  if(!S.receivablePayments) S.receivablePayments=[];
-  const today=new Date(); today.setHours(0,0,0,0);
-
-  // Summary
-  const sumEl=document.getElementById('rec-summary');
-  if(sumEl) {
-    const totalLent=S.receivables.reduce((s,r)=>s+r.principal,0);
-    const totalReceived=(S.receivablePayments||[]).reduce((s,p)=>s+p.amount,0);
-    const outstanding=S.receivables.filter(r=>r.status!=='cleared').reduce((s,r)=>s+getReceivableBalance(r),0);
-    sumEl.innerHTML='<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px">'
-      +`<div style="background:var(--bll);border-radius:10px;padding:10px;text-align:center"><div style="font-size:10px;color:var(--bl);font-weight:600;text-transform:uppercase;letter-spacing:.3px">Lent Out</div><div style="font-size:15px;font-weight:700;color:var(--bl);margin-top:3px">${fmtRs(totalLent)}</div></div>`
-      +`<div style="background:var(--gp);border-radius:10px;padding:10px;text-align:center"><div style="font-size:10px;color:var(--gm);font-weight:600;text-transform:uppercase;letter-spacing:.3px">Received</div><div style="font-size:15px;font-weight:700;color:var(--gm);margin-top:3px">${fmtRs(totalReceived)}</div></div>`
-      +`<div style="background:var(--al);border-radius:10px;padding:10px;text-align:center"><div style="font-size:10px;color:#856404;font-weight:600;text-transform:uppercase;letter-spacing:.3px">Outstanding</div><div style="font-size:15px;font-weight:700;color:#856404;margin-top:3px">${fmtRs(outstanding)}</div></div>`
-      +'</div>';
-  }
-
-  const el=document.getElementById('rec-list'); if(!el) return;
-  let recs=[...S.receivables];
-  if(recFilter==='active') recs=recs.filter(r=>r.status!=='cleared');
-  else if(recFilter==='cleared') recs=recs.filter(r=>r.status==='cleared');
-  else if(recFilter==='overdue') recs=recs.filter(r=>{if(r.status==='cleared'||!r.dueDate)return false;return new Date(r.dueDate+'T00:00:00')<today;});
-
-  recs.sort((a,b)=>{
-    if(a.status==='cleared'&&b.status!=='cleared') return 1;
-    if(b.status==='cleared'&&a.status!=='cleared') return -1;
-    return (b.date||'').localeCompare(a.date||'');
-  });
-
-  if(!recs.length) { el.innerHTML='<div style="text-align:center;padding:48px 20px;color:var(--g4)"><div style="font-size:44px">🤲</div><div style="font-size:14px;margin-top:10px">No receivables recorded.<br>Tap + Lend to add.</div></div>'; return; }
-
-  el.innerHTML=recs.map(rec=>{
-    const paid=(S.receivablePayments||[]).filter(p=>p.receivableId===rec.id).reduce((s,p)=>s+p.amount,0);
-    const bal=getReceivableBalance(rec);
-    const pct=rec.principal>0?Math.min(100,Math.round(paid/rec.principal*100)):0;
-    const payments=(S.receivablePayments||[]).filter(p=>p.receivableId===rec.id).sort((a,b)=>b.date.localeCompare(a.date));
-    const isCleared=rec.status==='cleared';
-    const daysLeft=rec.dueDate?Math.round((new Date(rec.dueDate+'T00:00:00')-today)/86400000):null;
-    const isOverdue=daysLeft!==null&&daysLeft<0&&!isCleared;
-    return `<div class="loan-card ${isCleared?'loan-cleared':''}">
-      <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:10px">
-        <div><div style="font-size:16px;font-weight:700">🤝 ${rec.borrower}</div>
-        <div style="font-size:11px;color:var(--g4);margin-top:2px">${rec.relationship||''} · ${fmtDate(rec.date)}</div></div>
-        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">
-          <span style="background:${isCleared?'var(--gp)':'var(--bll)'};color:${isCleared?'var(--gm)':'var(--bl)'};padding:3px 9px;border-radius:20px;font-size:10px;font-weight:700">${isCleared?'✅ Cleared':'Active'}</span>
-          ${isOverdue?'<span style="background:var(--rl);color:var(--rd);padding:3px 9px;border-radius:20px;font-size:10px;font-weight:700">⚠ Overdue</span>':''}
-        </div>
-      </div>
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px">
-        <div style="text-align:center"><div style="font-size:11px;color:var(--g4)">Lent</div><div style="font-size:14px;font-weight:700;color:var(--bl)">${fmtRs(rec.principal)}</div></div>
-        <div style="text-align:center"><div style="font-size:11px;color:var(--g4)">Interest</div><div style="font-size:14px;font-weight:700">${rec.rate||0}% ${rec.interestType||''}</div></div>
-        <div style="text-align:center"><div style="font-size:11px;color:var(--g4)">Due</div><div style="font-size:14px;font-weight:700;color:${isOverdue?'var(--rd)':'var(--g7)'}">${rec.dueDate?fmtDate(rec.dueDate):'—'}</div></div>
-      </div>
-      <div style="margin-bottom:6px">
-        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--g4);margin-bottom:3px"><span>Received ${fmtRs(paid)} (${pct}%)</span><span style="font-weight:700;color:${isCleared?'var(--gm)':'var(--bl)'}">Balance: ${fmtRs(bal)}</span></div>
-        <div style="height:7px;background:var(--g2);border-radius:4px;overflow:hidden"><div style="height:100%;background:${isCleared?'var(--gl)':'var(--bl)'};width:${pct}%;border-radius:4px;transition:width .4s"></div></div>
-      </div>
-      ${rec.purpose?`<div style="font-size:11px;color:var(--g4);margin-bottom:6px">Purpose: ${rec.purpose}</div>`:''}
-      ${payments.length?`<div style="margin-bottom:8px"><div style="font-size:10px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">Recent Payments</div>${payments.slice(0,3).map(p=>`<div class="rep-row"><span>${fmtDate(p.date)}</span><span style="font-weight:600;color:var(--gm)">${fmtRs(p.amount)}</span>${p.note?`<span style="font-size:10px;color:var(--g4)">${p.note}</span>`:''}</div>`).join('')}</div>`:''}
-      <div style="display:flex;gap:6px;margin-top:4px">
-        ${!isCleared?`<button class="btn-pay" onclick="openRecPaymentModal('${rec.id}')">💸 Record Receipt</button>`:''}
-        <button class="edit-btn" onclick="openReceivableModal('${rec.id}')">✏️ Edit</button>
-        <button class="del-btn" onclick="deleteReceivable('${rec.id}')">🗑</button>
-      </div>
-    </div>`;
-  }).join('');
-}
-
-function filterReceivables(el, filter) {
-  document.querySelectorAll('#rec-filter-tabs .fp').forEach(p=>p.classList.remove('active'));
-  el.classList.add('active'); recFilter=filter; renderReceivables();
-}
-
-function openReceivableModal(id) {
-  _editRecId=id||null;
-  const r=id?(S.receivables||[]).find(x=>x.id===id):null;
-  document.getElementById('generic-modal-title').textContent=id?'Edit Receivable':'Record Money Lent';
-  document.getElementById('generic-modal-body').innerHTML=`
-    <div class="fg"><label class="fl">Borrower Name</label><input class="fi" id="rv-borrower" value="${r?.borrower||''}" placeholder="e.g. Muhammad Ali, Cousin Ahmad"></div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Relationship</label><input class="fi" id="rv-rel" value="${r?.relationship||''}" placeholder="e.g. Neighbour, Relative"></div>
-      <div class="fg"><label class="fl">Status</label><select class="fsel" id="rv-status">
-        <option value="active" ${(r?.status||'active')==='active'?'selected':''}>Active</option>
-        <option value="cleared" ${r?.status==='cleared'?'selected':''}>✅ Cleared</option>
-      </select></div>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Amount Lent (Rs)</label><input class="fi" type="number" id="rv-principal" value="${r?.principal||''}" placeholder="e.g. 50000"></div>
-      <div class="fg"><label class="fl">Date Lent</label><input class="fi" type="date" id="rv-date" value="${r?.date||todayStr()}"></div>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Interest Rate (% p.a.)</label><input class="fi" type="number" id="rv-rate" value="${r?.rate||''}" placeholder="0 for interest-free"></div>
-      <div class="fg"><label class="fl">Interest Type</label><select class="fsel" id="rv-itype">
-        ${['Zero Interest','Flat Rate','Simple Interest'].map(t=>`<option value="${t}" ${r?.interestType===t?'selected':''}>${t}</option>`).join('')}
-      </select></div>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Due Date</label><input class="fi" type="date" id="rv-due" value="${r?.dueDate||''}"></div>
-      <div class="fg"><label class="fl">Purpose</label><input class="fi" id="rv-purpose" value="${r?.purpose||''}" placeholder="e.g. Medical, Business, Farm"></div>
-    </div>
-    <div class="fg"><label class="fl">Notes / Agreement</label><textarea class="fi" id="rv-notes" rows="2" style="resize:none">${r?.notes||''}</textarea></div>
-    <button class="btn-p mt8" onclick="saveReceivable()">💾 ${id?'Update':'Save'}</button>
-    <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
-  document.getElementById('generic-modal').classList.remove('hidden');
-}
-
-function saveReceivable() {
-  const borrower=document.getElementById('rv-borrower').value.trim();
-  const principal=parseFloat(document.getElementById('rv-principal').value)||0;
-  if(!borrower||!principal){toast('⚠️ Enter borrower and amount');return;}
-  const rec={id:_editRecId||uid(),borrower,relationship:document.getElementById('rv-rel').value.trim(),status:document.getElementById('rv-status').value,principal,date:document.getElementById('rv-date').value,rate:parseFloat(document.getElementById('rv-rate').value)||0,interestType:document.getElementById('rv-itype').value,dueDate:document.getElementById('rv-due').value||null,purpose:document.getElementById('rv-purpose').value.trim(),notes:document.getElementById('rv-notes').value.trim()};
-  if(!S.receivables) S.receivables=[];
-  if(_editRecId) S.receivables=S.receivables.map(x=>x.id===_editRecId?rec:x); else S.receivables.push(rec);
-  save(); closeGenericModal(); renderReceivables(); renderDashIfActive();
-  toast(_editRecId?'✅ Updated':'✅ Receivable recorded'); _editRecId=null;
-}
-
-function deleteReceivable(id) {
-  if(!confirm('Delete this record?')) return;
-  S.receivables=(S.receivables||[]).filter(x=>x.id!==id);
-  S.receivablePayments=(S.receivablePayments||[]).filter(x=>x.receivableId!==id);
-  save(); renderReceivables(); toast('Deleted');
-}
-
-let _recPayId=null;
-function openRecPaymentModal(recId) {
-  _recPayId=recId;
-  const rec=(S.receivables||[]).find(r=>r.id===recId); if(!rec) return;
-  const bal=getReceivableBalance(rec);
-  document.getElementById('generic-modal-title').textContent=`Record Receipt — ${rec.borrower}`;
-  document.getElementById('generic-modal-body').innerHTML=`
-    <div style="background:var(--gp);border-radius:8px;padding:9px 12px;margin-bottom:12px;font-size:13px;color:var(--gm)">
-      Outstanding: <b>${fmtRs(bal)}</b>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Date Received</label><input class="fi" type="date" id="rp-date" value="${todayStr()}"></div>
-      <div class="fg"><label class="fl">Amount (Rs)</label><input class="fi" type="number" id="rp-amount" placeholder="${bal}"></div>
-    </div>
-    <div class="fg"><label class="fl">Note</label><input class="fi" id="rp-note" placeholder="Cash / Transfer / Partial..."></div>
-    <button class="btn-p mt8" onclick="saveRecPayment()">💾 Save Receipt</button>
-    <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
-  document.getElementById('generic-modal').classList.remove('hidden');
-}
-
-function saveRecPayment() {
-  const amt=parseFloat(document.getElementById('rp-amount').value)||0;
-  if(!amt){toast('⚠️ Enter amount');return;}
-  const payment={id:uid(),receivableId:_recPayId,date:document.getElementById('rp-date').value,amount:amt,note:document.getElementById('rp-note').value.trim()};
-  if(!S.receivablePayments) S.receivablePayments=[];
-  S.receivablePayments.push(payment);
-  // Auto-clear if fully paid
-  const rec=(S.receivables||[]).find(r=>r.id===_recPayId);
-  if(rec&&getReceivableBalance(rec)<=0) rec.status='cleared';
-  save(); closeGenericModal(); renderReceivables(); renderDashIfActive();
-  toast('✅ Receipt recorded'); _recPayId=null;
 }
 
 // ================================================================
