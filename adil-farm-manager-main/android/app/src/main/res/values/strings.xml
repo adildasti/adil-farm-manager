@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Adil Farm Manager</string>
+    <string name="title_activity_main">Adil Farm Manager</string>
+    <string name="package_name">com.adilfarm.manager</string>
+    <string name="custom_url_scheme">com.adilfarm.manager</string>
+</resources>
