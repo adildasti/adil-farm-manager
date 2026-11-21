@@ -10,6 +10,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # true only when the signing secrets exist; unsigned (debug) builds still succeed without them
+      HAS_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
 
     steps:
       - name: Checkout repo
@@ -27,7 +30,15 @@ jobs:
           java-version: '21'
 
       - name: Install npm dependencies
-        run: npm install
+        run: npm ci
+
+      - name: Run tests (ledger, settlement, interest, backup validation)
+        run: npm test
+
+      - name: Set Android versionCode from package.json + run number
+        run: |
+          BASE=$(node -p "const [a,b,c]=require('./package.json').version.split('.').map(Number); a*10000+b*100+c")
+          echo "VERSION_CODE=$((BASE + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
 
       - name: Build web assets + sync Capacitor
         run: npm run cap:sync
@@ -46,9 +57,11 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Decode keystore
+        if: env.HAS_KEYSTORE == 'true'
         run: echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > android/app/release.keystore
 
       - name: Build signed release APK
+        if: env.HAS_KEYSTORE == 'true'
         working-directory: android
         env:
           RELEASE_KEYSTORE_PATH: release.keystore
@@ -58,12 +71,14 @@ jobs:
         run: ./gradlew assembleRelease --no-daemon
 
       - name: Upload signed release APK artifact
+        if: env.HAS_KEYSTORE == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: adil-farm-manager-release-apk
           path: android/app/build/outputs/apk/release/app-release.apk
 
       - name: Build signed release AAB
+        if: env.HAS_KEYSTORE == 'true'
         working-directory: android
         env:
           RELEASE_KEYSTORE_PATH: release.keystore
@@ -73,6 +88,7 @@ jobs:
         run: ./gradlew bundleRelease --no-daemon
 
       - name: Upload AAB artifact
+        if: env.HAS_KEYSTORE == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: adil-farm-manager-release-aab

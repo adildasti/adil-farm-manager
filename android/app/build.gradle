@@ -1,5 +1,14 @@
 apply plugin: 'com.android.application'
 
+// Version comes from package.json so the app, the web build and the store listing never drift apart.
+// versionCode: VERSION_CODE from CI when set, otherwise major*10000 + minor*100 + patch.
+// Google Play only accepts a HIGHER versionCode on every upload.
+def afmPkg = new groovy.json.JsonSlurper().parse(file('../../package.json'))
+def afmParts = afmPkg.version.tokenize('.')
+def afmDerivedCode = afmParts[0].toInteger() * 10000 + afmParts[1].toInteger() * 100 + afmParts[2].toInteger()
+def afmVersionName = afmPkg.version
+def afmVersionCode = (System.getenv("VERSION_CODE") ?: afmDerivedCode.toString()).toInteger()
+
 android {
     namespace "com.adilfarm.manager"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +16,8 @@ android {
         applicationId "com.adilfarm.manager"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode afmVersionCode
+        versionName afmVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

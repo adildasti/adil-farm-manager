@@ -1,12 +1,14 @@
 // ================================================================
-// FARM MANAGER — settings.js
-// Farm identity, location, weather coordinates, AI API key
-// All stored in localStorage under 'afm_settings'
+// VILLICUS — settings.js
+// Farm identity, region, currency, location, weather coordinates, AI API key
+// All stored in localStorage under 'afm_settings' for installed-user compatibility.
 // ================================================================
 
 const FARM_SETTINGS = (() => {
 
   const STORAGE_KEY = 'afm_settings';
+  const APP_BRAND = 'Villicus';
+  const CURRENCIES = ['PKR','USD','INR','AED','SAR','QAR','KWD','BHD','OMR','GBP','EUR','CHF','CAD','AUD','NZD','BDT','LKR','JPY','CNY','SGD','HKD','THB','MYR','IDR','PHP','KRW','VND','ZAR','NGN','KES','GHS','EGP','TRY','BRL','MXN'];
 
   const DEFAULTS = {
     farmName:        'My Farm',
@@ -15,7 +17,10 @@ const FARM_SETTINGS = (() => {
     locationName:    '',           // Human-readable location label for weather display
     latitude:        null,
     longitude:       null,
-    currency:        'Rs',
+    currency:        'PKR',
+    agronomyRegion:  'south-punjab',
+    marketCountry:   'Pakistan',
+    marketRegion:    '',
     yieldUnit:       'Maund',
     salineWaterMode: false,        // Enables saline blending alerts globally
     season:          '',           // overrides S.season when set
@@ -94,6 +99,7 @@ const FARM_SETTINGS = (() => {
       if (raw) {
         const stored = JSON.parse(raw);
         const merged = Object.assign({}, DEFAULTS, stored);
+        if (merged.currency === 'Rs') merged.currency = 'PKR'; // Same stored values; update only the display label.
         // Migrate legacy anthropicKey → aiApiKey if new fields not yet set
         if (!merged.aiApiKey && merged.anthropicKey) {
           merged.aiApiKey    = merged.anthropicKey;
@@ -123,33 +129,58 @@ const FARM_SETTINGS = (() => {
     _settings[key] = value;
     save(_settings);
     applyToDOM();
+    notifySettingsChanged([key]);
   }
 
   function setAll(obj) {
     Object.assign(_settings, obj);
     save(_settings);
     applyToDOM();
+    notifySettingsChanged(Object.keys(obj || {}));
+  }
+
+  function notifySettingsChanged(keys) {
+    const relevant = ['farmName','farmSubtitle','ownerName','locationName','latitude','longitude','currency','season','agronomyRegion','marketCountry','marketRegion'];
+    if(!keys.some(k => relevant.includes(k))) return;
+    if(typeof AFM_CLOUD !== 'undefined' && typeof S !== 'undefined') AFM_CLOUD.scheduleSync(S);
+    if(keys.some(k => ['currency','marketCountry','marketRegion','agronomyRegion','locationName'].includes(k))) {
+      if(typeof MARKET_INTEL !== 'undefined') {
+        MARKET_INTEL.invalidateCache();
+        if(typeof renderDash === 'function') MARKET_INTEL.renderDashStrip();
+        if(document.getElementById('page-market')?.classList.contains('active')) MARKET_INTEL.renderFullPage();
+      }
+      if(typeof renderCropSuggestions === 'function') renderCropSuggestions('kharif');
+      if(typeof renderMandiPrices === 'function' && document.getElementById('mandi-list')) renderMandiPrices();
+      if(typeof renderPlanner === 'function' && document.getElementById('planner-wrap')) renderPlanner();
+      if(typeof renderDash === 'function') renderDash();
+      if(typeof renderLedger === 'function' && document.getElementById('ledger-list')) renderLedger();
+      if(typeof renderSettlementPage === 'function' && document.getElementById('settlement-page')) renderSettlementPage();
+      if(typeof CROP_TRACKER !== 'undefined') {
+        CROP_TRACKER.renderDashStrip();
+        if(document.getElementById('page-tracker')?.classList.contains('active')) CROP_TRACKER.renderTrackerPage();
+      }
+    }
   }
 
   // ── Apply identity to visible DOM elements ──────────────────────
   function applyToDOM() {
-    const name = _settings.farmName || 'Farm Manager';
-    const sub  = _settings.farmSubtitle || (_settings.locationName ? _settings.locationName : '');
+    const name = _settings.farmName || 'My Farm';
+    const sub  = _settings.farmSubtitle || _settings.locationName || name;
 
     // App title
     const appNameEl = document.querySelector('.app-name');
-    if (appNameEl) appNameEl.innerHTML = name;
+    if (appNameEl) appNameEl.innerHTML = 'Villi<span>cus</span>';
 
     // Header subtitle
     const subEl = document.querySelector('.hdr-sub');
     if (subEl) subEl.textContent = sub || 'My Farm';
 
     // Page title
-    document.title = name;
+    document.title = `${APP_BRAND} · ${name}`;
 
     // Install banner text
     const bannerText = document.getElementById('install-banner-text');
-    if (bannerText) bannerText.textContent = '📲 Install ' + name + ' for offline use';
+    if (bannerText) bannerText.textContent = '📲 Install ' + APP_BRAND + ' for offline use';
 
     // Weather location label
     const wxLocEl = document.getElementById('wx-location-label');
@@ -157,6 +188,66 @@ const FARM_SETTINGS = (() => {
 
     const wxForecastTitle = document.querySelector('.wx-forecast-title');
     if (wxForecastTitle) wxForecastTitle.textContent = '7-Day Outlook — ' + (_settings.locationName || 'Farm Location');
+    applyCurrencyLabelText(document.body);
+    if(!window._fasorixCurrencyObserver && document.body) {
+      window._fasorixCurrencyObserver = new MutationObserver(records => records.forEach(record => {
+        record.addedNodes.forEach(node => applyCurrencyLabelText(node));
+        if(record.type === 'characterData') applyCurrencyLabelText(record.target);
+      }));
+      window._fasorixCurrencyObserver.observe(document.body, {childList:true,subtree:true,characterData:true});
+    }
+  }
+
+  function applyCurrencyLabelText(root) {
+    if(!root) return;
+    const label = String(_settings.currency || 'PKR');
+    const labelSelector = 'label,th,.fl,.cdl,.fsl,.hr-stat-lbl,.settings-card-title,.stat-val,.dsr-amt,.hr-badge-cost,[data-currency-label]';
+    if(root.nodeType === 3) {
+      const parent = root.parentElement;
+      if(parent && parent.closest(labelSelector) && !parent.closest('script,style,textarea,input,code,pre,[data-preserve-currency-label]')) {
+        const source = root.__fasorixCurrencySource || root.nodeValue;
+        if(/\bRs\b/.test(source)) {
+          root.__fasorixCurrencySource = source;
+          const next = source.replace(/\bRs\b/g,label);
+          if(root.nodeValue !== next) root.nodeValue = next;
+        } else if(root.__fasorixCurrencySource) {
+          root.nodeValue = source;
+          delete root.__fasorixCurrencySource;
+        }
+      }
+      return;
+    }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let node;
+    while((node = walker.nextNode())) {
+      const parent = node.parentElement;
+      if(!parent || !parent.closest(labelSelector) || parent.closest('script,style,textarea,input,code,pre,[data-preserve-currency-label]')) continue;
+      if(/\bRs\b/.test(node.__fasorixCurrencySource || node.nodeValue) || node.__fasorixCurrencySource) nodes.push(node);
+    }
+    nodes.forEach(n => {
+      const source = n.__fasorixCurrencySource || n.nodeValue;
+      if(/\bRs\b/.test(source)) {
+        n.__fasorixCurrencySource = source;
+        const next = source.replace(/\bRs\b/g,label);
+        if(n.nodeValue !== next) n.nodeValue = next;
+      } else if(n.__fasorixCurrencySource) {
+        n.nodeValue = source;
+        delete n.__fasorixCurrencySource;
+      }
+    });
+    if(root.querySelectorAll) root.querySelectorAll('[placeholder],[title],[aria-label]').forEach(el => {
+      if(el.closest('script,style,textarea,input,code,pre,[data-preserve-currency-label]')) return;
+      el.__fasorixCurrencyAttrs = el.__fasorixCurrencyAttrs || {};
+      ['placeholder','title','aria-label'].forEach(attr => {
+        const current=el.getAttribute(attr);
+        const source=el.__fasorixCurrencyAttrs[attr] || current;
+        if(source && /\bRs\b/.test(source)) {
+          el.__fasorixCurrencyAttrs[attr] = source;
+          el.setAttribute(attr,source.replace(/\bRs\b/g,label));
+        }
+      });
+    });
   }
 
   // ── Geocode a place name → {lat, lon, displayName} via Nominatim (free, no key) ──
@@ -262,15 +353,33 @@ const FARM_SETTINGS = (() => {
         </div>
         <div class="fg">
           <label class="fl">Location Label <span style="font-size:10px;color:var(--g4)">(shown in header)</span></label>
-          <input class="fi" id="st-subtitle" value="${esc(s.farmSubtitle || s.locationName)}" placeholder="e.g. Taunsa Sharif, Punjab">
+          <input class="fi" id="st-subtitle" value="${esc(s.farmSubtitle || s.locationName)}" placeholder="e.g. Town, region">
         </div>
         <div class="fg">
           <label class="fl">Your Name / Owner</label>
           <input class="fi" id="st-ownername" value="${esc(s.ownerName)}" placeholder="Your name">
         </div>
         <div class="fg">
-          <label class="fl">Season Label</label>
-          <input class="fi" id="st-season" value="${esc(s.season || (typeof S !== 'undefined' ? S.season : ''))}" placeholder="e.g. Kharif 2026">
+          <label class="fl">Season Label <span style="font-size:10px;color:var(--g4)">(leave blank = automatic)</span></label>
+          <input class="fi" id="st-season" value="${esc(s.season || '')}" placeholder="Automatic: ${esc(typeof afmDefaultSeason === 'function' ? afmDefaultSeason() : 'Kharif / Rabi')}">
+        </div>
+        <div class="fg">
+          <label class="fl">Currency</label>
+          <select class="fsel" id="st-currency">${CURRENCIES.map(c=>`<option value="${c}" ${s.currency===c?'selected':''}>${c}</option>`).join('')}${CURRENCIES.includes(s.currency)?'':`<option value="${esc(s.currency)}" selected>${esc(s.currency)}</option>`}</select>
+          <div style="font-size:10px;color:var(--g4);margin-top:4px">This changes the label shown with amounts. Existing numbers are not converted.</div>
+        </div>
+        <div class="fg">
+          <label class="fl">Agronomy Region</label>
+          <select class="fsel" id="st-agronomy-region"><option value="south-punjab" ${s.agronomyRegion!=='other'?'selected':''}>South Punjab guidance</option><option value="other" ${s.agronomyRegion==='other'?'selected':''}>Other region · local advice only</option></select>
+          <div style="font-size:10px;color:var(--g4);margin-top:4px">Local crop calendars and thresholds are used only for South Punjab.</div>
+        </div>
+        <div class="fg">
+          <label class="fl">Market Country</label>
+          <select class="fsel" id="st-market-country">${['Pakistan','India','United States','Canada','Australia','United Arab Emirates','United Kingdom','Other'].map(c=>`<option ${s.marketCountry===c?'selected':''}>${c}</option>`).join('')}</select>
+        </div>
+        <div class="fg">
+          <label class="fl">Market Area</label>
+          <input class="fi" id="st-market-region" value="${esc(s.marketRegion || s.locationName)}" placeholder="City, district, or market area">
         </div>
         <button class="btn-p mt8" onclick="FARM_SETTINGS.saveIdentity()">💾 Save Identity</button>
       </div>
@@ -305,7 +414,7 @@ const FARM_SETTINGS = (() => {
           <div class="fg"><label class="fl">Latitude</label><input class="fi" id="st-lat" type="number" step="0.0001" value="${s.latitude||''}" placeholder="30.7000"></div>
           <div class="fg"><label class="fl">Longitude</label><input class="fi" id="st-lon" type="number" step="0.0001" value="${s.longitude||''}" placeholder="70.6500"></div>
         </div>
-        <div class="fg"><label class="fl">Location Name <span style="font-size:10px;color:var(--g4)">(for weather display)</span></label><input class="fi" id="st-locname" value="${esc(s.locationName)}" placeholder="e.g. Taunsa Sharif, Punjab"></div>
+        <div class="fg"><label class="fl">Location Name <span style="font-size:10px;color:var(--g4)">(for weather display)</span></label><input class="fi" id="st-locname" value="${esc(s.locationName)}" placeholder="e.g. Town, region"></div>
 
         <div class="fg" style="margin-top:6px">
           <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px">
@@ -370,6 +479,26 @@ const FARM_SETTINGS = (() => {
         </div>
       </div>
 
+      <!-- Accounts and Cloud Sync -->
+      <div class="settings-card">
+        <div class="settings-card-title">☁️ Account &amp; Cloud Sync</div>
+        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:9px">Create an account with your Supabase project to sync this farm across devices. Your farm data remains available offline.</div>
+        <div class="fg"><label class="fl">Supabase Project URL</label><input class="fi" id="st-cloud-url" value="${esc(s.supabaseUrl||'')}" placeholder="https://your-project.supabase.co" autocomplete="url"></div>
+        <div class="fg"><label class="fl">Supabase Publishable / Anon Key</label><input class="fi" id="st-cloud-key" value="${esc(s.supabaseAnonKey||'')}" placeholder="sb_publishable_…" autocomplete="off"></div>
+        <button class="btn-p mt8" onclick="FARM_SETTINGS.saveCloudConfig()">Save Cloud Project</button>
+        <div style="border-top:1px solid var(--g1);margin:12px 0"></div>
+        <div id="afm-cloud-status" style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:8px">Checking account…</div>
+        <div class="fg"><label class="fl">Email</label><input class="fi" type="email" id="st-cloud-email" placeholder="you@example.com" autocomplete="username"></div>
+        <div class="fg"><label class="fl">Password</label><input class="fi" type="password" id="st-cloud-password" placeholder="Password" autocomplete="current-password"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn-p" onclick="AFM_CLOUD.signIn()">Sign In</button>
+          <button class="btn-s" onclick="AFM_CLOUD.signUp()">Create Account</button>
+          <button class="btn-s" onclick="AFM_CLOUD.signOut()">Sign Out</button>
+          <button class="btn-s" onclick="AFM_CLOUD.syncNow()">Sync Now</button>
+        </div>
+        <div id="afm-cloud-conflict" style="margin-top:8px"></div>
+      </div>
+
       <!-- Setup Status -->
       <div class="settings-card" style="background:${isSetupDone() ? 'var(--gp)' : 'var(--al)'}">
         <div style="font-size:14px;font-weight:700;color:${isSetupDone() ? 'var(--gm)' : '#856404'}">
@@ -385,6 +514,7 @@ const FARM_SETTINGS = (() => {
 
     // Inject provider-specific instructions
     _renderProviderInstructions(s.aiProvider);
+    if (typeof AFM_CLOUD !== 'undefined') AFM_CLOUD.renderControls();
   }
 
   function esc(str) {
@@ -460,13 +590,17 @@ const FARM_SETTINGS = (() => {
     const sub       = document.getElementById('st-subtitle')?.value?.trim() || '';
     const ownerName = document.getElementById('st-ownername')?.value?.trim() || '';
     const season    = document.getElementById('st-season')?.value?.trim() || '';
+    const currency  = document.getElementById('st-currency')?.value?.trim() || 'PKR';
+    const agronomyRegion = document.getElementById('st-agronomy-region')?.value || 'south-punjab';
+    const marketCountry = document.getElementById('st-market-country')?.value || 'Pakistan';
+    const marketRegion = document.getElementById('st-market-region')?.value?.trim() || '';
 
     if (!farmName) { if (typeof toast === 'function') toast('⚠️ Enter farm name'); return; }
 
-    setAll({ farmName, farmSubtitle: sub, ownerName, season: season || _settings.season });
+    // A blank season clears any manual override, so the label follows the calendar again
+    setAll({ farmName, farmSubtitle: sub, ownerName, season, currency, agronomyRegion, marketCountry, marketRegion });
 
-    // Also update S.season if in scope
-    if (season && typeof S !== 'undefined') S.season = season;
+    if (typeof S !== 'undefined') S.season = season || (typeof afmDefaultSeason === 'function' ? afmDefaultSeason() : S.season);
 
     applyToDOM();
     if (typeof toast === 'function') toast('✅ Farm identity saved');
@@ -490,6 +624,7 @@ const FARM_SETTINGS = (() => {
       latitude:        lat,
       longitude:       lon,
       locationName:    locName || subtitle,
+      marketRegion:    _settings.marketRegion || locName || subtitle,
       farmSubtitle:    subtitle || locName,
       salineWaterMode: saline,
       setupDone:       true,
@@ -616,6 +751,7 @@ const FARM_SETTINGS = (() => {
     selectGeoResult,
     saveIdentity,
     saveLocation,
+    saveCloudConfig,
     saveAPIKey,
     clearAPIKey,
     saveAIConfig,
@@ -626,5 +762,14 @@ const FARM_SETTINGS = (() => {
     // Expose provider list for market-intelligence.js
     AI_PROVIDERS,
   };
+
+  function saveCloudConfig() {
+    const supabaseUrl = document.getElementById('st-cloud-url')?.value?.trim() || '';
+    const supabaseAnonKey = document.getElementById('st-cloud-key')?.value?.trim() || '';
+    if(supabaseUrl && !/^https:\/\//i.test(supabaseUrl)) { if(typeof toast==='function') toast('⚠️ Use an HTTPS Supabase project URL'); return; }
+    setAll({supabaseUrl:supabaseUrl.replace(/\/$/,''), supabaseAnonKey});
+    if(typeof AFM_CLOUD!=='undefined') AFM_CLOUD.renderControls();
+    if(typeof toast==='function') toast('✅ Cloud project settings saved');
+  }
 
 })();

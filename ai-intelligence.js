@@ -1,5 +1,5 @@
 // ================================================================
-// FARM MANAGER — ai-intelligence.js
+// VILLICUS — ai-intelligence.js
 // AI-powered crop advisor using Anthropic Claude API (claude-sonnet-4-20250514)
 // Falls back to static ENGINE output when no API key configured.
 // ================================================================
@@ -112,7 +112,12 @@ ${khataCtx ? '\n' + khataCtx : ''}
 
   // ── Build the AI prompt ─────────────────────────────────────────
   function buildPrompt(farmContext) {
-    return `You are a precision agriculture advisor for a smallholder farmer in South Punjab, Pakistan. Analyze ALL of the farm data below and provide actionable intelligence.
+    const settings = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
+    const area = settings.marketRegion || settings.locationName || settings.marketCountry || 'the farm location';
+    const regionalBasis = settings.agronomyRegion === 'south-punjab'
+      ? `The selected agronomy profile is South Punjab, Pakistan (${area}).`
+      : `The farm is in ${area}, with no built-in regional agronomy profile. Do not assume South Punjab dates, pests, products, or thresholds; use the farm's own records and weather, and ask for local details when needed.`;
+    return `You are a precision agriculture advisor for a smallholder farmer. ${regionalBasis} Analyze ALL of the farm data below and provide actionable intelligence.
 
 ${farmContext}
 

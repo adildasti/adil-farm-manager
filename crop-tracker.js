@@ -1,5 +1,5 @@
 // ================================================================
-// ADIL FARM MANAGER — crop-tracker.js v1.0
+// VILLICUS — crop-tracker.js v1.0
 // Dynamic Crop Execution Tracker
 //
 // Architecture:
@@ -17,9 +17,58 @@
 //   • Feeds alerts back to ENGINE for dashboard display
 // ================================================================
 
+function afmMigrateCropTrackerReferences(trackerState, farmState) {
+  if(!trackerState || trackerState.referenceSchemaV1) return false;
+  farmState = farmState || {fields:[],crops:[],cycles:[]};
+  const fields = farmState.fields || [];
+  const crops = farmState.crops || [];
+  trackerState.migrationWarnings = Array.isArray(trackerState.migrationWarnings) ? trackerState.migrationWarnings : [];
+  const warn = (tracker, entity, label) => {
+    const warning = {trackerId:tracker.id || '', entity, label:String(label || ''), reason:`Could not uniquely match this saved ${entity} name to a farm record. Review the tracker against its saved name.`};
+    if(!trackerState.migrationWarnings.some(w => w.trackerId === warning.trackerId && w.entity === warning.entity && w.label === warning.label)) trackerState.migrationWarnings.push(warning);
+  };
+  Object.values(trackerState.trackers || {}).forEach(tracker => {
+    if(!tracker || typeof tracker !== 'object') return;
+    const names = Array.isArray(tracker.fields) ? tracker.fields : typeof tracker.fields === 'string' ? tracker.fields.split(',').map(x=>x.trim()).filter(Boolean) : [];
+    const previousIds = Array.isArray(tracker.fieldIds) ? tracker.fieldIds : [];
+    const fieldIds = [];
+    for(let i=0;i<Math.max(names.length,previousIds.length);i++) {
+      const savedId = String(previousIds[i] || '');
+      const byId = fields.find(f => String(f.id) === savedId);
+      if(byId) { if(!fieldIds.includes(String(byId.id))) fieldIds.push(String(byId.id)); names[i] = byId.name; continue; }
+      if(savedId) { warn(tracker,'field',names[i] || savedId); continue; }
+      const matches = fields.filter(f => afmRefKey(f.name) === afmRefKey(names[i]));
+      if(matches.length === 1) { fieldIds.push(String(matches[0].id)); names[i] = matches[0].name; }
+      else if(names[i]) warn(tracker,'field',names[i]);
+    }
+    tracker.fields = names;
+    tracker.fieldIds = fieldIds;
+    const savedCropId = String(tracker.cropId || '');
+    const byCropId = crops.find(c => String(c.id) === savedCropId);
+    if(byCropId) tracker.crop = byCropId.name;
+    else if(savedCropId) warn(tracker,'crop',tracker.crop || savedCropId);
+    else {
+      const matches = crops.filter(c => afmRefKey(c.name) === afmRefKey(tracker.crop));
+      if(matches.length === 1) { tracker.cropId = String(matches[0].id); tracker.crop = matches[0].name; }
+      else if(tracker.crop) warn(tracker,'crop',tracker.crop);
+    }
+    if(tracker.cycleId && !(farmState.cycles || []).some(c => String(c.id) === String(tracker.cycleId))) warn(tracker,'cycle',tracker.cycleId);
+  });
+  trackerState.referenceSchemaV1 = true;
+  return true;
+}
+
 const CROP_TRACKER = (() => {
 
   const STORAGE_KEY = 'afm_crop_tracker_v1';
+
+  function _hasMatchingRegionalProfile() {
+    const settings = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
+    return (settings.agronomyRegion || 'south-punjab') !== 'other'
+      && (settings.marketCountry || 'Pakistan') === 'Pakistan'
+      && (settings.currency || 'PKR') === 'PKR'
+      && (typeof MARKET_INTEL === 'undefined' || MARKET_INTEL.isSouthPunjabMarket());
+  }
 
   // ── 1. TAUNSA-SPECIFIC KNOWLEDGE DATABASE ──────────────────────────────────
   // Each crop defines:
@@ -744,15 +793,33 @@ const CROP_TRACKER = (() => {
   function _loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      return raw ? JSON.parse(raw) : { trackers: {} };
+      const parsed = raw ? JSON.parse(raw) : { trackers: {} };
+      return parsed && typeof parsed === 'object' && parsed.trackers && typeof parsed.trackers === 'object' ? parsed : {trackers:{}};
     } catch(e) { return { trackers: {} }; }
   }
 
   function _saveState(state) {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch(e) {}
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch(e) { if(typeof toast === 'function') toast('⚠️ Crop tracker could not be saved (' + (e && e.name || 'error') + '). Export a backup.'); }
+    if(typeof AFM_CLOUD !== 'undefined' && typeof S !== 'undefined') AFM_CLOUD.scheduleSync(S);
   }
 
   let _state = _loadState();
+
+  // Older tracker records kept only field/crop names. Preserve those snapshots and add canonical IDs.
+  function migrateReferences() {
+    if(!afmMigrateCropTrackerReferences(_state, typeof S !== 'undefined' ? S : null)) return false;
+    _saveState(_state);
+    return true;
+  }
+
+  function getStateSnapshot() { return JSON.parse(JSON.stringify(_state)); }
+  function replaceStateSnapshot(value) {
+    _state = value && typeof value === 'object' && value.trackers && typeof value.trackers === 'object' ? value : {trackers:{}};
+    if(!_state.referenceSchemaV1) migrateReferences();
+    _saveState(_state);
+    renderDashStrip();
+    if(document.getElementById('page-tracker')?.classList.contains('active')) renderTrackerPage();
+  }
 
   // ── 3. TRACKER LIFECYCLE ──────────────────────────────────────────────────
   // A tracker = one active instance of a crop plan attached to a cycle.
@@ -762,7 +829,8 @@ const CROP_TRACKER = (() => {
   //   status: 'active' | 'completed' | 'abandoned', createdAt
   // }
 
-  function createTracker(planId, cycleId, crop, fields, totalAcres, startDate) {
+  function createTracker(planId, cycleId, crop, fields, totalAcres, startDate, fieldIds, cropId) {
+    if(!_hasMatchingRegionalProfile()) { if(typeof toast === 'function') toast('This crop tracker uses South Punjab guidance. Select a matching South Punjab, Pakistan, PKR profile to use it.'); return null; }
     const kb = TAUNSA_KB[crop];
     if (!kb) { if (typeof toast === 'function') toast('No KB for crop: ' + crop); return null; }
 
@@ -780,7 +848,9 @@ const CROP_TRACKER = (() => {
       cycleId:     cycleId || null,
       planId:      planId  || null,
       crop,
+      cropId:      cropId || (S.crops || []).find(c => afmRefKey(c.name) === afmRefKey(crop))?.id || '',
       fields,
+      fieldIds:    Array.isArray(fieldIds) ? fieldIds.map(String) : [],
       totalAcres,
       startDate,   // sow date or transplant date depending on crop
       milestones,
@@ -842,6 +912,7 @@ const CROP_TRACKER = (() => {
   // If slip > threshold, generate an alert.
 
   function _runVarianceEngine(tracker) {
+    if(!_hasMatchingRegionalProfile()) return;
     const kb = TAUNSA_KB[tracker.crop];
     if (!kb) return;
 
@@ -906,6 +977,7 @@ const CROP_TRACKER = (() => {
   // ── 6. AUDIT RULES ENGINE ─────────────────────────────────────────────────
 
   function _runAuditRules(tracker) {
+    if(!_hasMatchingRegionalProfile()) return;
     const kb = TAUNSA_KB[tracker.crop];
     if (!kb?.auditRules) return;
 
@@ -934,6 +1006,7 @@ const CROP_TRACKER = (() => {
   // ── 7. PUSH ALERTS TO ENGINE ──────────────────────────────────────────────
 
   function _pushAlertsToEngine(tracker) {
+    if(!_hasMatchingRegionalProfile()) return;
     if (typeof ENGINE === 'undefined' || !ENGINE.injectAlerts) return;
     const engineAlerts = tracker.alerts.map(a => ({
       id:    'ct_' + tracker.id + '_' + (a.rule || a.ms || a.ts),
@@ -974,6 +1047,10 @@ const CROP_TRACKER = (() => {
   function renderDashStrip() {
     const el = document.getElementById('tracker-dash-strip');
     if (!el) return;
+    if(!_hasMatchingRegionalProfile()) {
+      el.innerHTML = '<div style="font-size:11px;color:var(--g4);padding:6px 0">Taunsa crop guidance is paused for this profile. Choose South Punjab, Pakistan, and PKR to use the regional tracker.</div>';
+      return;
+    }
 
     const active = getActiveTrackers();
     if (!active.length) {
@@ -1013,6 +1090,11 @@ const CROP_TRACKER = (() => {
   function renderTrackerPage() {
     const el = document.getElementById('tracker-page-body');
     if (!el) return;
+    if(!_hasMatchingRegionalProfile()) {
+      const warningCount = (_state.migrationWarnings || []).length;
+      el.innerHTML = `<div class="card" style="margin:12px;border-left:4px solid #1570a6"><div style="font-size:15px;font-weight:700;color:#145b84">Regional crop tracker paused</div><div style="font-size:12px;color:var(--g4);line-height:1.6;margin-top:6px">This tracker contains Taunsa and South Punjab dates, crop advice, and PKR price examples. Its saved records remain on this device. Select the matching South Punjab, Pakistan, PKR profile to view or update them.${warningCount ? ` ${warningCount} saved link(s) need review after migration.` : ''}</div></div>`;
+      return;
+    }
 
     const active   = getActiveTrackers();
     const all      = getAllTrackers();
@@ -1031,7 +1113,10 @@ const CROP_TRACKER = (() => {
       `<option value="${c.id}">${c.emoji||''} ${c.crop} — ${(c.fields||[]).join(', ')}</option>`
     ).join('');
 
-    let html = `
+    let html = (_state.migrationWarnings || []).length
+      ? `<div class="card" style="margin:12px;border-left:4px solid #d97706"><div style="font-size:13px;font-weight:700;color:#9a5b0a">Review migrated tracker links</div><div style="font-size:12px;color:var(--g4);line-height:1.5;margin-top:4px">${_state.migrationWarnings.length} saved field, crop, or cycle link(s) could not be matched automatically. Original names and logs are preserved; check them before relying on those links.</div></div>`
+      : '';
+    html += `
       <!-- ── NEW TRACKER FORM ── -->
       <div style="background:var(--gp);border-radius:12px;padding:14px;margin:12px 12px 0">
         <div style="font-size:13px;font-weight:700;color:var(--gm);margin-bottom:10px">🌱 Start New Crop Tracker</div>
@@ -1171,6 +1256,7 @@ const CROP_TRACKER = (() => {
   // ── 11. LOG MODAL ─────────────────────────────────────────────────────────
 
   function openLogModal(trackerId, milestoneKey) {
+    if(!_hasMatchingRegionalProfile()) return;
     const t = getTracker(trackerId);
     if (!t) return;
     const ms = t.milestones.find(m => m.key === milestoneKey);
@@ -1214,6 +1300,7 @@ const CROP_TRACKER = (() => {
   }
 
   function submitLog(trackerId, milestoneKey) {
+    if(!_hasMatchingRegionalProfile()) return;
     const date  = document.getElementById('ct-log-date')?.value;
     const item  = document.getElementById('ct-log-item')?.value?.trim();
     const qty   = parseFloat(document.getElementById('ct-log-qty')?.value) || null;
@@ -1241,6 +1328,7 @@ const CROP_TRACKER = (() => {
   // ── 12. START TRACKER from UI ─────────────────────────────────────────────
 
   function startTracker() {
+    if(!_hasMatchingRegionalProfile()) return;
     const crop      = document.getElementById('ct-crop')?.value;
     const startDate = document.getElementById('ct-start-date')?.value;
     const fieldSel  = document.getElementById('ct-fields');
@@ -1252,13 +1340,15 @@ const CROP_TRACKER = (() => {
       const f = (typeof S !== 'undefined' ? S.fields || [] : []).find(f => f.id === o.value);
       return f ? f.name : o.value;
     }) : [];
+    const selectedFieldIds = fieldSel ? Array.from(fieldSel.selectedOptions).map(o => String(o.value)) : [];
+    const cropId = (typeof S !== 'undefined' ? S.crops || [] : []).find(c => afmRefKey(c.name) === afmRefKey(crop))?.id || '';
 
     const totalAcres = fieldSel ? Array.from(fieldSel.selectedOptions).reduce((s, o) => {
       const f = (typeof S !== 'undefined' ? S.fields || [] : []).find(f => f.id === o.value);
       return s + (parseFloat(f?.acres) || 0);
     }, 0) : 0;
 
-    const t = createTracker(null, cycleId, crop, selectedFields, totalAcres.toFixed(2), startDate);
+    const t = createTracker(null, cycleId, crop, selectedFields, totalAcres.toFixed(2), startDate, selectedFieldIds, cropId);
     if (!t) return;
 
     // Run initial audit rules on empty log
@@ -1287,6 +1377,7 @@ const CROP_TRACKER = (() => {
   function _renderKBNote(crop) {
     const el = document.getElementById('ct-kb-note');
     if (!el) return;
+    if(!_hasMatchingRegionalProfile()) { el.innerHTML = ''; return; }
     const c = crop || document.getElementById('ct-crop')?.value;
     const kb = TAUNSA_KB[c];
     if (!kb) { el.innerHTML = ''; return; }
@@ -1313,6 +1404,7 @@ const CROP_TRACKER = (() => {
   // Call this from cspSavePlan() after a plan is saved.
 
   function linkPlanToTracker(plan) {
+    if(!_hasMatchingRegionalProfile()) return;
     // Find any tracker for same crop that is active and has no planId
     const match = getActiveTrackers().find(t => t.crop === plan.crop && !t.planId);
     if (match) {
@@ -1325,8 +1417,11 @@ const CROP_TRACKER = (() => {
 
   return {
     // Knowledge access
-    getKB:           (crop) => TAUNSA_KB[crop] || null,
-    getAllCrops:      () => Object.keys(TAUNSA_KB),
+    getKB:           (crop) => _hasMatchingRegionalProfile() ? TAUNSA_KB[crop] || null : null,
+    getAllCrops:      () => _hasMatchingRegionalProfile() ? Object.keys(TAUNSA_KB) : [],
+    migrateReferences,
+    getStateSnapshot,
+    replaceStateSnapshot,
 
     // Tracker lifecycle
     createTracker,

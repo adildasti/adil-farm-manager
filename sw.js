@@ -1,4 +1,4 @@
-// Adil Farm Manager — Service Worker v3.0
+// Villicus — Service Worker v3.0
 // ─────────────────────────────────────────────────────────────────────────────
 // FIX v2.8:
 //   • Removed external CDN URLs from SHELL.
@@ -11,7 +11,7 @@
 //   • Bumped cache name so old broken SW is evicted on first load.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const CACHE = 'afm-erp-shell-v8';
+const CACHE = 'villicus-shell-v14';
 
 // Inside the Capacitor Android app the page is served from https://localhost
 // (no port). The APK already contains every file, so a service worker there
@@ -30,8 +30,11 @@ const SHELL = [
   '/khata.js',
   '/engine.js',
   '/plans-v2.js',
+  '/lazy-libs.js',
+  '/a11y.js',
   '/crop-tracker.js',
   '/settings.js',
+  '/cloud-sync.js',
   '/ai-intelligence.js',
   '/market-intelligence.js',
   '/geomeasure.html',
@@ -44,6 +47,9 @@ const SHELL = [
   '/geomeasure-manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/icons/icon-maskable-192.png',
+  '/icons/icon-maskable-512.png',
+  '/icons/villicus-mark-light.svg',
   '/icons/icon-72.png',
   '/icons/icon-96.png',
   '/icons/icon-128.png',

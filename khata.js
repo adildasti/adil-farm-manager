@@ -138,9 +138,10 @@ function khNameKey(n) { return String(n || '').trim().toLowerCase().replace(/\s+
 function khMigrateLegacy() {
   khEnsure();
   const byName = {};
-  S.khataParties.forEach(p => { byName[khNameKey(p.name)] = p; });
-  const getParty = (name, type, extra) => {
-    const key = khNameKey(name) || 'unknown';
+  const sidesOf = t => t === 'Borrower' ? ['R'] : (t === 'Lender' || t === 'Bank / Institution') ? ['L'] : ['L', 'R'];
+  S.khataParties.forEach(p => sidesOf(p.type).forEach(sd => { const k = khNameKey(p.name) + '|' + sd; if(!byName[k]) byName[k] = p; }));
+  const getParty = (name, type, extra, side) => {
+    const key = (khNameKey(name) || 'unknown') + '|' + side;
     let p = byName[key];
     if(!p) {
       p = Object.assign({id:uid(), name:String(name || 'Unknown').trim() || 'Unknown', phone:'', type, address:'', notes:'', openingBalance:0, openingDate:'', createdAt:new Date().toISOString(), legacy:true}, extra || {});
@@ -152,18 +153,20 @@ function khMigrateLegacy() {
   const typeMap = {Bank:'Bank / Institution', Microfinance:'Bank / Institution', HBFC:'Bank / Institution', Person:'Lender', Informal:'Lender'};
 
   (S.loans || []).forEach(l => {
-    const p = getParty(l.lender, typeMap[l.type] || 'Lender');
+    const p = getParty(l.lender, typeMap[l.type] || 'Lender', null, 'L');
     if(p.type === 'Other' || p.type === 'Borrower') p.type = typeMap[l.type] || 'Lender';
     p.terms = {kind:'loan', category:l.category || 'Farm', loanType:l.type || '', rate:l.rate || 0, ratePeriod:'year', interestType:l.interestType || 'zero',
       tenure:l.tenure || 0, emi:l.emi || 0, emiDay:l.emiDay || null, startDate:l.startDate || '', dueDate:l.dueDate || '', collateral:l.collateral || '',
       principal:l.principal || 0, status:l.status || 'active',
-      accrue: l.interestType === 'reducing' && (l.rate || 0) > 0, interestFrom: l.startDate || '', compound:false};
+      accrue: (l.interestType === 'reducing' || ((l.interestType === 'flat' || l.interestType === 'simple') && !(Number(l.tenure) > 0))) && (l.rate || 0) > 0,
+      interestFrom: l.startDate || '', compound:false};
     if(l.notes) p.notes = (p.notes ? p.notes + '\n' : '') + l.notes;
     const start = l.startDate || todayStr();
     push(p, {date:start, sign:-1, mode:'money', amount:l.principal || 0, note:'Loan taken (moved from old Loans)', dueDate:l.dueDate || '', legacyLoanId:l.id});
     let interest = 0;
-    if(l.interestType === 'flat') interest = (l.principal || 0) * (l.rate || 0) / 100 * (l.tenure || 12) / 12;
-    else if(l.interestType === 'simple') interest = (l.principal || 0) * (l.rate || 0) * (l.tenure || 12) / (100 * 12);
+    // Pre-computed interest only when the loan states its tenure; otherwise it accrues daily (see terms.accrue above)
+    const _ten = Number(l.tenure) || 0;
+    if(_ten > 0 && (l.interestType === 'flat' || l.interestType === 'simple')) interest = (l.principal || 0) * (l.rate || 0) / 100 * _ten / 12;
     if(interest > 0) push(p, {date:start, sign:-1, mode:'interest', amount:Math.round(interest), note:`Interest on ${l.interestType} basis (moved from old Loans)`});
     let paid = 0;
     (S.repayments || []).filter(r => r.loanId === l.id).forEach(r => {
@@ -177,7 +180,7 @@ function khMigrateLegacy() {
   });
 
   (S.receivables || []).forEach(r => {
-    const p = getParty(r.borrower, 'Borrower');
+    const p = getParty(r.borrower, 'Borrower', null, 'R');
     if(p.type === 'Other') p.type = 'Borrower';
     if(r.relationship && !p.notes) p.notes = r.relationship;
     const itype = String(r.interestType || '').toLowerCase();
@@ -185,8 +188,7 @@ function khMigrateLegacy() {
     push(p, {date:start, sign:1, mode:'money', amount:r.principal || 0, note:`Money lent${r.purpose ? ' - ' + r.purpose : ''} (moved from old Receivables)`, dueDate:r.dueDate || '', legacyReceivableId:r.id});
     let interest = 0;
     if((r.rate || 0) > 0) {
-      if(itype.includes('flat')) interest = r.principal * (r.rate / 100);
-      else if(itype.includes('simple')) {
+      if(itype.includes('flat') || itype.includes('simple')) {
         const months = r.dueDate && r.date ? Math.max(1, Math.round((new Date(r.dueDate + 'T00:00:00') - new Date(r.date + 'T00:00:00')) / (86400000 * 30))) : 12;
         interest = r.principal * (r.rate / 100) * (months / 12);
       }
@@ -204,9 +206,25 @@ function khMigrateLegacy() {
   });
 }
 
-function khRunMigration() {
+async function khSavePreMigrationCopy() {
+  const id = 'pre-khata-party-directions-v3';
+  const copy = {at:new Date().toISOString(), state:JSON.parse(JSON.stringify(S))};
+  try { if(typeof afmDbSet === 'function') { await afmDbSet(id, copy); return true; } } catch(_) {}
+  try { localStorage.setItem('afm_pre_khata_party_directions_v3', JSON.stringify(copy)); return true; } catch(_) {}
+  return false;
+}
+
+async function khRunMigration() {
   if(typeof S === 'undefined' || !S || !S.dataMeta) return;
   const m = S.dataMeta.migrations = S.dataMeta.migrations || {};
+  const pending = !m.khataV1 || !m.khataV2 || !m.khataPartyDirectionsV3;
+  if(pending && !(await khSavePreMigrationCopy())) {
+    S.dataMeta.migrationWarnings = S.dataMeta.migrationWarnings || [];
+    const warning = {reason:'Khata migration paused because a pre-migration recovery copy could not be saved.'};
+    if(!S.dataMeta.migrationWarnings.some(w=>w?.reason===warning.reason)) S.dataMeta.migrationWarnings.push(warning);
+    if(typeof save === 'function') save();
+    return false;
+  }
   let changed = false;
   if(!m.khataV1) { khMigrateLegacy(); m.khataV1 = true; changed = true; }
   // v2: interest you owe reaches the farm books (loan interest is a real cost)
@@ -215,7 +233,53 @@ function khRunMigration() {
     S.khataEntries.forEach(e => { if(e.mode === 'interest' && e.sign < 0 && !e.ledgerActivityId) { const pt = khParty(e.partyId); if(pt) khSyncInterestActivity(e, pt); } });
     m.khataV2 = true; changed = true;
   }
+  if(!m.khataPartyDirectionsV3) {
+    khRepairLegacyPartyDirectionsV3();
+    m.khataPartyDirectionsV3 = true; changed = true;
+  }
   if(changed) save();
+  return changed;
+}
+
+// Repair old imports where a lender and borrower with the same name were attached to one party.
+// Legacy entity IDs on Khata entries are the source of truth; untagged entries are left untouched and reported.
+function khRepairLegacyPartyDirectionsV3() {
+  khEnsure();
+  const key = n => khNameKey(n);
+  const findSideParty = (name, side) => S.khataParties.find(p => key(p.name) === key(name) &&
+    (side === 'L' ? ['Lender','Bank / Institution'].includes(p.type) : p.type === 'Borrower')) || null;
+  const makeSideParty = (name, side) => {
+    const type = side === 'L' ? 'Lender' : 'Borrower';
+    const p = {id:uid(), name:String(name || 'Unknown').trim() || 'Unknown', phone:'', type, address:'', notes:'', openingBalance:0, openingDate:'', createdAt:new Date().toISOString(), legacy:true, directionRepairV3:true};
+    S.khataParties.push(p);
+    return p;
+  };
+  const ensureSideParty = (name, side) => findSideParty(name, side) || makeSideParty(name, side);
+  let moved = 0;
+  const loans = S.loans || [], receivables = S.receivables || [];
+  loans.forEach(l => {
+    const linked = (S.khataEntries || []).filter(e => e.legacyLoanId === l.id || (S.repayments || []).some(r => r.loanId === l.id && r.id === e.legacyRepaymentId));
+    if(!linked.length) return;
+    const target = ensureSideParty(l.lender, 'L');
+    linked.forEach(e => { if(e.partyId !== target.id) { e.partyId = target.id; moved++; } });
+  });
+  receivables.forEach(r => {
+    const linked = (S.khataEntries || []).filter(e => e.legacyReceivableId === r.id || (S.receivablePayments || []).some(p => p.receivableId === r.id && p.id === e.legacyReceiptId));
+    if(!linked.length) return;
+    const target = ensureSideParty(r.borrower, 'R');
+    linked.forEach(e => { if(e.partyId !== target.id) { e.partyId = target.id; moved++; } });
+  });
+  const sameNamePairs = loans.flatMap(l => receivables.filter(r => key(r.borrower) === key(l.lender)).map(r => ({l,r})));
+  const warnings = [];
+  sameNamePairs.forEach(({l,r}) => {
+    const loanTags = (S.khataEntries || []).some(e => e.legacyLoanId === l.id);
+    const receivableTags = (S.khataEntries || []).some(e => e.legacyReceivableId === r.id);
+    if(!loanTags || !receivableTags) warnings.push({name:l.lender, loanId:l.id, receivableId:r.id, reason:'Missing legacy entry links; review this party manually.'});
+  });
+  if(warnings.length) {
+    S.dataMeta.migrationWarnings = (S.dataMeta.migrationWarnings || []).concat(warnings).slice(-200);
+  }
+  return {moved, warnings};
 }
 
 // field renames reach the farm link stored on entries
@@ -770,7 +834,7 @@ function khUpsertFarmActivity(entry, party) {
   const op = arrangementOwnerPct(cycleId, f.fields, f.crop, entry.date);
   const act = {
     id, type: entry.sign > 0 ? 'Sale' : (f.type || 'Expense'), fields: f.fields.slice(), crop: f.crop || '', cycleId,
-    amount: entry.amount, unit: 'Rs', date: entry.date,
+    amount: entry.amount, unit: 'money', isMoney: true, date: entry.date,
     note: `${party.name}${entry.item ? ': ' + entry.item : ''}${entry.note ? ' - ' + entry.note : ''}`,
     ownerPct: op, partnerPct: 100 - op, laborPartnerOnly: false, laborOwnerOnly: false,
     paidBy: f.paidBy || 'owner', vendor: party.name, source: 'khata', sourceId: entry.id,
@@ -811,20 +875,21 @@ function khPhone(raw) {
   return d.length >= 11 ? d : '';
 }
 function khFarmName() { return (typeof FARM_SETTINGS !== 'undefined' && FARM_SETTINGS.get('farmName')) || 'Farm'; }
+function khCurrencyLabel() { return typeof afmCurrencyLabel === 'function' ? afmCurrencyLabel() : 'PKR'; }
 
 function khMessage(pid, kind) {
   const p = khParty(pid); const bal = khBalance(pid); const due = khDue(pid);
   const today = fmtDate(todayStr());
   if(kind === 'firm') {
     const pr = khPromiseState(p), intr = khInterestCalc(pid);
-    return `Assalam o Alaikum ${p.name} sahib,\n${today} tak aap ke zimme Rs ${khMoney(bal)} baqaya hain${due.overdueAmt > 0 ? `, jis mein se Rs ${khMoney(due.overdueAmt)} ki muddat ${due.oldestOverdueDays ? due.oldestOverdueDays + ' din pehle' : 'pehle'} guzar chuki hai` : ''}.${pr && pr.state === 'broken' ? `\nAap ne ${fmtDate(pr.date)} tak ada karne ka wada kiya tha.` : ''}${intr && intr.amount > 0 ? `\nMuqarrar shuda sood ab tak Rs ${khMoney(intr.amount)} banta hai.` : ''}\nBarae meharbani aaj hi ada karein ya ada'egi ki pakki tareekh bata dein. Shukriya.\n- ${khFarmName()}`;
+    return `Assalam o Alaikum ${p.name} sahib,\n${today} tak aap ke zimme ${khCurrencyLabel()} ${khMoney(bal)} baqaya hain${due.overdueAmt > 0 ? `, jis mein se ${khCurrencyLabel()} ${khMoney(due.overdueAmt)} ki muddat ${due.oldestOverdueDays ? due.oldestOverdueDays + ' din pehle' : 'pehle'} guzar chuki hai` : ''}.${pr && pr.state === 'broken' ? `\nAap ne ${fmtDate(pr.date)} tak ada karne ka wada kiya tha.` : ''}${intr && intr.amount > 0 ? `\nMuqarrar shuda sood ab tak ${khCurrencyLabel()} ${khMoney(intr.amount)} banta hai.` : ''}\nBarae meharbani aaj hi ada karein ya ada'egi ki pakki tareekh bata dein. Shukriya.\n- ${khFarmName()}`;
   }
   if(kind === 'reminder') {
-    return `Assalam o Alaikum ${p.name} sahib,\nHamare hisaab ke mutabiq ${today} tak aap ke zimme Rs ${khMoney(bal)} baqaya hain.${due.overdueAmt > 0 ? `\n(Is mein se Rs ${khMoney(due.overdueAmt)} ki muddat guzar chuki hai.)` : ''}\nBarae meharbani jald ada farma dein. Shukriya.\n- ${khFarmName()}`;
+    return `Assalam o Alaikum ${p.name} sahib,\nHamare hisaab ke mutabiq ${today} tak aap ke zimme ${khCurrencyLabel()} ${khMoney(bal)} baqaya hain.${due.overdueAmt > 0 ? `\n(Is mein se ${khCurrencyLabel()} ${khMoney(due.overdueAmt)} ki muddat guzar chuki hai.)` : ''}\nBarae meharbani jald ada farma dein. Shukriya.\n- ${khFarmName()}`;
   }
   const last = khEntriesOf(pid).slice(-10).reverse();
-  const lines = last.map(e => `${fmtDate(e.date)}  ${khEntryTitle(e)}  ${e.sign > 0 ? '+' : '-'}Rs ${khMoney(e.amount)}`);
-  const verdict = bal > 0.5 ? `Aap ke zimme / You owe: *Rs ${khMoney(bal)}*` : bal < -0.5 ? `Humare zimme / We owe you: *Rs ${khMoney(bal)}*` : '*Hisaab barabar / Account settled*';
+  const lines = last.map(e => `${fmtDate(e.date)}  ${khEntryTitle(e)}  ${e.sign > 0 ? '+' : '-'}${khCurrencyLabel()} ${khMoney(e.amount)}`);
+  const verdict = bal > 0.5 ? `Aap ke zimme / You owe: *${khCurrencyLabel()} ${khMoney(bal)}*` : bal < -0.5 ? `Humare zimme / We owe you: *${khCurrencyLabel()} ${khMoney(bal)}*` : '*Hisaab barabar / Account settled*';
   return `*Hisaab / Statement*\n${khFarmName()}\nParty: ${p.name}\nDate: ${today}\n\n${lines.length ? 'Recent entries:\n' + lines.join('\n') + '\n\n' : ''}${verdict}`;
 }
 
@@ -915,7 +980,7 @@ function khBuildStatement(pid, range) {
   });
   const foot = ['', 'Total', '', '', khMoney(led.totals.gave), khMoney(led.totals.got), `${khMoney(led.closing)} ${khStatusText(led.closing)}`];
   return {title: `Statement - ${p.name}`, subtitle: khRangeText(range),
-    meta: [['Party', p.name], ['Type', p.type || ''], ['Phone', p.phone || ''], ['Period', khRangeText(range)], ['Closing balance', `Rs ${khMoney(led.closing)} (${khStatusText(led.closing)})`]],
+    meta: [['Party', p.name], ['Type', p.type || ''], ['Phone', p.phone || ''], ['Period', khRangeText(range)], ['Closing balance', `${khCurrencyLabel()} ${khMoney(led.closing)} (${khStatusText(led.closing)})`]],
     head, rows, raw, foot, rawFoot: ['', 'Total', '', '', led.totals.gave, led.totals.got, led.closing],
     widths: [24, 70, 24, 22, 22, 22, 34], align: ['l','l','l','l','r','r','r'], wrapCol: 1, balanceNote: "Balance: + you'll get / - you'll give", filename: `khata-${p.name}`};
 }
@@ -931,7 +996,7 @@ function khBuildSummary() {
     raw.push([p.name, p.type || '', p.phone || '', b, khStatusText(b), d.overdueAmt || '', last, khEntriesOf(p.id).length]);
   });
   return {title: 'Khata - all parties', subtitle: `As of ${fmtDate(todayStr())}`,
-    meta: [["You'll get", 'Rs ' + khMoney(get)], ["You'll give", 'Rs ' + khMoney(give)], ['Net', `Rs ${khMoney(get - give)} (${get - give >= 0 ? "you'll get" : "you'll give"})`]],
+    meta: [["You'll get", khCurrencyLabel() + ' ' + khMoney(get)], ["You'll give", khCurrencyLabel() + ' ' + khMoney(give)], ['Net', `${khCurrencyLabel()} ${khMoney(get - give)} (${get - give >= 0 ? "you'll get" : "you'll give"})`]],
     head, rows, raw, foot: ['Total', '', '', khMoney(get - give), '', '', '', ''], rawFoot: ['Total', '', '', get - give, '', '', '', ''],
     widths: [58, 36, 32, 28, 26, 26, 30, 18], align: ['l','l','l','r','l','r','l','r'], wrapCol: 0, filename: 'khata-all-parties', landscape: true};
 }
@@ -950,7 +1015,7 @@ function khBuildEntries(range) {
     raw.push([e.date, p.name, p.type || '', det, KH_MODE_LABEL[e.mode] || e.mode, g || '', t || '', e.method || '', e.ref || '', e.dueDate || '', farm, e.note || '']);
   });
   return {title: 'Khata - all entries', subtitle: khRangeText(range),
-    meta: [['Period', khRangeText(range)], ['Entries', String(rows.length)], ['You gave', 'Rs ' + khMoney(gave)], ['You got', 'Rs ' + khMoney(got)]],
+    meta: [['Period', khRangeText(range)], ['Entries', String(rows.length)], ['You gave', khCurrencyLabel() + ' ' + khMoney(gave)], ['You got', khCurrencyLabel() + ' ' + khMoney(got)]],
     head, rows, raw, foot: ['Total', '', '', '', '', khMoney(gave), khMoney(got), '', '', '', '', ''], rawFoot: ['Total', '', '', '', '', gave, got, '', '', '', '', ''],
     widths: [22, 40, 30, 52, 24, 22, 22, 22, 22, 22, 36, 40], align: ['l','l','l','l','l','r','r','l','l','l','l','l'], wrapCol: 3, filename: 'khata-all-entries', landscape: true};
 }
@@ -1035,7 +1100,7 @@ function khPdf(t) {
   drawRow(t.foot, {bold:true, fill:[232, 245, 233]});
   if(t.balanceNote) { doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(110, 110, 110); doc.text(khAscii(t.balanceNote), margin, y + 5); }
   const pages = doc.getNumberOfPages();
-  for(let i = 1; i <= pages; i++) { doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(140, 140, 140); doc.text(`Page ${i} of ${pages}`, pageW - margin, pageH - 6, {align:'right'}); doc.text('Adil Farm Manager', margin, pageH - 6); }
+  for(let i = 1; i <= pages; i++) { doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(140, 140, 140); doc.text(`Page ${i} of ${pages}`, pageW - margin, pageH - 6, {align:'right'}); doc.text('Villicus', margin, pageH - 6); }
   return doc.output('blob');
 }
 
@@ -1057,6 +1122,7 @@ async function khDoExport(fmt) {
     const stamp = todayStr();
     const safe = String(t.filename).replace(/[^\w\-]+/g, '_').replace(/_+/g, '_');
     let blob, name;
+    if(window.afmLoadLib && (fmt === 'pdf' || fmt === 'xlsx')) await window.afmLoadLib(fmt).catch(() => {});
     if(fmt === 'pdf') { blob = khPdf(t); name = `${safe}-${stamp}.pdf`; }
     else if(fmt === 'xlsx') { blob = khXlsx(t, extra); name = `${safe}-${stamp}.xlsx`; }
     else { blob = new Blob([khCsv(t)], {type:'text/csv;charset=utf-8'}); name = `${safe}-${stamp}.csv`; }
@@ -1163,7 +1229,7 @@ function khSyncInterestActivity(entry, party) {
   try { cycleId = fm.cycleAuto === false && fm.cycleId ? fm.cycleId : ((fields.length || fm.crop) ? inferCycleId(fields, fm.crop || '', entry.date, '') : ''); } catch(_) { cycleId = ''; }
   const act = {
     id: id || uid(), type:'Expense', finance:'interest', fields, crop: fm.crop || '', cycleId,
-    amount: entry.amount, unit:'Rs', date: entry.date,
+    amount: entry.amount, unit:'money', isMoney:true, date: entry.date,
     note: `Interest: ${party.name}${entry.note ? ' - ' + entry.note : ''}`,
     ownerPct: 100, partnerPct: 0, laborPartnerOnly: false, laborOwnerOnly: false,
     paidBy: 'owner', vendor: party.name, source:'khata', sourceId: entry.id,
@@ -1292,7 +1358,7 @@ function khWriteOff(pid) {
     if(loss > 0.5) {
       const src = (S.activities || []).find(a => a.id === sales[0].ledgerActivityId) || {};
       const act = {id:uid(), type:'Expense', finance:'baddebt', fields:(src.fields || sales[0].farm.fields || []).slice(), crop: src.crop || sales[0].farm.crop || '', cycleId: src.cycleId || '',
-        amount: Math.round(loss), unit:'Rs', date: todayStr(), note:`Bad debt: ${p.name}`, ownerPct: src.ownerPct != null ? src.ownerPct : 100, partnerPct: src.partnerPct != null ? src.partnerPct : 0,
+        amount: Math.round(loss), unit:'money', isMoney:true, date: todayStr(), note:`Bad debt: ${p.name}`, ownerPct: src.ownerPct != null ? src.ownerPct : 100, partnerPct: src.partnerPct != null ? src.partnerPct : 0,
         laborPartnerOnly:false, laborOwnerOnly:false, paidBy:'owner', vendor:p.name, source:'khata', sourceId:en.id};
       S.activities.unshift(act); en.ledgerActivityId = act.id;
     }
@@ -1473,4 +1539,4 @@ function khPurchaseFromForm(pre, o) {
 }
 
 // run migration now if app state is already loaded (khata.js can load after the state is ready)
-try { khRunMigration(); } catch(e) { console.warn('Khata migration deferred', e); }
+// Khata migrations run from runAfmMigrations after durable farm storage has loaded.

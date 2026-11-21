@@ -1,5 +1,5 @@
 // ================================================================
-// ADIL FARM MANAGER — UNIFIED CROP SEASON PLANNER v1.0
+// VILLICUS — UNIFIED CROP SEASON PLANNER v1.0
 // plans-v2.js — Drop-in replacement for the Plans page logic
 //
 // Features:
@@ -400,6 +400,7 @@ function _cspTotalAcres() {
 // Hardcoded ratePerUnit from CROP_SEASON_DATA is always the fallback.
 // User can still edit any rate manually after render.
 function _cspLoadCrop(cropName) {
+  if(typeof FARM_SETTINGS !== 'undefined' && FARM_SETTINGS.get('agronomyRegion') === 'other') return [];
   const data = CROP_SEASON_DATA[cropName];
   if (!data) return [];
   return data.stages.map((s, i) => {
@@ -422,6 +423,12 @@ function _cspLoadCrop(cropName) {
 function renderCropSeasonPlan() {
   const el = document.getElementById('csp-page-content');
   if (!el) return;
+
+  const southPunjabProfile = typeof MARKET_INTEL !== 'undefined' && !!MARKET_INTEL.isSouthPunjabMarket?.();
+  if(!southPunjabProfile || afmCurrencyLabel() !== 'PKR') {
+    el.innerHTML = `<div class="card" style="margin:12px;border-left:4px solid #1570a6"><div style="font-size:15px;font-weight:700;color:#145b84">Regional templates are paused</div><div style="font-size:12px;color:var(--g4);line-height:1.6;margin-top:6px">These crop plans contain South Punjab sowing dates, PKR rates, and agronomy. Use a matching South Punjab market profile with PKR to load them, or enter local advice and costs in a farm specific plan before planning field work.</div></div>`;
+    return;
+  }
 
   const totalAcres = _cspTotalAcres();
   const cropData = CROP_SEASON_DATA[_csp.crop] || {};

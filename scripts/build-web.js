@@ -13,7 +13,10 @@ const entries = [
   'ai-intelligence.js',
   'crop-tracker.js',
   'plans-v2.js',
+  'lazy-libs.js',
+  'a11y.js',
   'settings.js',
+  'cloud-sync.js',
   'sw.js',
   'manifest.json',
   'geomeasure.html',
@@ -43,4 +46,38 @@ for (const entry of entries) {
   if (fs.existsSync(src)) copyRecursive(src, path.join(outDir, entry));
 }
 
-console.log(`Built Capacitor web assets in ${outDir}`);
+// Minify the app's own scripts in the BUILD OUTPUT only (the source files stay readable).
+// Top-level names are not mangled, so inline onclick="..." handlers keep working; function names are kept.
+// sw.js and the already-minified vendor/ libraries are left untouched. Skip with: node scripts/build-web.js --no-minify
+const minifyTargets = [
+  'app.js', 'khata.js', 'engine.js', 'market-intelligence.js', 'ai-intelligence.js',
+  'crop-tracker.js', 'plans-v2.js', 'settings.js', 'cloud-sync.js', 'lazy-libs.js', 'a11y.js'
+];
+
+async function minifyOutput() {
+  if (process.argv.includes('--no-minify')) return console.log('Minification skipped (--no-minify)');
+  const { minify } = require('terser');
+  let before = 0, after = 0;
+  for (const file of minifyTargets) {
+    const target = path.join(outDir, file);
+    if (!fs.existsSync(target)) continue;
+    const code = fs.readFileSync(target, 'utf8');
+    const result = await minify(code, {
+      compress: { passes: 2 },
+      mangle: { keep_fnames: true },
+      format: { comments: false },
+      keep_fnames: true
+    });
+    if (!result.code) throw new Error('Minifier produced no output for ' + file);
+    fs.writeFileSync(target, result.code);
+    before += Buffer.byteLength(code); after += Buffer.byteLength(result.code);
+  }
+  console.log(`Minified app scripts: ${(before / 1024).toFixed(0)} KB -> ${(after / 1024).toFixed(0)} KB`);
+}
+
+minifyOutput().then(() => {
+  console.log(`Built Capacitor web assets in ${outDir}`);
+}).catch(err => {
+  console.error('Build failed:', err && err.message || err);
+  process.exit(1);
+});

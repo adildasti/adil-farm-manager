@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover"/>
 <meta name="theme-color" content="#00c8ff"/>
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -1051,7 +1051,7 @@ function exportJPEG(){
   }
 }
 
-function exportPDF(){
+async function exportPDF(){
   if(S.pts.length<3){toast('Need ≥ 3 points');return;}
   
   const m2=calcArea(S.pts),ac=m2ac(m2);
@@ -1061,6 +1061,7 @@ function exportPDF(){
 
   // Android app: build a real PDF and save/share it (window.open + print does nothing in WebView)
   const _p=_nativeSaver();
+  if(_p && _p.afmLoadLib){ try{ await _p.afmLoadLib('pdf'); }catch(e){} }
   if(_p && _p.jspdf && _p.jspdf.jsPDF){
     try{
       let mapDataURL='';
@@ -1703,5 +1704,6 @@ if('serviceWorker' in navigator){
   }
 }
 </script>
+<script src="a11y.js"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 {
   "appId": "com.adilfarm.manager",
-  "appName": "Adil Farm Manager",
+  "appName": "Villicus",
   "webDir": "www",
   "bundledWebRuntime": false,
   "server": {

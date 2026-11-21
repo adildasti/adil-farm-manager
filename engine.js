@@ -1,5 +1,5 @@
 // ================================================================
-// ADIL FARM MANAGER — FARM INTELLIGENCE ENGINE v1.0
+// VILLICUS — FARM INTELLIGENCE ENGINE v1.0
 // engine.js — Event-driven propagation layer
 //
 // DESIGN RULES:
@@ -377,6 +377,8 @@ const ENGINE = (() => {
   function computeIrrigationSchedule(cycle, stageData, wxSnapshot) {
     const crop = cycle.crop;
     const intervals = IRR_INTERVALS[crop] || IRR_INTERVALS['Mung Bean'];
+    const cycleFieldIds = typeof afmFieldIdsFor === 'function' ? afmFieldIdsFor(cycle) : [];
+    const cycleCropId = typeof afmCropIdFor === 'function' ? afmCropIdFor(cycle) : '';
 
     // Determine current stage interval
     const stageName = stageData.currentStage;
@@ -385,8 +387,12 @@ const ENGINE = (() => {
     // Find last irrigation from ledger
     const lastIrrActivity = (typeof S !== 'undefined' ? S.activities : [])
       .filter(a => a.type === 'Irrigation' &&
-        (a.fields || []).some(fn => (cycle.fields || []).includes(fn)) &&
-        (a.crop === cycle.crop || !a.crop))
+        (cycleFieldIds.length && typeof afmFieldIdsFor === 'function'
+          ? afmFieldIdsFor(a).some(id => cycleFieldIds.includes(id))
+          : (a.fields || []).some(fn => (cycle.fields || []).includes(fn))) &&
+        (cycleCropId && typeof afmCropIdFor === 'function'
+          ? (!afmCropIdFor(a) || afmCropIdFor(a) === cycleCropId)
+          : (a.crop === cycle.crop || !a.crop)))
       .sort((a, b) => b.date.localeCompare(a.date))[0];
 
     const lastIrrDate = lastIrrActivity?.date || cycle.start || today();
@@ -399,7 +405,7 @@ const ENGINE = (() => {
 
     // Clay soil correction
     const fieldData = (typeof S !== 'undefined' ? S.fields : [])
-      .filter(f => (cycle.fields || []).includes(f.name));
+      .filter(f => cycleFieldIds.length ? cycleFieldIds.includes(String(f.id)) : (cycle.fields || []).includes(f.name));
     const hasClayField = fieldData.some(f => f.soil === 'clay');
     const clayAdjust   = hasClayField ? 1 : 0;
 
@@ -453,8 +459,12 @@ const ENGINE = (() => {
       const alreadyApplied = activities.some(a =>
         a.type === 'Fertilizer' &&
         Math.abs(daysBetween(targetDate, a.date)) <= windowDays &&
-        (a.fields || []).some(fn => (cycle.fields || []).includes(fn)) &&
-        (a.crop === cycle.crop || !a.crop)
+        (typeof afmFieldIdsFor === 'function' && afmFieldIdsFor(cycle).length
+          ? afmFieldIdsFor(a).some(id => afmFieldIdsFor(cycle).includes(id))
+          : (a.fields || []).some(fn => (cycle.fields || []).includes(fn))) &&
+        (typeof afmCropIdFor === 'function' && afmCropIdFor(cycle)
+          ? (!afmCropIdFor(a) || afmCropIdFor(a) === afmCropIdFor(cycle))
+          : (a.crop === cycle.crop || !a.crop))
       );
 
       return {
@@ -1592,10 +1602,11 @@ const ENGINE = (() => {
   }
 
   function fieldAcres(fields) {
-    return (fields || []).reduce((sum, fn) => {
-      const f = (S.fields || []).find(x => x.name === fn);
-      return sum + (Number(f?.acres) || 0);
-    }, 0);
+    const ids = typeof afmFieldIdsFor === 'function' ? afmFieldIdsFor({fields:fields || []}) : [];
+    const rows = ids.length
+      ? ids.map(id => (S.fields || []).find(x => String(x.id) === String(id)))
+      : (fields || []).map(name => (S.fields || []).find(x => x.name === name));
+    return rows.reduce((sum, field) => sum + (Number(field?.acres) || 0), 0);
   }
 
   function computeIrrigation(cycle, stages, wx) {
@@ -1603,7 +1614,8 @@ const ENGINE = (() => {
     const intervals = getIrrIntervals(cycle.crop);
     const base = intervals[stages.currentStage] || intervals.default || 12;
     const fields = cycleFields(cycle);
-    const fieldData = (S.fields || []).filter(f => fields.includes(f.name));
+    const fieldIds = typeof afmFieldIdsFor === 'function' ? afmFieldIdsFor(cycle) : [];
+    const fieldData = (S.fields || []).filter(f => fieldIds.length ? fieldIds.includes(String(f.id)) : fields.includes(f.name));
     const clayAdjust = fieldData.some(f => f.soil === 'clay') ? 1 : 0;
     const heatAdjust = wx.temp >= 40 ? -2 : 0;
     const rainAdjust = wx.rain7 >= 25 ? 6 : wx.rain7 >= 10 ? 3 : 0;
@@ -1973,6 +1985,10 @@ const ENGINE = (() => {
   function renderEngineDashStripV2() {
     const el = document.getElementById('engine-dash-strip');
     if(!el) return;
+    if(typeof FARM_SETTINGS !== 'undefined' && FARM_SETTINGS.get('agronomyRegion') === 'other') {
+      el.innerHTML = '<div style="font-size:12px;color:var(--g4);padding:8px 0">Regional crop alerts are paused. Select South Punjab in Settings for local built-in thresholds, or use advice from your local agronomist.</div>';
+      return;
+    }
     const s = getStateV2();
     const items = s.dailyTimeline.filter(e => !e.logged).slice(0, 4);
     if(!items.length) {
@@ -1993,6 +2009,12 @@ const ENGINE = (() => {
     ensureEngineTabs();
     const el = document.getElementById('engine-page-content');
     if(!el) return;
+    if(typeof FARM_SETTINGS !== 'undefined' && FARM_SETTINGS.get('agronomyRegion') === 'other') {
+      const banner = document.getElementById('engine-status-banner');
+      if(banner) banner.textContent = 'Regional agronomy is not configured. The crop calendars and thresholds in this intelligence engine apply to South Punjab; no regional recommendation is shown here.';
+      el.innerHTML = '<div class="card" style="margin:12px;border-left:4px solid #1570a6"><div style="font-weight:700;color:#145b84">Local crop intelligence is not configured</div><div style="font-size:12px;color:var(--g4);line-height:1.6;margin-top:6px">Use locally verified crop stages, pest thresholds, and treatment guidance for your region. Your farm records and field observations remain available.</div></div>';
+      return;
+    }
     const s = getStateV2();
     const active = [...document.querySelectorAll('#engine-tabs .section-tab')].find(t => t.classList.contains('active'))?.dataset.tab || 'ops';
     if(active === 'ops') renderOps(el, s);
@@ -2311,6 +2333,7 @@ const ENGINE = (() => {
     const createsActivity = ['Irrigation','Fertilizer','Spray','Weather Action','Harvest'].includes(kind);
     if(createsActivity) {
       const type = kind === 'Weather Action' ? 'Weather Action' : kind;
+      const ownerPct = typeof arrangementOwnerPct === 'function' ? arrangementOwnerPct(e.cycle || '', e.fields || [], e.crop || '', date) : 50;
       const act = {
         id:typeof uid === 'function' ? uid() : 'act' + Date.now(),
         engineEventKey:key,
@@ -2323,8 +2346,8 @@ const ENGINE = (() => {
         unit:type === 'Harvest' ? 'Maund' : 'Rs',
         date,
         note:[e.title, pest, count, note].filter(Boolean).join(' - '),
-        ownerPct: typeof S !== 'undefined' && S.partners && S.partners[0]?.share != null ? (100 - Number(S.partners[0].share)) : 50,
-        partnerPct: typeof S !== 'undefined' && S.partners && S.partners[0]?.share != null ? Number(S.partners[0].share) : 50,
+        ownerPct,
+        partnerPct:100 - ownerPct,
         laborPartnerOnly:false, laborOwnerOnly:false,
         paidBy:'owner',
         weatherTrigger:e.type === 'CLIMATE' ? e.title : '',
@@ -2356,7 +2379,9 @@ const ENGINE = (() => {
     const obs = { id:typeof uid === 'function' ? uid() : 'obs' + Date.now(), eventKey:key, kind, date:today(), crop:e.crop, cycleId:e.cycle || '', fields:e.fields || [], pest:e.pest || '', count:'clear', threshold:e.threshold || '', thresholdExceeded:false, note:'Ticked clear/done from Farm Intelligence.', source:'engine', ts:Date.now() };
     S.fieldObservations.unshift(obs);
     if(kind === 'Irrigation') {
-      const act = { id:typeof uid === 'function' ? uid() : 'act' + Date.now(), engineEventKey:key, fieldObservationId:obs.id, type:'Irrigation', fields:e.fields || [], crop:e.crop || '', cycleId:e.cycle || '', amount:0, unit:'Rs', date:today(), note:e.title + ' - ticked done from Farm Intelligence', ownerPct: typeof S !== 'undefined' && S.partners && S.partners[0]?.share != null ? (100 - Number(S.partners[0].share)) : 50, partnerPct: typeof S !== 'undefined' && S.partners && S.partners[0]?.share != null ? Number(S.partners[0].share) : 50, laborPartnerOnly:false, laborOwnerOnly:false, paidBy:'owner' };
+      const date = today();
+      const ownerPct = typeof arrangementOwnerPct === 'function' ? arrangementOwnerPct(e.cycle || '', e.fields || [], e.crop || '', date) : 50;
+      const act = { id:typeof uid === 'function' ? uid() : 'act' + Date.now(), engineEventKey:key, fieldObservationId:obs.id, type:'Irrigation', fields:e.fields || [], crop:e.crop || '', cycleId:e.cycle || '', amount:0, unit:'money', isMoney:true, date, note:e.title + ' - ticked done from Farm Intelligence', ownerPct, partnerPct:100 - ownerPct, laborPartnerOnly:false, laborOwnerOnly:false, paidBy:'owner' };
       if(typeof syncCycleFromActivity === 'function') syncCycleFromActivity(act);
       S.activities.unshift(act);
     }

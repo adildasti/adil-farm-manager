@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' capacitor: blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: capacitor: https:; connect-src 'self' https://api.open-meteo.com https://*.open-meteo.com https://api.anthropic.com https://generativelanguage.googleapis.com https://*.googleapis.com https://open.er-api.com https://api.worldbank.org https://kissanghar.pk https://*.kissanghar.pk https://corsproxy.io https://api.allorigins.win https://api.codetabs.com https://pakistanpetrolprices.com https://www.pakwheels.com https://mashriqtv.pk; font-src 'self' data:; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self' blob:;">
-<meta name="theme-color" content="#1a3a1a">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' capacitor: blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: capacitor: https:; connect-src 'self' https://*.supabase.co https://api.open-meteo.com https://*.open-meteo.com https://api.anthropic.com https://generativelanguage.googleapis.com https://*.googleapis.com https://open.er-api.com https://api.worldbank.org https://kissanghar.pk https://*.kissanghar.pk https://corsproxy.io https://api.allorigins.win https://api.codetabs.com https://pakistanpetrolprices.com https://www.pakwheels.com https://mashriqtv.pk; font-src 'self' data:; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self' blob:;">
+<meta name="theme-color" content="#123d32">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Farm Manager">
-<title>Farm Manager</title>
+<meta name="apple-mobile-web-app-title" content="Villicus">
+<title>Villicus</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-96.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -18,7 +18,7 @@
 <body>
 
 <div class="install-banner hidden" id="install-banner">
-  <div style="font-size:13px;flex:1" id="install-banner-text">📲 Install Adil Farm Manager for offline use</div>
+  <div style="font-size:13px;flex:1" id="install-banner-text">📲 Install Villicus for offline use</div>
   <button class="install-btn" onclick="installApp()" id="install-btn-main">Install</button>
   <button onclick="document.getElementById('install-banner').classList.add('hidden')" style="background:none;border:none;color:inherit;font-size:18px;padding:0 4px;cursor:pointer;opacity:.6;margin-left:4px">✕</button>
 </div>
@@ -33,7 +33,7 @@
 <!-- HEADER -->
 <div class="hdr">
   <div class="hdr-top">
-    <div><div class="app-name">Farm <span>Manager</span></div><div class="hdr-sub">My Farm</div></div>
+    <div class="header-brand"><div class="brand-lockup"><img class="brand-mark" src="icons/villicus-mark-light.svg" alt=""><div class="app-name">Villi<span>cus</span></div></div><div class="hdr-sub">My Farm</div></div>
     <div class="hdr-actions">
       <div class="wx-pill" onclick="showPage('weather')" id="hdr-wx-pill">⛅ —°C</div>
       <div class="net-pill" id="net-status">Online</div>
@@ -286,8 +286,7 @@
   </div>
   <div class="sh"><div class="st">Configuration</div></div>
   <div class="erp-hub-grid">
-    <button class="erp-hub-card" onclick="showPage('fields')"><span>Fields</span><small>Farm structure, acreage, location, and salinity profile</small></button>
-    <button class="erp-hub-card" onclick="showPage('mgmt')"><span>Master Data</span><small>Fields, partners, supported crops, and farm records</small></button>
+    <button class="erp-hub-card" onclick="showPage('mgmt')"><span>Master Data</span><small>Manage fields, partners, crops, and farm records</small></button>
     <button class="erp-hub-card" onclick="showPage('inventory')"><span>Inventory</span><small>Inputs, stock levels, expiry, and usage</small></button>
     <button class="erp-hub-card" onclick="showPage('tubewell')"><span>Tubewells</span><small>Water assets, logs, and running stats</small></button>
     <button class="erp-hub-card" onclick="showPage('datasync')"><span>Data Sync</span><small>Backup, import, and offline data continuity</small></button>
@@ -358,15 +357,6 @@
   </div>
   <div id="hl-summary" style="padding:0 12px"></div>
   <div class="timeline" id="hl-feed"></div>
-  <div class="sep16"></div>
-</div>
-
-<!-- ===== FIELDS ===== -->
-<div class="page" id="page-fields">
-  <div class="ph"><div class="pt">Fields</div><div class="sl2" onclick="showPage('crops')">Crop Guide ›</div></div>
-  <!-- FIX #1: dynamic filter pills and field list rendered by renderFieldsPage() -->
-  <div id="fields-loc-filters" class="loc-filters"></div>
-  <div id="fields-dynamic-list" style="padding:0 12px"></div>
   <div class="sep16"></div>
 </div>
 
@@ -456,7 +446,7 @@
 
 <!-- ===== MASTER DATA ===== -->
 <div class="page" id="page-mgmt">
-  <div class="ph"><div class="pt">Master Data</div></div>
+  <div class="ph"><div><div class="pt">Master Data</div><div class="erp-subtitle">Manage fields, partners, and crops in one place.</div></div></div>
   <div class="section-tabs">
     <div class="section-tab active" id="mgmt-tab-fields" onclick="renderMgmt('fields')">Fields</div>
     <div class="section-tab" id="mgmt-tab-partners" onclick="renderMgmt('partners')">Partners</div>
@@ -758,8 +748,8 @@
       <option value="custom">📌 Custom</option>
     </select>
   </div>
-  <div style="padding:0 12px 4px;font-size:11px;color:var(--g4);line-height:1.6;background:var(--bll);margin:0 12px 8px;border-radius:8px;padding:8px 12px">
-    📡 PMD-aligned calendar for South Punjab / Taunsa Sharif. Tap <b>+ Add Event</b> to add custom field notes.
+  <div id="cal-profile-note" style="padding:0 12px 4px;font-size:11px;color:var(--g4);line-height:1.6;background:var(--bll);margin:0 12px 8px;border-radius:8px;padding:8px 12px">
+    📡 Regional events follow the selected farm profile. Add custom events for local crop timing.
   </div>
   <div style="padding:0 12px 80px" id="cal-body"></div>
 </div>
@@ -1033,6 +1023,10 @@
               <button class="pb-btn" data-val="partner" onclick="selectPaidBy(this,'partner')">🤝 Partner</button>
               <button class="pb-btn" data-val="split" onclick="selectPaidBy(this,'split')">⚖️ Split</button>
             </div>
+            <div class="fg hidden" id="act-partner-payer-wrap" style="margin-top:8px">
+              <label class="fl">Partner who paid / received</label>
+              <select class="fsel" id="act-paid-partner"></select>
+            </div>
             <div id="settlement-preview" class="hidden" style="font-size:12px;margin-top:5px;padding:6px 10px;background:var(--gp);border-radius:7px;color:var(--gm)"></div>
           </div>
         </div>
@@ -1114,6 +1108,10 @@
         </select></div>
       <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13px;margin-top:6px"><input type="checkbox" id="bk-auto" onchange="setAutoBackup(this.checked)" style="width:18px;height:18px;margin-top:2px;accent-color:var(--gm)"><span>Also save an automatic copy on this phone (Documents/AdilFarm), keeping the last two</span></label>
       <div id="bk-auto-status" style="font-size:11px;color:var(--g4);margin-top:6px"></div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+        <button class="btn-s" style="width:auto;padding:8px 12px;font-size:12px;margin:0" onclick="afmRestorePreImportSnapshot()">↩️ Undo last import</button>
+        <button class="btn-s" style="width:auto;padding:8px 12px;font-size:12px;margin:0" onclick="afmCopyErrorLog()">🧾 Copy error log</button>
+      </div>
     </div>
 
     <!-- Export -->
@@ -1193,10 +1191,8 @@ function filterTasks(el, filter) {
 }
 </script>
 <!-- Export libraries -->
-<script src="vendor/exports/xlsx.full.min.js"></script>
-<script src="vendor/exports/jspdf.umd.min.js"></script>
-<script src="vendor/exports/html2canvas.min.js"></script>
 <script src="settings.js"></script>
+<script src="cloud-sync.js"></script>
 <script src="app.js"></script>
 <script src="khata.js"></script>
 <script src="engine.js"></script>
@@ -1374,5 +1370,7 @@ setTimeout(function() {
 </style>
 <script src="crop-tracker.js"></script>
 <script src="plans-v2.js"></script>
+<script src="lazy-libs.js"></script>
+<script src="a11y.js"></script>
 </body>
 </html>

@@ -60,9 +60,11 @@ body{font-family:var(--fn);background:var(--bg);color:var(--g7);min-height:100%;
 }
 .hdr-top{display:flex;align-items:center;justify-content:space-between}
 .hdr-actions{display:flex;align-items:center;gap:8px}
+.brand-lockup{display:flex;align-items:center;gap:8px}
+.brand-mark{width:36px;height:36px;object-fit:contain;flex:none;padding:3px;border:1px solid rgba(246,244,234,.12);border-radius:11px;background:rgba(246,244,234,.07)}
 .app-name{font-size:18px;font-weight:800;letter-spacing:-.2px;line-height:1}
 .app-name span{color:#8ed67a}
-.hdr-sub{font-size:11px;color:rgba(255,255,255,.5);margin-top:2px;letter-spacing:.2px}
+.hdr-sub{font-size:11px;color:rgba(255,255,255,.5);margin-top:3px;margin-left:44px;letter-spacing:.2px}
 .wx-pill{
   background:rgba(255,255,255,.13);
   border:1px solid rgba(255,255,255,.18);
@@ -320,7 +322,7 @@ body{font-family:var(--fn);background:var(--bg);color:var(--g7);min-height:100%;
 .sc2{font-size:10px;padding:2px 8px;border-radius:4px;font-weight:600}
 .so2{background:var(--gp);color:var(--gm)}.sp2{background:var(--al);color:#856404}.spd{background:#fce4ec;color:#880e4f}
 
-/* ── Field Page ─────────────────────────────────────────────── */
+/* ── Master Data field cards ────────────────────────────────── */
 .loc-filters{display:flex;gap:6px;padding:0 16px 10px;overflow-x:auto}
 .lp{padding:7px 14px;border-radius:var(--rm);font-size:12px;font-weight:600;border:1px solid var(--g2);background:var(--card);cursor:pointer;white-space:nowrap;transition:all .15s}
 .lp.active{background:var(--gd);color:#fff;border-color:var(--gd)}

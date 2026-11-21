@@ -1,11 +1,18 @@
 // ================================================================
-// ADIL FARM MANAGER v2 — app.js
-// localStorage persistence, no backend
+// VILLICUS — local-first farm operations
 // ================================================================
 
 // ================================================================
 // DEFAULT DATA
 // ================================================================
+// Pakistan cropping seasons: Kharif = Apr-Sep, Rabi = Oct-Mar. Rabi is labelled by its sowing year.
+function afmDefaultSeason(d) {
+  d = d || new Date();
+  const m = d.getMonth(), y = d.getFullYear();
+  if(m >= 3 && m <= 8) return 'Kharif ' + y;
+  return 'Rabi ' + (m >= 9 ? y : y - 1);
+}
+
 function defaultState() {
   return {
     fields: [],
@@ -53,9 +60,8 @@ function defaultState() {
     cycleCostLog: [],
     fieldObservations: [],
     auditTrail: [],
-    season: new Date().getFullYear() % 2 === 0
-      ? 'Kharif ' + new Date().getFullYear()
-      : 'Rabi ' + new Date().getFullYear(),
+    season: afmDefaultSeason(),
+    mandiOverridesByProfile: {},
   };
 }
 
@@ -82,10 +88,506 @@ function normalizeStateShape(data) {
   const next = Object.assign({}, defaults, data || {});
   AFM_ARRAY_KEYS.forEach(k => { if(!Array.isArray(next[k])) next[k] = []; });
   if(typeof next.mandiOverrides !== 'object' || Array.isArray(next.mandiOverrides) || !next.mandiOverrides) next.mandiOverrides = {};
+  if(typeof next.mandiOverridesByProfile !== 'object' || Array.isArray(next.mandiOverridesByProfile) || !next.mandiOverridesByProfile) next.mandiOverridesByProfile = {};
   if(!next.harvestSacSeq || typeof next.harvestSacSeq !== 'object') next.harvestSacSeq = {prefixA:'ABCD', prefixB:'ABCD', nextNo:1};
   if(!next.dataMeta || typeof next.dataMeta !== 'object' || Array.isArray(next.dataMeta)) next.dataMeta = {};
   if(!next.grainRates || typeof next.grainRates !== 'object' || Array.isArray(next.grainRates)) next.grainRates = {};
+  if(!next.dataMeta.migrations || typeof next.dataMeta.migrations !== 'object') next.dataMeta.migrations = {};
   return next;
+}
+
+function afmRefKey(value) { return String(value == null ? '' : value).trim().replace(/\s+/g, ' ').toLocaleLowerCase(); }
+function afmCloneState(value) { try { return JSON.parse(JSON.stringify(value)); } catch(_) { return null; } }
+
+// One-time repair for duplicate primary keys. Records are retained; only later duplicates receive new IDs.
+function afmRepairDuplicateIds(state) {
+  const repairs = [];
+  (AFM_ARRAY_KEYS || []).forEach(key => {
+    const rows = state[key];
+    if(!Array.isArray(rows)) return;
+    const seen = new Set();
+    rows.forEach((row, index) => {
+      if(!row || typeof row !== 'object') return;
+      const oldId = String(row.id || '').trim();
+      if(!oldId || seen.has(oldId)) {
+        const newId = uid();
+        row.id = newId;
+        repairs.push({collection:key, index, oldId, newId, label:String(row.name || row.crop || row.type || '')});
+        seen.add(newId);
+      } else seen.add(oldId);
+    });
+  });
+  if(repairs.length) {
+    state.dataMeta = state.dataMeta || {};
+    state.dataMeta.idRepairLog = (state.dataMeta.idRepairLog || []).concat(repairs).slice(-1000);
+  }
+  return repairs;
+}
+
+function afmAddMigrationWarning(state, warning) {
+  state.dataMeta = state.dataMeta || {};
+  state.dataMeta.migrationWarnings = state.dataMeta.migrationWarnings || [];
+  const same = w => w && w.recordId === warning.recordId && w.collection === warning.collection && w.entity === warning.entity && String(w.oldId || '') === String(warning.oldId || '');
+  if(!state.dataMeta.migrationWarnings.some(same)) state.dataMeta.migrationWarnings.push(warning);
+}
+
+// When the duplicate ID is the only old link, recover its intended target from the stored name snapshot.
+function afmRepairReferencesToDuplicateIds(state, repairs) {
+  const fieldRepairs = (repairs || []).filter(r => r.collection === 'fields' && r.oldId);
+  const cropRepairs = (repairs || []).filter(r => r.collection === 'crops' && r.oldId);
+  const partnerRepairs = (repairs || []).filter(r => r.collection === 'partners' && r.oldId);
+  const activityRepairs = (repairs || []).filter(r => r.collection === 'activities' && r.oldId);
+  const resolveDuplicateTarget = (rows, collection, oldId, label) => {
+    const duplicates = rows.filter(r => String(r.oldId) === String(oldId));
+    if(!duplicates.length) return {target:null, ambiguous:false};
+    const ids = new Set([String(oldId), ...duplicates.map(r=>String(r.newId))]);
+    const candidates = (state[collection] || []).filter(r => ids.has(String(r.id)));
+    const matches = label ? candidates.filter(r => afmRefKey(r.name || r.crop || r.label) === afmRefKey(label)) : [];
+    if(matches.length === 1) return {target:String(matches[0].id) === String(oldId) ? null : String(matches[0].id), ambiguous:false};
+    return {target:null, ambiguous:true};
+  };
+  const warnAmbiguous = (record, collection, entity, oldId) => {
+    const warning = {recordId:record.id || '', collection, entity, oldId:String(oldId), reason:`Ambiguous duplicate ${entity} ID; review this record against the pre-repair snapshot.`};
+    afmAddMigrationWarning(state, warning);
+  };
+  const resolve = (record, rows, collection, entity, oldId, label) => {
+    const result = resolveDuplicateTarget(rows, collection, oldId, label);
+    if(result.ambiguous) warnAmbiguous(record, collection, entity, oldId);
+    return result.target;
+  };
+  const visit = (record, collection, inheritedPartnerName, rootRecord) => {
+    if(!record || typeof record !== 'object') return;
+    rootRecord = rootRecord || record;
+    const fieldIds = Array.isArray(record.fieldIds) ? record.fieldIds : [];
+    const fieldNames = Array.isArray(record.fields) ? record.fields : typeof record.fields === 'string' ? record.fields.split(',').map(x=>x.trim()) : (Array.isArray(record.assignedFieldNames) ? record.assignedFieldNames : []);
+    fieldIds.forEach((id, i) => {
+      const repaired = resolve(rootRecord, fieldRepairs, 'fields', 'field', id, fieldNames[i]);
+      if(repaired) fieldIds[i] = repaired;
+    });
+    if(Array.isArray(record.assignedFields)) record.assignedFields = record.assignedFields.map((id, i) => resolve(rootRecord, fieldRepairs, 'fields', 'field', id, record.assignedFieldNames?.[i]) || id);
+    if(record.fieldId) {
+      const repaired = resolve(rootRecord, fieldRepairs, 'fields', 'field', record.fieldId, record.field);
+      if(repaired) record.fieldId = repaired;
+    }
+    if(record.cropId) {
+      const repaired = resolve(rootRecord, cropRepairs, 'crops', 'crop', record.cropId, record.crop);
+      if(repaired) record.cropId = repaired;
+    }
+    if(record.partnerId) {
+      const repaired = resolve(rootRecord, partnerRepairs, 'partners', 'partner', record.partnerId, record.partnerName || inheritedPartnerName);
+      if(repaired) record.partnerId = repaired;
+    }
+    if(record.paidByPartnerId) {
+      const repaired = resolve(rootRecord, partnerRepairs, 'partners', 'partner', record.paidByPartnerId, record.partnerName || inheritedPartnerName);
+      if(repaired) record.paidByPartnerId = repaired;
+    }
+    if(Array.isArray(record.partnerIds)) record.partnerIds = record.partnerIds.map(id => resolve(rootRecord, partnerRepairs, 'partners', 'partner', id, record.partnerName || inheritedPartnerName) || id);
+    if(record.activityId) {
+      const activityLabel = record.activityType || record.activityName || record.activity || (collection === 'activities' ? record.type : '');
+      const repaired = resolve(rootRecord, activityRepairs, 'activities', 'activity', record.activityId, activityLabel);
+      if(repaired) record.activityId = repaired;
+    }
+    Object.keys(record).forEach(key => {
+      if(['fields','fieldIds','assignedFields','assignedFieldNames','field','fieldId','crop','cropId','partnerId','paidByPartnerId','partnerIds'].includes(key)) return;
+      const value = record[key];
+      const partnerName = record.partnerName || inheritedPartnerName;
+      if(Array.isArray(value)) value.forEach(item => { if(item && typeof item === 'object') visit(item, collection, partnerName, rootRecord); });
+      else if(value && typeof value === 'object') visit(value, collection, partnerName, rootRecord);
+    });
+  };
+  (AFM_ARRAY_KEYS || []).filter(k => !['fields','crops'].includes(k)).forEach(k => (state[k] || []).forEach(record=>visit(record,k,'')));
+  return state;
+}
+
+function afmEnsureFieldPlaceholder(state, label) {
+  const name = String(label || '').trim();
+  if(!name) return null;
+  const key = afmRefKey(name);
+  let field = (state.fields || []).find(f => afmRefKey(f.name) === key);
+  if(!field) {
+    field = {id:uid(), name, location:'', acres:null, soil:'', costPerAcre:null, yieldPerAcre:null, profitPerAcre:null, migrationPlaceholder:true};
+    state.fields.push(field);
+  }
+  return field;
+}
+
+function afmEnsureCropPlaceholder(state, label) {
+  const name = String(label || '').trim();
+  if(!name) return null;
+  const key = afmRefKey(name);
+  let crop = (state.crops || []).find(c => afmRefKey(c.name) === key);
+  if(!crop) {
+    crop = {id:uid(), name, emoji:'🌱', season:'', days:null, notes:'Imported reference; edit crop details for your region.', migrationPlaceholder:true};
+    state.crops.push(crop);
+  }
+  return crop;
+}
+
+// Keep the human-readable names as snapshots for display and exports. fieldIds/cropId are the canonical links.
+function afmNormalizeRecordReferences(record, state) {
+  if(!record || typeof record !== 'object') return;
+  const fields = Array.isArray(record.fields) ? record.fields : null;
+  const fieldText = typeof record.fields === 'string' ? record.fields : null;
+  const fieldIds = Array.isArray(record.fieldIds) ? record.fieldIds : [];
+  if(fields || fieldText || fieldIds.length) {
+    const refs = fields || (fieldText ? fieldText.split(',').map(x=>x.trim()).filter(Boolean) : fieldIds);
+    const ids = [];
+    const labels = [];
+    refs.forEach((ref, i) => {
+      const byId = (state.fields || []).find(f => String(f.id) === String(fieldIds[i] || ref));
+      const byName = (state.fields || []).find(f => afmRefKey(f.name) === afmRefKey(ref));
+      // Once an ID exists it is authoritative. Names remain snapshots for display and legacy import only.
+      let field = byId || byName;
+      if(!field) field = afmEnsureFieldPlaceholder(state, fields ? ref : `Recovered field ${String(ref)}`);
+      if(field && !ids.includes(field.id)) { ids.push(field.id); labels.push(field.name); }
+    });
+    record.fieldIds = ids;
+    if(fields) record.fields = labels;
+    else if(fieldText !== null) record.fields = labels.join(', ');
+  }
+  if(typeof record.field === 'string' || record.fieldId) {
+    const byId = (state.fields || []).find(f => String(f.id) === String(record.fieldId || record.field));
+    const byName = (state.fields || []).find(f => afmRefKey(f.name) === afmRefKey(record.field));
+    const field = byId || byName || (record.field ? afmEnsureFieldPlaceholder(state, record.field) : (record.fieldId ? afmEnsureFieldPlaceholder(state, `Recovered field ${record.fieldId}`) : null));
+    if(field) { record.fieldId = field.id; if(typeof record.field === 'string') record.field = field.name; }
+  }
+  if(typeof record.crop === 'string' || record.cropId) {
+    const byId = (state.crops || []).find(c => String(c.id) === String(record.cropId || record.crop));
+    const byName = (state.crops || []).find(c => afmRefKey(c.name) === afmRefKey(record.crop));
+    const crop = byId || byName || (record.crop ? afmEnsureCropPlaceholder(state, record.crop) : (record.cropId ? afmEnsureCropPlaceholder(state, `Recovered crop ${record.cropId}`) : null));
+    if(crop) { record.cropId = crop.id; record.crop = crop.name; }
+  }
+  Object.keys(record).forEach(key => {
+    const value = record[key];
+    if(key === 'fields' || key === 'fieldIds' || key === 'field' || key === 'fieldId' || key === 'crop' || key === 'cropId') return;
+    if(Array.isArray(value)) value.forEach(item => { if(item && typeof item === 'object') afmNormalizeRecordReferences(item, state); });
+    else if(value && typeof value === 'object') afmNormalizeRecordReferences(value, state);
+  });
+}
+
+function afmNormalizeReferences(state) {
+  (AFM_ARRAY_KEYS || []).forEach(key => {
+    if(key === 'fields' || key === 'crops') return;
+    (state[key] || []).forEach(row => afmNormalizeRecordReferences(row, state));
+  });
+}
+
+function afmNormalizePartnerFieldAssignments(state) {
+  (state.partners || []).forEach(partner => {
+    const source = Array.isArray(partner.assignedFields) ? partner.assignedFields : (Array.isArray(partner.assignedFieldIds) ? partner.assignedFieldIds : []);
+    const snapshots = Array.isArray(partner.assignedFieldNames) ? partner.assignedFieldNames : [];
+    const ids = [], names = [];
+    source.forEach((value, index) => {
+      const byId = (state.fields || []).find(field => String(field.id) === String(value));
+      const byName = (state.fields || []).find(field => afmRefKey(field.name) === afmRefKey(snapshots[index] || value));
+      const field = byId || byName;
+      if(field && !ids.includes(String(field.id))) { ids.push(String(field.id)); names.push(field.name); }
+      else if(!field && String(value || '').trim() && !ids.includes(String(value))) { ids.push(String(value)); names.push(String(snapshots[index] || '')); }
+    });
+    partner.assignedFields = ids;
+    partner.assignedFieldNames = names;
+  });
+}
+
+function afmFieldIdsFor(record, state) {
+  state = state || (typeof S !== 'undefined' ? S : {fields:[]});
+  const fieldLabels = Array.isArray(record?.fields) ? record.fields : typeof record?.fields === 'string' ? record.fields.split(',').map(x=>x.trim()).filter(Boolean) : [];
+  const refs = Array.isArray(record?.fieldIds) && record.fieldIds.length
+    ? record.fieldIds
+    : fieldLabels;
+  const fields = state.fields || [];
+  return [...new Set(refs.map(ref => {
+    const byId = fields.find(field => String(field.id) === String(ref));
+    const byName = fields.find(field => afmRefKey(field.name) === afmRefKey(ref));
+    return String((byId || byName)?.id || '');
+  }).filter(Boolean))];
+}
+
+function afmCropIdFor(record, state) {
+  state = state || (typeof S !== 'undefined' ? S : {crops:[]});
+  if(record?.cropId && (state.crops || []).some(crop => String(crop.id) === String(record.cropId))) return String(record.cropId);
+  return String((state.crops || []).find(crop => afmRefKey(crop.name) === afmRefKey(record?.crop))?.id || '');
+}
+
+function afmRepairLinkedCycleIds(state, repairs) {
+  const dupes = (repairs || []).filter(r => r.collection === 'cycles' && r.oldId);
+  if(!dupes.length) return;
+  const grouped = new Map();
+  dupes.forEach(r => { if(!grouped.has(r.oldId)) grouped.set(r.oldId, []); grouped.get(r.oldId).push(state.cycles[r.index]); });
+  const refLists = ['activities','tasks','fieldObservations','harvestLogs','harvestSacLogs','cottonPickings','cycleCostLog'];
+  refLists.forEach(key => (state[key] || []).forEach(record => {
+    const candidates = grouped.get(String(record.cycleId || ''));
+    if(!candidates?.length) return;
+    const all = [...(state.cycles || []).filter(c => String(c.id) === String(record.cycleId)), ...candidates].filter(Boolean);
+    const scored = all.map(c => {
+      let score = 0;
+      if(record.cropId && c.cropId && String(record.cropId) === String(c.cropId)) score += 8;
+      else if(record.crop && c.crop && afmRefKey(record.crop) === afmRefKey(c.crop)) score += 8;
+      const common = (record.fieldIds || []).filter(id => (c.fieldIds || []).includes(id)).length;
+      score += common * 4;
+      if(record.date && c.start && c.harvest && record.date >= c.start && record.date <= c.harvest) score += 2;
+      return {c, score};
+    }).sort((a,b) => b.score-a.score);
+    const highest = scored[0]?.score || 0;
+    const winners = scored.filter(x => x.score === highest);
+    if(highest > 0 && winners.length === 1) record.cycleId = winners[0].c.id;
+    else afmAddMigrationWarning(state, {recordId:record.id || '',collection:'cycles',entity:'cycle',oldId:String(record.cycleId),reason:'Ambiguous duplicate cycle ID; review this record against the pre-repair snapshot.'});
+  }));
+}
+
+function afmRepairInventedFieldDefaults(state) {
+  const repaired = [];
+  (state.fields || []).forEach(f => {
+    const previous = {}, cleared = [];
+    [['costPerAcre',25000],['yieldPerAcre',7],['profitPerAcre',20000]].forEach(([key,value]) => {
+      if(f[key] !== null && f[key] !== '' && Number(f[key]) === value) { previous[key] = f[key]; f[key] = null; cleared.push(key); }
+    });
+    if(cleared.length) repaired.push({fieldId:f.id, fieldName:f.name, previous, cleared});
+  });
+  if(repaired.length) {
+    state.dataMeta = state.dataMeta || {};
+    state.dataMeta.repairLog = (state.dataMeta.repairLog || []).concat(repaired).slice(-500);
+  }
+  return repaired;
+}
+
+function afmMigrateInventedFieldDefaults(state) {
+  state = state || S;
+  state.dataMeta = state.dataMeta || {};
+  state.dataMeta.migrations = state.dataMeta.migrations || {};
+  if(state.dataMeta.migrations.inventedFieldDefaultsV2) return false;
+  afmRepairInventedFieldDefaults(state);
+  state.dataMeta.migrations.inventedFieldDefaultsV2 = true;
+  return true;
+}
+
+// Imported backups and all local commits pass through this normalizer, so linked entities stay addressable by ID.
+function afmPrepareFarmState(state) {
+  state = normalizeStateShape(state);
+  const idRepairs = afmRepairDuplicateIds(state);
+  afmRepairReferencesToDuplicateIds(state, idRepairs);
+  (state.activities || []).forEach(a => {
+    if(a && a.unit === 'Rs') { a.isMoney = true; a.unit = 'money'; }
+  });
+  afmNormalizeReferences(state);
+  afmNormalizePartnerFieldAssignments(state);
+  afmRepairLinkedCycleIds(state, idRepairs);
+  afmNormalizePartnerShares(state);
+  afmMigrateSettlementAllocations(state);
+  return state;
+}
+
+function afmPartnerShareRows(activity, state) {
+  state = state || (typeof S !== 'undefined' ? S : null) || {partners:[]};
+  const partners = state.partners || [];
+  const totalPct = afmClampPct(activity?.partnerPct, 100 - afmClampPct(activity?.ownerPct, 50));
+  const rows = (activity?.partnerShares || []).filter(x => x && partners.some(p => String(p.id) === String(x.partnerId)) && Number(x.pct) > 0);
+  if(rows.length && !activity?.partnerSharesAuto) {
+    const byPartner = new Map();
+    rows.forEach(x => byPartner.set(String(x.partnerId), (byPartner.get(String(x.partnerId)) || 0) + Math.max(0, Number(x.pct) || 0)));
+    const validRows = [...byPartner].map(([partnerId,pct]) => ({partnerId,pct}));
+    const sum = validRows.reduce((n,x)=>n+x.pct,0);
+    let used = 0;
+    return validRows.map((x,i) => {
+      const pct = i === validRows.length - 1 ? Math.max(0,totalPct-used) : Math.round(totalPct*x.pct/sum*10000)/10000;
+      used += pct;
+      return {partnerId:x.partnerId,pct};
+    });
+  }
+  if(totalPct <= 0 || !partners.length) return [];
+  let selectedIds = Array.isArray(activity?.partnerIds) ? activity.partnerIds.map(String) : [];
+  if(activity?.partnerId) selectedIds = [String(activity.partnerId)];
+  if(!selectedIds.length && Array.isArray(activity?.fieldIds) && activity.fieldIds.length) {
+    selectedIds = partners.filter(p => (p.assignedFields || []).some(id => activity.fieldIds.includes(id))).map(p => String(p.id));
+  }
+  if(!selectedIds.length) selectedIds = partners.map(p => String(p.id));
+  const selected = partners.filter(p => selectedIds.includes(String(p.id)));
+  if(!selected.length) return [];
+  const rawWeights = selected.map(p => Math.max(0, Number(p.share) || 0));
+  const weightSum = rawWeights.reduce((sum, n) => sum + n, 0) || selected.length;
+  let used = 0;
+  return selected.map((p, i) => {
+    const pct = i === selected.length - 1 ? Math.max(0, totalPct - used) : Math.round(totalPct * ((rawWeights[i] || (weightSum === selected.length ? 1 : 0)) / weightSum) * 10000) / 10000;
+    used += pct;
+    return {partnerId:String(p.id), pct};
+  });
+}
+
+function afmNormalizePartnerShares(state) {
+  if(!state?.partners?.length) return;
+  (state.activities || []).forEach(a => {
+    if(!a || !afmIsMoneyActivity(a)) return;
+    const valid = (a.partnerShares || []).filter(x => x && state.partners.some(p => String(p.id) === String(x.partnerId)) && Number(x.pct) > 0);
+    if(valid.length && !a.partnerSharesAuto) a.partnerShares = afmPartnerShareRows(a, state);
+    else {
+      a.partnerShares = afmPartnerShareRows({...a,partnerShares:[],partnerSharesAuto:false}, state);
+      a.partnerSharesAuto = true;
+    }
+  });
+}
+
+function afmPartnerShareAmount(activity, partnerId, state) {
+  if(!partnerId) return shareAmount(activity, 'partner');
+  const row = afmPartnerShareRows(activity, state).find(x => String(x.partnerId) === String(partnerId));
+  return row ? Math.round((Number(activity?.amount) || 0) * Number(row.pct) / 100) : 0;
+}
+
+function afmPrimaryPartnerId(state) { return (state?.partners || (typeof S !== 'undefined' ? S.partners : []) || [])[0]?.id || ''; }
+function afmPartnerLabel(partnerId) {
+  const partners = (typeof S !== 'undefined' ? S.partners : []) || [];
+  if(partnerId) return partners.find(p => String(p.id) === String(partnerId))?.name || 'Partner';
+  return partners.length === 1 ? partners[0].name : partners.length > 1 ? 'All Partners' : 'Partner';
+}
+function afmSettlementPartnerLabel(settlement, state) {
+  const partners = state?.partners || (typeof S !== 'undefined' ? S.partners : []) || [];
+  const partnerId = afmSettlementPartnerId(settlement, state);
+  if(partnerId) return partners.find(p => String(p.id) === String(partnerId))?.name || 'Partner';
+  return partners.length > 1 ? 'Needs partner assignment' : afmPartnerLabel();
+}
+function afmSettlementPartnerId(settlement, state) {
+  const partners = state?.partners || (typeof S !== 'undefined' ? S.partners : []) || [];
+  return settlement?.partnerId || settlement?.allocations?.find(a => a?.partnerId)?.partnerId || (partners.length === 1 ? partners[0].id : '');
+}
+
+function afmActivityBalanceContribution(activity, partnerId, state) {
+  if(!afmIsMoneyActivity(activity) || !(Number(activity.amount) > 0) || !activity.paidBy || activity.paidBy === 'split') return 0;
+  const ownerAmt = shareAmount(activity, 'owner');
+  const partnerAmt = afmPartnerShareAmount(activity, partnerId, state);
+  if(activity.paidBy === 'owner') return activity.type === 'Sale' ? -partnerAmt : partnerAmt;
+  const payerId = String(activity.paidByPartnerId || activity.partnerId || '');
+  if(payerId) {
+    if(partnerId && payerId !== String(partnerId)) return 0;
+    return activity.type === 'Sale' ? ownerAmt : -ownerAmt;
+  }
+  if(!partnerId) return activity.type === 'Sale' ? ownerAmt : -ownerAmt;
+  const rows = afmPartnerShareRows(activity, state);
+  const share = rows.find(row => String(row.partnerId) === String(partnerId));
+  const partnerTotal = rows.reduce((sum, row) => sum + Number(row.pct || 0), 0);
+  if(!share || partnerTotal <= 0) return 0;
+  const amount = ownerAmt * Number(share.pct) / partnerTotal;
+  return activity.type === 'Sale' ? amount : -amount;
+}
+
+function afmYieldPartnerRatio(distribution, partnerId, state) {
+  state = state || S;
+  const ownerPct = afmClampPct(distribution?.ownerPct, 50);
+  if(ownerPct >= 100) return 0;
+  const row = afmPartnerShareRows({partnerPct:100-ownerPct, ownerPct, fieldIds:distribution?.fieldIds,
+    fields:distribution?.fields, partnerIds:distribution?.partnerIds}, state).find(x => String(x.partnerId) === String(partnerId));
+  return row ? Math.max(0, Math.min(1, Number(row.pct) / (100-ownerPct))) : 0;
+}
+
+function afmSettlementAllocatedAmount(payment, partnerId, state) {
+  state = state || S;
+  if(!Array.isArray(payment?.allocations)) {
+    const pid = afmSettlementPartnerId(payment, state);
+    return !partnerId || String(pid) === String(partnerId) ? Number(payment?.amount) || 0 : 0;
+  }
+  if(!partnerId) return payment.allocations.reduce((sum, allocation) => sum + (Number(allocation.amount) || 0), 0);
+  return payment.allocations.filter(a => String(a.partnerId || afmSettlementPartnerId(payment, state) || '') === String(partnerId || ''))
+    .reduce((sum, allocation) => sum + (Number(allocation.amount) || 0), 0);
+}
+
+function afmAllocatedToActivity(activityId, partnerId, from, excludePaymentId, state) {
+  state = state || S;
+  return (state.settlements || []).reduce((sum, payment) => sum + (payment.id !== excludePaymentId && payment.from === from
+    ? (payment.allocations || []).filter(a => String(a.activityId) === String(activityId) && String(a.partnerId || afmSettlementPartnerId(payment, state)) === String(partnerId || '')).reduce((n, a) => n + (Number(a.amount) || 0), 0)
+    : 0), 0);
+}
+
+function afmSettlementItemsForPartner(partnerId, excludePaymentId, state) {
+  state = state || S;
+  const ids = partnerId ? [String(partnerId)] : [''];
+  const result = [];
+  (state.activities || []).forEach(activity => {
+    if(!afmIsMoneyActivity(activity) || !(Number(activity.amount) > 0) || !activity.paidBy || activity.paidBy === 'split') return;
+    ids.forEach(pid => {
+      const contribution = afmActivityBalanceContribution(activity, pid || undefined, state);
+      if(Math.abs(contribution) < 0.005) return;
+      const from = contribution > 0 ? 'partner' : 'owner';
+      const settledAmount = afmAllocatedToActivity(activity.id, pid, from, excludePaymentId, state);
+      const remainingAmount = Math.max(0, Math.abs(contribution) - settledAmount);
+      result.push({...activity, activityId:activity.id, partnerId:pid, partnerName:(state.partners||[]).find(p => String(p.id) === pid)?.name || 'Partner', contribution,
+        settledAmount, remainingAmount, settlementFrom:from, settlementStatus:remainingAmount < 0.005 ? 'settled' : settledAmount > 0 ? 'partial' : 'open'});
+    });
+  });
+  return result.sort((a,b) => (b.date || '').localeCompare(a.date || '') || String(a.id).localeCompare(String(b.id)));
+}
+
+function afmPlanSettlementAllocations(partnerId, from, amount, excludePaymentId, state) {
+  state = state || S;
+  let left = Math.max(0, Number(amount) || 0);
+  const candidates = afmSettlementItemsForPartner(partnerId, excludePaymentId, state).filter(r => r.settlementFrom === from && r.remainingAmount > 0).sort((a,b) => (a.date || '').localeCompare(b.date || ''));
+  const allocations = [];
+  candidates.forEach(row => {
+    if(left <= 0.005) return;
+    const applied = Math.min(left, row.remainingAmount);
+    allocations.push({activityId:row.activityId, partnerId:row.partnerId || partnerId || '', amount:Math.round(applied * 100) / 100});
+    left = Math.round((left - applied) * 100) / 100;
+  });
+  return {allocations, unallocatedAmount:Math.max(0, Math.round(left * 100) / 100)};
+}
+
+function afmMigrateSettlementAllocations(state) {
+  state = state || S;
+  state.dataMeta = state.dataMeta || {};
+  let changed = false;
+  (state.settlements || []).forEach(payment => {
+    if(!payment.partnerId && state.partners?.length === 1) { payment.partnerId = state.partners[0].id; changed = true; }
+    if(!Array.isArray(payment.allocations)) {
+      if(!payment.partnerId && state.partners?.length > 1) {
+        payment.allocations = [];
+        payment.unallocatedAmount = Math.max(0, Number(payment.amount) || 0);
+        state.dataMeta.migrationWarnings = state.dataMeta.migrationWarnings || [];
+        const warning = {collection:'settlements', settlementId:payment.id, reason:'Legacy settlement has no partner ID; assign it to the correct partner before applying it.'};
+        if(!state.dataMeta.migrationWarnings.some(w => w && w.settlementId === warning.settlementId)) state.dataMeta.migrationWarnings.push(warning);
+      } else {
+        const pid = payment.partnerId || '';
+        const plan = afmPlanSettlementAllocations(pid, payment.from || 'partner', payment.amount, payment.id, state);
+        payment.allocations = plan.allocations;
+        payment.unallocatedAmount = plan.unallocatedAmount;
+      }
+      changed = true;
+    } else if(payment.unallocatedAmount === undefined || payment.unallocatedAmount === null || payment.unallocatedAmount === '') {
+      const allocated = payment.allocations.reduce((sum, allocation) => sum + (Number(allocation.amount) || 0), 0);
+      payment.unallocatedAmount = Math.max(0, Math.round(((Number(payment.amount) || 0) - allocated) * 100) / 100);
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+function afmApplyIdentityMigration(state) {
+  state = normalizeStateShape(state);
+  const migrations = state.dataMeta.migrations;
+  if(migrations.fieldCropIdsV1) return false;
+  const idRepairs = afmRepairDuplicateIds(state);
+  afmRepairReferencesToDuplicateIds(state, idRepairs);
+  afmRepairInventedFieldDefaults(state);
+  (state.activities || []).forEach(a => {
+    if(a && a.unit === 'Rs') { a.isMoney = true; a.unit = 'money'; }
+  });
+  afmNormalizeReferences(state);
+  afmNormalizePartnerFieldAssignments(state);
+  afmRepairLinkedCycleIds(state, idRepairs);
+  afmNormalizePartnerShares(state);
+  migrations.fieldCropIdsV1 = true;
+  migrations.inventedFieldDefaultsV1 = true;
+  return true;
+}
+
+async function afmSavePreIdentityMigrationCopy(state) {
+  const copy = {at:new Date().toISOString(), state:afmCloneState(state)};
+  try { await afmDbSet('pre-field-crop-id-v1', copy); return true; } catch(_) {}
+  try { localStorage.setItem('afm_pre_field_crop_id_v1', JSON.stringify(copy)); return true; } catch(_) {}
+  return false;
+}
+
+async function afmSavePreCanonicalRepairCopy(state) {
+  const copy = {at:new Date().toISOString(), state:afmCloneState(state)};
+  try { await afmDbSet('pre-canonical-repair-latest', copy); return true; } catch(_) {}
+  try { localStorage.setItem('afm_pre_canonical_repair_v1', JSON.stringify(copy)); return true; } catch(_) {}
+  return false;
 }
 
 function readLegacyState() {
@@ -147,20 +649,51 @@ function save() {
   }
 }
 
+const AFM_MIRROR_MAX_CHARS = 3500000; // stay well under the ~5MB localStorage quota
+function _afmStamp(st) { return Date.parse(st && st.dataMeta && st.dataMeta.lastSavedAt) || 0; }
+
 async function initStateStorage() {
   try {
     const dbState = await afmDbGet(AFM_STATE_ID);
     if(dbState) {
       S = normalizeStateShape(dbState);
+      // The localStorage mirror is written on every save. If it is NEWER than the database, a save reached
+      // the mirror but not IndexedDB (database was unavailable or the write failed) - adopt it, but keep the old copy.
+      const mirror = readLegacyState();
+      if(mirror && _afmStamp(mirror) > _afmStamp(S)) {
+        try { await afmDbSet('recovery-before-mirror-adopt', S); } catch(_) {}
+        S = mirror;
+        await afmDbSet(AFM_STATE_ID, S);
+        _afmStorageProblem = 'Recovered newer entries that were saved while the database was unavailable.';
+      }
     } else {
       const legacy = readLegacyState();
       S = normalizeStateShape(legacy || S || defaultState());
-      await afmDbSet(AFM_STATE_ID, S);
       if(legacy) {
         try { localStorage.setItem('afm2_migrated_to_indexeddb', new Date().toISOString()); } catch(_) {}
       }
     }
+    const beforeCanonicalization = afmCloneState(S);
+    if(!S.dataMeta?.migrations?.fieldCropIdsV1) {
+      const snapshotSaved = await afmSavePreIdentityMigrationCopy(S);
+      if(!snapshotSaved && (S.fields?.length || S.activities?.length)) {
+        _afmStorageProblem = 'The ID migration could not make an automatic recovery copy; export a backup before continuing.';
+      }
+    }
+    const identityChanged = afmApplyIdentityMigration(S);
+    const beforeCanonicalize = JSON.stringify(S);
+    S = afmPrepareFarmState(S);
+    const canonicalChanged = JSON.stringify(S) !== beforeCanonicalize;
     _afmStorageReady = true;
+    if(canonicalChanged && !identityChanged && !await afmSavePreCanonicalRepairCopy(beforeCanonicalization)) {
+      _afmStorageProblem = 'A data consistency repair was needed but its recovery copy could not be saved.';
+    }
+    // Use the same commit path as normal edits. This persists repairs even when a database
+    // already carries an old migration marker, and keeps the mirror from reviving old IDs.
+    if(identityChanged || canonicalChanged || !dbState) {
+      save();
+      await _afmFlushPendingSave();
+    }
   } catch(e) {
     _afmStorageReady = false;
     _afmStorageProblem = 'IndexedDB storage is unavailable, so this session is using the smaller legacy fallback.';
@@ -174,6 +707,12 @@ async function _afmWriteNow() {
   try {
     if(_afmStorageReady) {
       await afmDbSet(AFM_STATE_ID, S);
+      // Write-through mirror: keeps the fallback copy current (never stale) while the state fits in localStorage.
+      try {
+        const json = JSON.stringify(S);
+        if(json.length <= AFM_MIRROR_MAX_CHARS) localStorage.setItem(AFM_STORAGE_KEY, json);
+        else localStorage.removeItem(AFM_STORAGE_KEY); // too big to mirror: remove rather than leave a stale copy
+      } catch(_) { try { localStorage.removeItem(AFM_STORAGE_KEY); } catch(__) {} }
     } else {
       localStorage.setItem(AFM_STORAGE_KEY, JSON.stringify(S));
     }
@@ -192,21 +731,23 @@ async function _afmWriteNow() {
 }
 
 let _afmSavePending = false;
-save = function saveIndexedDbBackedState() {
-  S = normalizeStateShape(S);
+function saveIndexedDbBackedState() {
+  S = afmPrepareFarmState(S);
   S.dataMeta.lastSavedAt = new Date().toISOString();
   if(typeof _cycleMatchCache !== 'undefined') _cycleMatchCache.clear();
   _afmSavePending = true;
   clearTimeout(_afmSaveTimer);
   _afmSaveTimer = setTimeout(() => { _afmSavePending = false; _afmWriteNow(); }, 120);
-};
+  if(typeof AFM_CLOUD !== 'undefined') AFM_CLOUD.scheduleSync(S);
+}
+save = saveIndexedDbBackedState;
 
 // Flush a pending debounced save the moment the app is hidden or closed, so the last entry is never lost
 function _afmFlushPendingSave() {
-  if(!_afmSavePending) return;
+  if(!_afmSavePending) return Promise.resolve();
   clearTimeout(_afmSaveTimer);
   _afmSavePending = false;
-  _afmWriteNow();
+  return _afmWriteNow();
 }
 document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') _afmFlushPendingSave(); });
 window.addEventListener('pagehide', _afmFlushPendingSave);
@@ -273,7 +814,7 @@ function recordAuditTrail(entity, recordId, action, before, after) {
     before: cloneForAudit(before),
     after: cloneForAudit(after)
   });
-  if(S.auditTrail.length > 500) S.auditTrail.length = 500;
+  if(S.auditTrail.length > 1500) S.auditTrail.length = 1500;
 }
 
 // ================================================================
@@ -286,12 +827,20 @@ function buildBackupBlob() {
     const gmpRaw = localStorage.getItem('gmp_v4');
     if(gmpRaw) geoMeasureSaved = JSON.parse(gmpRaw);
   } catch(_) {}
+  let cropTracker = null, settingsCopy = null;
+  try { const r = localStorage.getItem('afm_crop_tracker_v1'); if(r) cropTracker = JSON.parse(r); } catch(_) {}
+  try {
+    const r = localStorage.getItem('afm_settings');
+    if(r) { settingsCopy = JSON.parse(r); delete settingsCopy.aiApiKey; delete settingsCopy.anthropicKey; }
+  } catch(_) {}
   const backupIso = new Date().toISOString();
   const backup = Object.assign({}, S, {
     _geoMeasureSaved: geoMeasureSaved,
-    _backupVersion: 4,
+    _cropTracker: cropTracker,
+    _settings: settingsCopy,
+    _backupVersion: 5,
     _backupDate: backupIso,
-    _appVersion: 'AFM v2',
+    _appVersion: 'Villicus v2',
     _storageEngine: _afmStorageReady ? 'IndexedDB' : 'Legacy fallback',
   });
   return {blob: new Blob([JSON.stringify(backup, null, 2)], {type: 'application/json'}), backupIso, geoCount: geoMeasureSaved.length};
@@ -363,7 +912,7 @@ function renderBackupSettings() {
     const m = S?.dataMeta || {};
     st.textContent = !isNativeApp() ? 'Automatic phone copies work in the installed Android app only.'
       : m.autoBackupError ? 'Last automatic copy failed: ' + m.autoBackupError
-      : m.lastAutoBackupAt ? 'Last automatic copy: ' + new Date(m.lastAutoBackupAt).toLocaleString() + ' (Documents/AdilFarm)'
+      : m.lastAutoBackupAt ? 'Last automatic copy: ' + new Date(m.lastAutoBackupAt).toLocaleString() + ' (' + (m.autoBackupWhere || 'Documents/AdilFarm') + ')'
       : 'No automatic copy yet. The first one is made the next time the app opens.';
   }
 }
@@ -380,7 +929,16 @@ async function autoBackupIfDue(force) {
     const {blob, backupIso} = buildBackupBlob();
     const data = await blobToBase64(blob);
     const slot = (S.dataMeta.autoBackupSlot === 1) ? 2 : 1;
-    await FS.writeFile({path: `AdilFarm/AFM_AutoBackup_${slot}.json`, data, directory: 'DOCUMENTS', recursive: true});
+    // Preferred: public Documents/AdilFarm (visible in the Files app). Android 10 without legacy storage
+    // access can refuse that, so fall back to the app's own storage rather than failing silently.
+    let where = 'Documents/AdilFarm';
+    try {
+      await FS.writeFile({path: `AdilFarm/AFM_AutoBackup_${slot}.json`, data, directory: 'DOCUMENTS', recursive: true});
+    } catch(docErr) {
+      await FS.writeFile({path: `AFM_AutoBackup_${slot}.json`, data, directory: 'EXTERNAL', recursive: true});
+      where = 'app storage - Android/data (removed if the app is uninstalled; use Backup > Export for a safe copy)';
+    }
+    S.dataMeta.autoBackupWhere = where;
     S.dataMeta.autoBackupSlot = slot;
     S.dataMeta.lastAutoBackupAt = backupIso;
     S.dataMeta.autoBackupError = '';
@@ -394,6 +952,38 @@ async function autoBackupIfDue(force) {
 }
 document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') { try { renderBackupBanner(); autoBackupIfDue(); } catch(_) {} } });
 
+// Structural check so a damaged or foreign file cannot replace good data.
+function afmValidateBackup(parsed) {
+  if(!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'File is not a farm backup.';
+  if(!Array.isArray(parsed.fields)) return 'Not an AFM backup (no fields list).';
+  for(const k of AFM_ARRAY_KEYS) {
+    if(parsed[k] === undefined) continue;
+    if(!Array.isArray(parsed[k])) return `Backup is damaged: "${k}" should be a list.`;
+    const bad = parsed[k].findIndex(r => r === null || typeof r !== 'object' || Array.isArray(r));
+    if(bad !== -1) return `Backup is damaged: "${k}" has an invalid record at position ${bad + 1}.`;
+  }
+  if(typeof parsed._backupVersion === 'number' && parsed._backupVersion > 5) return 'This backup comes from a newer version of the app. Update the app first.';
+  return '';
+}
+
+// Keeps the data that is about to be replaced, so a wrong import can be undone.
+async function afmSnapshotBeforeImport() {
+  const snap = JSON.parse(JSON.stringify(S));
+  try { await afmDbSet('pre-import-snapshot', { at: new Date().toISOString(), state: snap }); return true; } catch(_) {}
+  try { localStorage.setItem('afm_pre_import', JSON.stringify({ at: new Date().toISOString(), state: snap })); return true; } catch(_) {}
+  return false;
+}
+async function afmRestorePreImportSnapshot() {
+  let rec = null;
+  try { rec = await afmDbGet('pre-import-snapshot'); } catch(_) {}
+  if(!rec) { try { rec = JSON.parse(localStorage.getItem('afm_pre_import') || 'null'); } catch(_) {} }
+  if(!rec || !rec.state) { toast('No pre-import copy found'); return; }
+  if(!confirm('Restore the data you had before the last import ('+String(rec.at||'').split('T')[0]+')?\n\nThis replaces what is in the app now.')) return;
+  S = normalizeStateShape(rec.state);
+  save(); await _afmWriteNow();
+  location.reload();
+}
+
 function importData() {
   const input = document.createElement('input');
   input.type  = 'file';
@@ -402,14 +992,11 @@ function importData() {
     const file = e.target.files[0];
     if(!file) return;
     const reader = new FileReader();
-    reader.onload = function(ev) {
+    reader.onload = async function(ev) {
       try {
         const parsed = JSON.parse(ev.target.result);
-        // Sanity check — must have at least fields array
-        if(!Array.isArray(parsed.fields)) {
-          toast('⚠️ Invalid file — not an AFM backup');
-          return;
-        }
+        const problem = afmValidateBackup(parsed);
+        if(problem) { toast('⚠️ ' + problem); return; }
         const geoCount = Array.isArray(parsed._geoMeasureSaved) ? parsed._geoMeasureSaved.length : 0;
         const confirm1 = confirm(
           'Import this backup?\n\n' +
@@ -421,6 +1008,8 @@ function importData() {
           '\nThis will REPLACE all current data. Continue?'
         );
         if(!confirm1) return;
+        const snapped = await afmSnapshotBeforeImport();
+        if(!snapped && !confirm('Could not keep a safety copy of your current data. Import anyway?')) return;
 
         // Restore GeoMeasure saved plots (gmp_v4) if present in backup
         if(Array.isArray(parsed._geoMeasureSaved) && parsed._geoMeasureSaved.length > 0) {
@@ -428,7 +1017,17 @@ function importData() {
         }
 
         // Strip backup-only metadata keys before loading into S
-        const { _geoMeasureSaved, _backupVersion, _backupDate, _appVersion, _storageEngine, ...farmData } = parsed;
+        const { _geoMeasureSaved, _cropTracker, _settings, _backupVersion, _backupDate, _appVersion, _storageEngine, ...farmData } = parsed;
+        // Crop tracker + settings live outside the main store; restore them too (API keys are never in a backup, current ones are kept)
+        let needsReload = false;
+        if(_cropTracker && typeof _cropTracker === 'object') { try { localStorage.setItem('afm_crop_tracker_v1', JSON.stringify(_cropTracker)); needsReload = true; } catch(_) {} }
+        if(_settings && typeof _settings === 'object') {
+          try {
+            const cur = JSON.parse(localStorage.getItem('afm_settings') || '{}');
+            localStorage.setItem('afm_settings', JSON.stringify(Object.assign({}, _settings, { aiApiKey: cur.aiApiKey || '', anthropicKey: cur.anthropicKey || '' })));
+            needsReload = true;
+          } catch(_) {}
+        }
 
         // Merge with defaultState to ensure ALL keys exist (handles old backups missing newer keys)
         const defaults = defaultState();
@@ -442,12 +1041,13 @@ function importData() {
           'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail','khataParties','khataEntries'];
         arrayKeys.forEach(k => { if(!Array.isArray(S[k])) S[k] = []; });
         if(typeof S.mandiOverrides !== 'object' || Array.isArray(S.mandiOverrides)) S.mandiOverrides = {};
+        if(typeof S.mandiOverridesByProfile !== 'object' || Array.isArray(S.mandiOverridesByProfile)) S.mandiOverridesByProfile = {};
         if(!S.harvestSacSeq || typeof S.harvestSacSeq !== 'object') S.harvestSacSeq = {prefixA:'ABCD', prefixB:'ABCD', nextNo:1};
 
         // Re-run migration so old backup data is normalized into current schema
         S.singleEntryLedgerV1 = false; // allow migration to re-check for un-migrated entries
         migrateAuxiliaryLogsToLedger();
-        runAfmMigrations();
+        await runAfmMigrations();
 
         // Normalize crop names to canonical list
         if(typeof afmInstallCropDefaults === 'function') afmInstallCropDefaults();
@@ -463,6 +1063,7 @@ function importData() {
           showPage('dash');
         }
         toast('✅ Imported — ' + (parsed.fields||[]).length + ' fields, ' + geoCount + ' GeoMeasure plots');
+        if(needsReload) { await _afmWriteNow(); setTimeout(() => location.reload(), 900); }
       } catch(err) {
         toast('⚠️ Import failed: ' + err.message);
       }
@@ -482,36 +1083,83 @@ function resetToDefault() {
   toast('🔄 Reset to default data');
 }
 
-function runDataIntegrityCheck() {
+function afmCollectIntegrityIssues(state) {
+  state = state || S;
   const problems = [];
-  const fieldNames = new Set((S.fields||[]).map(f => f.name));
-  const cycleIds = new Set((S.cycles||[]).map(c => c.id));
-  const checkFields = (records, label) => {
-    (records||[]).forEach(r => {
-      (r.fields||[]).forEach(name => {
-        if(name && !fieldNames.has(name)) problems.push(`${label} ${r.id||''}: missing field "${name}"`);
-      });
+  const fields = new Set((state.fields||[]).map(f => String(f.id)));
+  const crops = new Set((state.crops||[]).map(c => String(c.id)));
+  const cycles = new Set((state.cycles||[]).map(c => String(c.id)));
+  const partners = new Set((state.partners||[]).map(p => String(p.id)));
+  const checkNames = (rows, label) => {
+    const seen = new Set();
+    (rows||[]).forEach(r => {
+      const key = afmRefKey(r.name);
+      if(key && seen.has(key)) problems.push(`${label}: duplicate name "${r.name}"`);
+      if(key) seen.add(key);
     });
   };
-  checkFields(S.activities, 'Activity');
-  checkFields(S.cycles, 'Cycle');
-  checkFields(S.tasks, 'Task');
-  checkFields(S.harvestLogs, 'Harvest log');
-  checkFields(S.harvestSacLogs, 'Sac harvest');
-  checkFields(S.cottonPickings, 'Cotton picking');
-  (S.activities||[]).forEach(a => {
-    if(a.cycleId && !cycleIds.has(a.cycleId)) problems.push(`Activity ${a.id}: linked cycle not found`);
+  checkNames(state.fields, 'Field');
+  checkNames(state.crops, 'Crop');
+  const visited = new Set();
+  const checkRecordLinks = (record, key) => {
+    if(!record || typeof record !== 'object' || visited.has(record)) return;
+    visited.add(record);
+    const fieldLabels = Array.isArray(record.fields) ? record.fields : [];
+    const fieldIds = Array.isArray(record.fieldIds) ? record.fieldIds : [];
+    if(fieldLabels.length && fieldIds.length !== fieldLabels.length) problems.push(`${key} ${record.id||''}: field labels are not linked to field IDs`);
+    fieldIds.forEach(id => { if(!fields.has(String(id))) problems.push(`${key} ${record.id||''}: missing field ID "${id}"`); });
+    if(record.fieldId && !fields.has(String(record.fieldId))) problems.push(`${key} ${record.id||''}: missing field ID "${record.fieldId}"`);
+    if(record.crop && !record.cropId) problems.push(`${key} ${record.id||''}: crop is not linked to a crop ID`);
+    if(record.cropId && !crops.has(String(record.cropId))) problems.push(`${key} ${record.id||''}: missing crop ID "${record.cropId}"`);
+    if(record.cycleId && record.cycleId !== 'all' && !cycles.has(String(record.cycleId))) problems.push(`${key} ${record.id||''}: linked cycle not found`);
+    if(record.partnerId && !partners.has(String(record.partnerId))) problems.push(`${key} ${record.id||''}: linked partner not found`);
+    if(record.paidByPartnerId && !partners.has(String(record.paidByPartnerId))) problems.push(`${key} ${record.id||''}: payer partner not found`);
+    (Array.isArray(record.partnerIds) ? record.partnerIds : []).forEach(id => { if(!partners.has(String(id))) problems.push(`${key} ${record.id||''}: linked partner not found "${id}"`); });
+    (Array.isArray(record.partnerShares) ? record.partnerShares : []).forEach(x => { if(x?.partnerId && !partners.has(String(x.partnerId))) problems.push(`${key} ${record.id||''}: share partner not found "${x.partnerId}"`); });
+    (Array.isArray(record.assignedFields) ? record.assignedFields : []).forEach(id => { if(!fields.has(String(id))) problems.push(`Partner ${record.id||''}: assigned field not found "${id}"`); });
+    Object.values(record).forEach(value => {
+      if(Array.isArray(value)) value.forEach(item => { if(item && typeof item === 'object') checkRecordLinks(item, key); });
+      else if(value && typeof value === 'object') checkRecordLinks(value, key);
+    });
+  };
+  (AFM_ARRAY_KEYS||[]).forEach(key => {
+    const ids = new Set();
+    (state[key]||[]).forEach(r => {
+      if(!r || typeof r !== 'object') return;
+      if(!r.id) problems.push(`${key}: record has no ID`);
+      else if(ids.has(String(r.id))) problems.push(`${key}: duplicate ID "${r.id}"`);
+      else ids.add(String(r.id));
+      checkRecordLinks(r, key);
+    });
   });
-  (S.tasks||[]).forEach(t => {
-    if(t.cycleId && t.cycleId !== 'all' && !cycleIds.has(t.cycleId)) problems.push(`Task ${t.id}: linked cycle not found`);
+  (state.settlements||[]).forEach(s => {
+    if(s.partnerId && !partners.has(String(s.partnerId))) problems.push(`Settlement ${s.id}: linked partner not found`);
+    let allocated = 0;
+    (s.allocations||[]).forEach(a => {
+      if(!(state.activities||[]).some(act => String(act.id) === String(a.activityId))) problems.push(`Settlement ${s.id}: allocated activity not found`);
+      if(a.partnerId && !partners.has(String(a.partnerId))) problems.push(`Settlement ${s.id}: allocation partner not found`);
+      if(!(Number(a.amount) > 0) || !Number.isFinite(Number(a.amount))) problems.push(`Settlement ${s.id}: invalid allocation amount`);
+      allocated += Number(a.amount) || 0;
+    });
+    const unallocated = Number(s.unallocatedAmount) || 0;
+    if(allocated - (Number(s.amount)||0) > 0.01) problems.push(`Settlement ${s.id}: allocations exceed payment amount`);
+    if(Array.isArray(s.allocations) && Math.abs(allocated + unallocated - (Number(s.amount)||0)) > 0.01) problems.push(`Settlement ${s.id}: allocation total does not match payment amount`);
   });
+  (state.dataMeta?.migrationWarnings||[]).forEach(w => {
+    if(w?.reason) problems.push(`Migration review${w.collection ? ` · ${w.collection}` : ''}${w.recordId ? ` ${w.recordId}` : w.settlementId ? ` ${w.settlementId}` : ''}: ${w.reason}`);
+  });
+  return [...new Set(problems)];
+}
+
+function runDataIntegrityCheck() {
+  const problems = afmCollectIntegrityIssues(S);
   const title = problems.length ? 'Data Integrity Issues' : 'Data Integrity OK';
   document.getElementById('generic-modal-title').textContent = title;
   document.getElementById('generic-modal-body').innerHTML = problems.length
     ? `<div style="font-size:12px;color:var(--g4);line-height:1.6;margin-bottom:10px">${problems.length} issue(s) found.</div>` +
       problems.slice(0,80).map(p => `<div style="font-size:12px;padding:7px 0;border-bottom:1px solid var(--g1);color:var(--rd)">${esc(p)}</div>`).join('') +
       `${problems.length>80?`<div style="font-size:11px;color:var(--g4);margin-top:8px">Showing first 80 issues.</div>`:''}<button class="btn-s" onclick="closeGenericModal()">Close</button>`
-    : `<div style="background:var(--gp);border:1px solid var(--gl);border-radius:10px;padding:12px;font-size:13px;color:var(--gm);line-height:1.6">All checked field and cycle references are valid.</div><button class="btn-s" onclick="closeGenericModal()">Close</button>`;
+    : `<div style="background:var(--gp);border:1px solid var(--gl);border-radius:10px;padding:12px;font-size:13px;color:var(--gm);line-height:1.6">All record IDs and field, crop, cycle, partner, and settlement links are valid.</div><button class="btn-s" onclick="closeGenericModal()">Close</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
 }
 
@@ -525,7 +1173,8 @@ function _ledgerRows() {
   const filtered = (typeof ledgerFilter !== 'undefined' && ledgerFilter !== 'all')
     ? acts.filter(a => a.type.toLowerCase().includes(ledgerFilter))
     : acts;
-  const partnerName = (S.partners[0]?.name) || 'Partner';
+  const partnerName = afmPartnerLabel();
+  const currency = afmCurrencyLabel();
   return filtered.map(a => {
     const isYield = a.unit === 'Maund';
     const ownerAmt = shareAmount(a, 'owner');
@@ -536,9 +1185,9 @@ function _ledgerRows() {
       Fields: (a.fields||[]).join(', '),
       Crop: a.crop || '',
       Amount: a.amount,
-      Unit: a.unit || 'Rs',
-      'Owner Share (Rs)': isYield ? '' : ownerAmt,
-      [`${partnerName} Share (Rs)`]: isYield ? '' : partnerAmt,
+      Unit: afmActivityUnitLabel(a),
+      [`Owner Share (${currency})`]: isYield ? '' : ownerAmt,
+      [`${partnerName} Share (${currency})`]: isYield ? '' : partnerAmt,
       'Paid By': a.paidBy || '',
       Attachments: attachmentList(a).length,
       Note: a.note || '',
@@ -581,15 +1230,16 @@ function exportLedgerExcel() {
   XLSX.utils.book_append_sheet(wb, ws, 'Ledger');
   // Summary sheet
   const fin = farmFinancialSummary();
-  const partnerName = (S.partners[0]?.name)||'Partner';
+  const partnerName = afmPartnerLabel();
+  const currency = afmCurrencyLabel();
   const summaryRows = [
     {Item:'Season', Value: S.season||''},
-    {Item:'Total Revenue (Rs)', Value: fin.rev},
-    {Item:'Shared Expenses (Rs)', Value: fin.sharedExp},
-    {Item:'Owner-only Labor (Rs)', Value: fin.oLab},
-    {Item:`${partnerName} Labor (Rs)`, Value: fin.pLab},
-    {Item:'Owner Net Share (Rs)', Value: fin.ownerNet},
-    {Item:`${partnerName} Net Share (Rs)`, Value: fin.partnerNet},
+    {Item:`Total Revenue (${currency})`, Value: fin.rev},
+    {Item:`Shared Expenses (${currency})`, Value: fin.sharedExp},
+    {Item:`Owner-only Labor (${currency})`, Value: fin.oLab},
+    {Item:`${partnerName} Labor (${currency})`, Value: fin.pLab},
+    {Item:`Owner Net Share (${currency})`, Value: fin.ownerNet},
+    {Item:`${partnerName} Net Share (${currency})`, Value: fin.partnerNet},
     {Item:'Export Date', Value: new Date().toLocaleDateString('en-PK')},
   ];
   const ws2 = XLSX.utils.json_to_sheet(summaryRows);
@@ -607,18 +1257,19 @@ function exportLedgerPDF() {
   if(!rows.length) { toast('⚠️ No ledger entries to export'); return; }
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
-  const partnerName = (S.partners[0]?.name)||'Partner';
+  const partnerName = afmPartnerLabel();
+  const currency = afmCurrencyLabel();
   const date = todayStr();
   // Header
   doc.setFillColor(26,58,26);
   doc.rect(0, 0, 297, 18, 'F');
   doc.setTextColor(255,255,255);
   doc.setFontSize(13); doc.setFont('helvetica','bold');
-  doc.text((typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get('farmName'):'Farm Manager')+' — Farm Ledger', 10, 11);
+  doc.text((typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get('farmName'):'Villicus')+' — Farm Ledger', 10, 11);
   doc.setFontSize(9); doc.setFont('helvetica','normal');
   doc.text(`Season: ${S.season||''}   Exported: ${date}`, 200, 11);
   // Table headers
-  const headers = ['Date','Type','Fields','Crop','Amount','Unit','Owner Rs',`${partnerName} Rs`,'Paid By','Note'];
+  const headers = ['Date','Type','Fields','Crop','Amount','Unit',`Owner ${currency}`,`${partnerName} ${currency}`,'Paid By','Note'];
   const colW    = [22, 22, 42, 22, 20, 12, 20, 22, 18, 0]; // 0 = remaining
   const remaining = 277 - colW.slice(0,-1).reduce((a,b)=>a+b,0);
   colW[colW.length-1] = remaining;
@@ -637,8 +1288,8 @@ function exportLedgerPDF() {
     const vals = [r.Date, r.Type, r.Fields, r.Crop,
       r.Amount ? String(Math.round(r.Amount)) : '',
       r.Unit,
-      r['Owner Share (Rs)'] !== '' ? String(r['Owner Share (Rs)']) : '',
-      r[`${partnerName} Share (Rs)`] !== '' ? String(r[`${partnerName} Share (Rs)`]) : '',
+      r[`Owner Share (${currency})`] !== '' ? String(r[`Owner Share (${currency})`]) : '',
+      r[`${partnerName} Share (${currency})`] !== '' ? String(r[`${partnerName} Share (${currency})`]) : '',
       r['Paid By'], r.Note];
     // Row bg
     if(idx%2===0) { doc.setFillColor(248,255,248); doc.rect(10, y-4.5, 277, 6.5, 'F'); }
@@ -665,7 +1316,7 @@ function exportLedgerPDF() {
   doc.rect(10, y-4, 277, 8, 'F');
   doc.setTextColor(27,94,32); doc.setFontSize(8); doc.setFont('helvetica','bold');
   const fin = farmFinancialSummary();
-  doc.text(`Total Revenue: Rs ${Math.round(fin.rev).toLocaleString()}   Shared Exp: Rs ${Math.round(fin.sharedExp).toLocaleString()}   Owner Net: Rs ${Math.round(fin.ownerNet).toLocaleString()}   ${partnerName} Net: Rs ${Math.round(fin.partnerNet).toLocaleString()}`, 12, y+1);
+  doc.text(`Revenue: ${currency} ${Math.round(fin.rev).toLocaleString()}   Shared Exp: ${currency} ${Math.round(fin.sharedExp).toLocaleString()}   Owner Net: ${currency} ${Math.round(fin.ownerNet).toLocaleString()}   ${partnerName} Net: ${currency} ${Math.round(fin.partnerNet).toLocaleString()}`, 12, y+1);
   saveFileToDevice(doc.output('blob'), `afm-ledger-${date}.pdf`);
 }
 
@@ -689,10 +1340,11 @@ async function exportLedgerJPEG() {
 // ================================================================
 
 function _settlementRows() {
-  const partnerName = (S.partners[0]?.name)||'Partner';
+  const partnerName = afmPartnerLabel();
+  const currency = afmCurrencyLabel();
   const rows = [];
   // Unsettled transactions
-  (S.activities||[]).filter(a => a.paidBy && a.unit==='Rs' && a.amount>0).forEach(a => {
+  (S.activities||[]).filter(a => a.paidBy && afmIsMoneyActivity(a) && a.amount>0).forEach(a => {
     const ownerAmt = shareAmount(a, 'owner');
     const partnerAmt = shareAmount(a, 'partner');
     const balanceCandidate = a.paidBy === 'owner' ? partnerAmt : ownerAmt;
@@ -707,7 +1359,7 @@ function _settlementRows() {
     }
     rows.push({
       Date: a.date, Type: a.type, Fields:(a.fields||[]).join(', '),
-      'Total (Rs)': a.amount, 'Paid By': a.paidBy,
+      [`Total (${currency})`]: a.amount, 'Paid By': a.paidBy,
       'Owner Share': ownerAmt, [`${partnerName} Share`]: partnerAmt,
       'Balance Direction': balDir, 'Balance Amount': balAmt, Note: a.note||''
     });
@@ -716,17 +1368,22 @@ function _settlementRows() {
 }
 
 function _settlementPayRows() {
-  const partnerName = (S.partners[0]?.name)||'Partner';
-  return (S.settlements||[]).slice().reverse().map(s => ({
-    Date: s.date,
-    From: s.from==='owner'?'You → Partner':`${partnerName} → You`,
-    'Amount (Rs)': s.amount,
-    Note: s.note||''
-  }));
+  return (S.settlements||[]).slice().reverse().map(s => {
+    const partnerName = afmSettlementPartnerLabel(s);
+    return {
+      Date: s.date,
+      From: s.from==='owner'?`You → ${partnerName}`:`${partnerName} → You`,
+      ['Amount ('+afmCurrencyLabel()+')']: s.amount,
+      ['Allocated ('+afmCurrencyLabel()+')']: afmSettlementAllocatedAmount(s, afmSettlementPartnerId(s), S),
+      ['Unallocated ('+afmCurrencyLabel()+')']: Number(s.unallocatedAmount) || 0,
+      Note: s.note||''
+    };
+  });
 }
 
 function _settlementYieldRows() {
-  const partnerName = (S.partners[0]?.name)||'Partner';
+  const partnerName = afmPartnerLabel();
+  const currency = afmCurrencyLabel();
   const rows = [];
   (S.harvestDist || []).slice().sort((a,b) => b.date.localeCompare(a.date)).forEach(d => {
     const op = pctVal(d.ownerPct, 50);
@@ -748,7 +1405,7 @@ function _settlementYieldRows() {
       'Total Yield': my.total||0,
       'Owner Takes': my.ownerTakes||0,
       [`${partnerName} Takes`]: my.partnerTakes||0,
-      'Agreed Rate (Rs)': my.agreedPrice||0,
+      [`Agreed Rate (${currency})`]: my.agreedPrice||0,
       'Balance Impact': d.offsetBalance ? (balImpact !== 0 ? fmtRs(Math.abs(balImpact)) : 'Balanced') : 'Excluded',
       'Balance Direction': d.offsetBalance ? balDir : '—',
       Notes: d.notes||'',
@@ -768,7 +1425,7 @@ function _settlementYieldRows() {
         'Total Yield': bp.total||0,
         'Owner Takes': bp.ownerTakes||0,
         [`${partnerName} Takes`]: bp.partnerTakes||0,
-        'Agreed Rate (Rs)': bp.agreedPrice||0,
+        [`Agreed Rate (${currency})`]: bp.agreedPrice||0,
         'Balance Impact': d.offsetBalance ? (bpBal !== 0 ? fmtRs(Math.abs(bpBal)) : 'Balanced') : 'Excluded',
         'Balance Direction': d.offsetBalance ? (bpBal > 0 ? `${partnerName} owes extra` : bpBal < 0 ? 'You owe extra' : 'Balanced') : '—',
         Notes: bp.priceDisputed ? 'Rate disputed' : '',
@@ -781,7 +1438,7 @@ function _settlementYieldRows() {
 function exportSettlementExcel() {
   if(typeof XLSX==='undefined') { toast('⚠️ Excel library not loaded yet — try again'); return; }
   const wb = XLSX.utils.book_new();
-  const partnerName = (S.partners[0]?.name)||'Partner';
+  const partnerName = afmPartnerLabel();
 
   // Sheet 1: transactions
   const txRows = _settlementRows();
@@ -829,18 +1486,19 @@ function exportSettlementPDF() {
   if(typeof window.jspdf==='undefined') { toast('⚠️ PDF library not loaded yet — try again'); return; }
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation:'portrait', unit:'mm', format:'a4' });
-  const partnerName = (S.partners[0]?.name)||'Partner';
+  const partnerName = afmPartnerLabel();
+  const currency = afmCurrencyLabel();
   const date = todayStr();
   const balance = calcPartnerBalance();
   const absBalance = Math.abs(balance);
-  const balDir = balance>0?`${partnerName} owes you Rs ${Math.round(absBalance).toLocaleString()}`:balance<0?`You owe ${partnerName} Rs ${Math.round(absBalance).toLocaleString()}`:'Fully Settled ✅';
+  const balDir = balance>0?`${partnerName} owes you ${currency} ${Math.round(absBalance).toLocaleString()}`:balance<0?`You owe ${partnerName} ${currency} ${Math.round(absBalance).toLocaleString()}`:'Fully Settled ✅';
 
   // Header
   doc.setFillColor(26,58,26);
   doc.rect(0,0,210,20,'F');
   doc.setTextColor(255,255,255);
   doc.setFontSize(13); doc.setFont('helvetica','bold');
-  doc.text((typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get('farmName'):'Farm Manager')+' — Partner Settlement', 10, 10);
+  doc.text((typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get('farmName'):'Villicus')+' — Partner Settlement', 10, 10);
   doc.setFontSize(9); doc.setFont('helvetica','normal');
   doc.text(`Season: ${S.season||''}   Exported: ${date}`, 10, 16);
 
@@ -856,7 +1514,7 @@ function exportSettlementPDF() {
   // Transactions table
   doc.setTextColor(27,94,32); doc.setFontSize(10); doc.setFont('helvetica','bold');
   doc.text('Unsettled Transactions', 10, y); y += 6;
-  const txHeaders = ['Date','Type','Fields','Total Rs','Paid By','Balance'];
+  const txHeaders = ['Date','Type','Fields',`Total ${currency}`,'Paid By','Balance'];
   const txColW = [22,22,52,22,22,50];
   doc.setFillColor(46,125,50); doc.rect(10,y-5,190,7,'F');
   doc.setTextColor(255,255,255); doc.setFontSize(7.5); doc.setFont('helvetica','bold');
@@ -869,7 +1527,7 @@ function exportSettlementPDF() {
     doc.setTextColor(40,40,40); doc.setFontSize(7);
     x=10;
     const vals=[r.Date,r.Type,r.Fields.substring(0,30),
-      String(Math.round(r['Total (Rs)']||0)),r['Paid By'],
+      String(Math.round(r[`Total (${currency})`]||0)),r['Paid By'],
       `${r['Balance Direction']} ${Math.round(r['Balance Amount']||0)}`];
     vals.forEach((v,i)=>{doc.text(String(v||''),x+1,y);x+=txColW[i];});
     y+=6.5;
@@ -881,7 +1539,7 @@ function exportSettlementPDF() {
   if(y>250){doc.addPage();y=15;}
   doc.setTextColor(27,94,32); doc.setFontSize(10); doc.setFont('helvetica','bold');
   doc.text('Yield Distributions', 10, y); y+=6;
-  const yldHeaders = ['Date','Crop','Fields','Total','You Take',`${partnerName} Take`,'Rate Rs','Balance'];
+  const yldHeaders = ['Date','Crop','Fields','Total','You Take',`${partnerName} Take`,`Rate ${currency}`,'Balance'];
   const yldColW = [22,22,38,16,16,20,18,38];
   doc.setFillColor(46,125,50); doc.rect(10,y-5,190,7,'F');
   doc.setTextColor(255,255,255); doc.setFontSize(7.5); doc.setFont('helvetica','bold');
@@ -895,7 +1553,7 @@ function exportSettlementPDF() {
     x=10;
     [r.Date,String(r.Crop||'').substring(0,14),String(r.Fields||'').substring(0,22),
      String(r['Total Yield']||0),String(r['Owner Takes']||0),
-     String(r[`${partnerName} Takes`]||0),String(r['Agreed Rate (Rs)']||0),
+     String(r[`${partnerName} Takes`]||0),String(r[`Agreed Rate (${currency})`]||0),
      (r['Balance Direction']||'').substring(0,24)].forEach((v,i)=>{
       doc.text(String(v||''),x+1,y);x+=yldColW[i];
     });
@@ -908,7 +1566,7 @@ function exportSettlementPDF() {
   if(y>250){doc.addPage();y=15;}
   doc.setTextColor(27,94,32); doc.setFontSize(10); doc.setFont('helvetica','bold');
   doc.text('Settlement Payments', 10, y); y+=6;
-  const pyHeaders = ['Date','Direction','Amount Rs','Note'];
+  const pyHeaders = ['Date','Direction',`Amount ${currency}`,'Note'];
   const pyColW = [26,60,28,76];
   doc.setFillColor(46,125,50); doc.rect(10,y-5,190,7,'F');
   doc.setTextColor(255,255,255); doc.setFontSize(7.5); doc.setFont('helvetica','bold');
@@ -920,7 +1578,7 @@ function exportSettlementPDF() {
     if(idx%2===0){doc.setFillColor(248,255,248);doc.rect(10,y-4.5,190,6.5,'F');}
     doc.setTextColor(40,40,40); doc.setFontSize(7);
     x=10;
-    [r.Date,r.From,String(Math.round(r['Amount (Rs)']||0)),r.Note.substring(0,40)].forEach((v,i)=>{
+    [r.Date,r.From,String(Math.round(r[`Amount (${currency})`]||0)),r.Note.substring(0,40)].forEach((v,i)=>{
       doc.text(String(v||''),x+1,y);x+=pyColW[i];
     });
     y+=6.5;
@@ -962,6 +1620,8 @@ function renderDashIfActive() {
 
 function showPage(p) {
   if(p === 'liab' || p === 'receivables') p = 'khata';
+  // Legacy field links now open the single field management surface in Master Data.
+  if(p === 'fields') p = 'mgmt';
   document.querySelectorAll('.page').forEach(e => e.classList.remove('active'));
   document.querySelectorAll('.nb').forEach(e => e.classList.remove('active'));
   const pg = document.getElementById('page-'+p);
@@ -973,7 +1633,7 @@ function showPage(p) {
     engine:'intelligence', 'crop-calendar':'intelligence', 'wx-action-log':'intelligence',
     cashflow:'finance', receivables:'finance', liab:'finance', khata:'finance', 'khata-party':'finance', settlement:'finance',
     'cycle-analytics':'finance', 'cycle-cost-log':'finance',
-    fields:'admin', crops:'admin', mgmt:'admin', tubewell:'admin',
+    crops:'admin', mgmt:'admin', tubewell:'admin',
     datasync:'admin', settings:'admin', nb:'admin'
   };
   const _fab = document.querySelector('.fab'); if(_fab) _fab.style.display = (p === 'khata' || p === 'khata-party') ? 'none' : '';
@@ -990,7 +1650,6 @@ function showPage(p) {
   if(p==='tasks') renderTasksPage();
   if(p==='analytics') { renderAnalytics(); renderAnalyticsEnhanced(); }
   if(p==='mgmt') renderMgmt('fields');
-  if(p==='fields') renderFieldsPage();
   if(p==='crops') renderCropSuggestions('kharif');
   if(p==='plans') {
     // Default open to Crop Season Plan tab; switchPlansTab defined in plans-v2.js
@@ -1291,10 +1950,38 @@ function fmtDate(s) {
   const d = new Date(s+'T00:00:00');
   return d.toLocaleDateString('en-PK',{day:'numeric',month:'short',year:'numeric'});
 }
-function fmtRs(n) { return 'Rs '+Math.round(n).toLocaleString(); }
-function uid() { return 'x'+Date.now()+Math.random().toString(36).slice(2,6); }
+function afmCurrencyLabel() {
+  try { const c = (typeof FARM_SETTINGS !== 'undefined' && FARM_SETTINGS.get('currency')) || 'PKR'; return String(c).trim().slice(0,6) || 'PKR'; }
+  catch(_) { return 'PKR'; }
+}
+function afmIsMoneyActivity(a) { return !!(a && (a.isMoney === true || a.unit === 'money')); }
+function afmActivityUnitLabel(a) { return afmIsMoneyActivity(a) ? afmCurrencyLabel() : String(a?.unit || ''); }
+// Money classification is stored separately from the selected display currency.
+function fmtRs(n) { return afmCurrencyLabel()+' '+(Math.round(Number(n)||0)).toLocaleString('en-US'); }
+let _uidSeq = 0;
+function uid() {
+  // Date.now() alone repeats inside tight loops (imports, migrations); the counter makes IDs unique within a session
+  // and the random tail keeps two devices apart.
+  let rnd;
+  try { const a = new Uint32Array(1); crypto.getRandomValues(a); rnd = a[0].toString(36).padStart(6,'0').slice(-6); }
+  catch(_) { rnd = Math.random().toString(36).slice(2,8).padEnd(6,'0'); }
+  _uidSeq = (_uidSeq + 1) % 1679616;
+  return 'x' + Date.now() + _uidSeq.toString(36).padStart(4,'0') + rnd;
+}
 function getField(name) { return S.fields.find(f => f.name === name); }
 function getFieldById(id) { return S.fields.find(f => f.id === id); }
+
+// Owner share is always a number between 0 and 100; blank/garbage falls back to `fallback` (0 is a valid value).
+function afmClampPct(v, fallback) {
+  const n = parseFloat(v);
+  if(!Number.isFinite(n)) return fallback;
+  return Math.min(100, Math.max(0, n));
+}
+// Money amounts must be finite and above zero.
+function afmValidAmount(v) {
+  const n = parseFloat(v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
 
 function pctVal(v, fallback) {
   const n = Number(v);
@@ -1327,7 +2014,7 @@ function farmFinancialSummary(activities) {
     ownerNet: 0, partnerNet: 0, totalExp: 0, net: 0
   };
   rows.forEach(a => {
-    if(a.unit !== 'Rs') return;
+    if(!afmIsMoneyActivity(a)) return;
     const amount = Number(a.amount) || 0;
     if(a.type === 'Sale') {
       out.rev += amount;
@@ -1381,6 +2068,9 @@ function dateValue(s) {
 }
 
 function activityHasFieldOverlap(a, cycle) {
+  const aIds = afmFieldIdsFor(a);
+  const cIds = afmFieldIdsFor(cycle);
+  if(aIds.length && cIds.length) return aIds.some(id => cIds.includes(id));
   return !!(a?.fields||[]).some(fn => (cycle.fields||[]).includes(fn));
 }
 
@@ -1398,7 +2088,10 @@ function activityMatchesCycleDate(a, cycle) {
 function cycleMatchesActivity(cycle, a, requireDate) {
   if(!cycle || !a) return false;
   if(!activityHasFieldOverlap(a, cycle)) return false;
-  if(a.crop && cycle.crop && a.crop.toLowerCase() !== cycle.crop.toLowerCase()) return false;
+  const activityCropId = afmCropIdFor(a);
+  const cycleCropId = afmCropIdFor(cycle);
+  if(activityCropId && cycleCropId ? activityCropId !== cycleCropId
+    : a.crop && cycle.crop && a.crop.toLowerCase() !== cycle.crop.toLowerCase()) return false;
   if(requireDate && !activityMatchesCycleDate(a, cycle)) return false;
   return true;
 }
@@ -1407,7 +2100,7 @@ const _cycleMatchCache = new Map();
 function findCycleForActivity(a) {
   if(!a) return null;
   if(a.id) {
-    const sig = [a.cycleId||'', a.crop||'', (a.fields||[]).join('|'), a.date||''].join('~');
+    const sig = [a.cycleId||'', afmCropIdFor(a), afmFieldIdsFor(a).join('|'), a.date||''].join('~');
     const hit = _cycleMatchCache.get(a.id);
     if(hit && hit.sig === sig) return hit.cycleId ? ((S.cycles||[]).find(c => c.id === hit.cycleId) || null) : null;
     const found = _findCycleForActivityUncached(a);
@@ -1430,8 +2123,8 @@ function _findCycleForActivityUncached(a) {
     const aExact = activityMatchesCycleDate(a, aC) ? 1 : 0;
     const bExact = activityMatchesCycleDate(a, bC) ? 1 : 0;
     if(aExact !== bExact) return bExact - aExact;
-    const aFields = (a.fields||[]).filter(fn => (aC.fields||[]).includes(fn)).length;
-    const bFields = (a.fields||[]).filter(fn => (bC.fields||[]).includes(fn)).length;
+    const aFields = afmFieldIdsFor(a).filter(id => afmFieldIdsFor(aC).includes(id)).length;
+    const bFields = afmFieldIdsFor(a).filter(id => afmFieldIdsFor(bC).includes(id)).length;
     if(aFields !== bFields) return bFields - aFields;
     const aStart = dateValue(aC.start) || 0;
     const bStart = dateValue(bC.start) || 0;
@@ -1448,7 +2141,7 @@ function activityBelongsToCycle(a, cycle) {
 }
 
 function isLedgerCostActivity(a) {
-  return !!(a && a.unit === 'Rs' && a.type !== 'Sale' && LEDGER_COST_TYPES.includes(a.type) && Number(a.amount) > 0);
+  return !!(a && afmIsMoneyActivity(a) && a.type !== 'Sale' && LEDGER_COST_TYPES.includes(a.type) && Number(a.amount) > 0);
 }
 
 function costCategoryForActivity(a) {
@@ -1496,7 +2189,7 @@ function getLedgerWeatherRows() {
       fields: (a.fields||[]).join(', '),
       conditions: a.weatherConditions || '',
       action: a.note || '',
-      cost: a.unit === 'Rs' ? Number(a.amount)||0 : 0,
+      cost: afmIsMoneyActivity(a) ? Number(a.amount)||0 : 0,
       outcome: a.weatherOutcome || '',
     }))
     .sort((a,b) => b.date.localeCompare(a.date));
@@ -1519,7 +2212,13 @@ function cycleOptionsHtml(selectedId, opts) {
 }
 
 function matchingCyclesForEntry(fields, crop, date) {
-  const probe = {fields: fields||[], crop: crop||'', date: date||''};
+  const refs = fields || [];
+  const fieldIds = refs.map(ref => {
+    const field = (S.fields||[]).find(f => String(f.id) === String(ref)) || (S.fields||[]).find(f => afmRefKey(f.name) === afmRefKey(ref));
+    return field?.id;
+  }).filter(Boolean).map(String);
+  const cropRecord = (S.crops||[]).find(c => String(c.id) === String(crop)) || (S.crops||[]).find(c => afmRefKey(c.name) === afmRefKey(crop));
+  const probe = {fieldIds, fields: refs.map(ref => (S.fields||[]).find(f => String(f.id) === String(ref))?.name || ref), crop:cropRecord?.name || crop || '', cropId:cropRecord?.id || '', date:date||''};
   return (S.cycles||[]).filter(c => cycleMatchesActivity(c, probe, true));
 }
 
@@ -1608,10 +2307,15 @@ function hasSimilarLedgerActivity(type, date, amount, crop, fields, noteNeedle) 
 }
 
 // One-time data repairs. Each runs once per device/backup and is recorded in S.dataMeta.migrations.
-function runAfmMigrations() {
+async function runAfmMigrations() {
   if(!S.dataMeta || typeof S.dataMeta !== 'object') S.dataMeta = {};
   const m = S.dataMeta.migrations = S.dataMeta.migrations || {};
   let changed = false;
+  let khataChanged = false;
+  if(!m.fieldCropIdsV1) { afmApplyIdentityMigration(S); changed = true; }
+  else { S = afmPrepareFarmState(S); }
+  if(afmMigrateInventedFieldDefaults(S)) { m.inventedFieldDefaultsV1 = true; changed = true; }
+  if(!m.settlementAllocationV1) { afmMigrateSettlementAllocations(S); m.settlementAllocationV1 = true; changed = true; }
   if(!m.sacEntitlementV2) {
     // Yield entitlement now follows the cycle arrangement (50/50 by default); who physically holds the grain is custody, not ownership.
     const fix = (l, up) => {
@@ -1629,12 +2333,16 @@ function runAfmMigrations() {
     (S.activities || []).forEach(a => { if(a.source === 'tubewellLog' && !a.paidBy) a.paidBy = 'owner'; });
     m.tubewellPaidByV1 = true; changed = true;
   }
-  if((!m.khataV1 || !m.khataV2) && typeof khRunMigration === 'function') { /* runs inside khRunMigration (saves itself) */ khRunMigration(); }
+  if((!m.khataV1 || !m.khataV2 || !m.khataPartyDirectionsV3) && typeof khRunMigration === 'function') {
+    const beforeKhata = JSON.stringify(S);
+    await khRunMigration();
+    khataChanged = JSON.stringify(S) !== beforeKhata;
+  }
   if(!m.harvestSpanV1) {
     refreshCycleHarvestState();
     m.harvestSpanV1 = true; changed = true;
   }
-  if(changed) save();
+  if(changed || khataChanged) { save(); if(typeof _afmFlushPendingSave === 'function') await _afmFlushPendingSave(); }
 }
 
 function migrateAuxiliaryLogsToLedger() {
@@ -1654,7 +2362,7 @@ function migrateAuxiliaryLogsToLedger() {
       crop: cycle?.crop || '',
       cycleId: cycle?.id || '',
       amount: Number(l.amount)||0,
-      unit: 'Rs',
+      unit: 'money', isMoney: true,
       date: l.date || todayStr(),
       note,
       ownerPct: 50,
@@ -1678,7 +2386,7 @@ function migrateAuxiliaryLogsToLedger() {
       fields,
       crop: l.crop || '',
       amount: Number(l.cost)||0,
-      unit: 'Rs',
+      unit: 'money', isMoney: true,
       date: l.date || todayStr(),
       note: l.action || l.actionType || l.trigger || '',
       ownerPct: 50,
@@ -1707,7 +2415,7 @@ function renderDash() {
 
   const el = id => document.getElementById(id);
   if(el('dash-season-label')) el('dash-season-label').textContent = 'Season Overview — '+S.season;
-  if(el('dash-total-rev')) el('dash-total-rev').textContent = fin.rev>0 ? fmtRs(fin.rev) : 'Rs 0';
+  if(el('dash-total-rev')) el('dash-total-rev').textContent = fin.rev>0 ? fmtRs(fin.rev) : fmtRs(0);
   if(el('dash-owner-share')) el('dash-owner-share').textContent = fmtRs(fin.ownerNet);
   if(el('dash-partner-share')) el('dash-partner-share').textContent = fmtRs(fin.partnerNet);
   renderDashboardOps();
@@ -1783,15 +2491,27 @@ function renderDash() {
   // Partner balance widget
   const balWidget = el('dash-balance-widget');
   if(balWidget) {
-    const balance = calcPartnerBalance();
-    const absBalance = Math.abs(balance);
-    const partnerName = (S.partners[0]?.name) || 'Partner';
-    if(absBalance < 1) {
-      balWidget.innerHTML = `<div style="background:var(--gp);border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between"><div><div style="font-size:11px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Partner Balance</div><div style="font-size:15px;font-weight:700;color:var(--gm);margin-top:2px">✅ Fully Settled</div></div><div style="font-size:12px;color:var(--gl)">View →</div></div>`;
-    } else if(balance > 0) {
-      balWidget.innerHTML = `<div style="background:var(--bll);border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between"><div><div style="font-size:11px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Partner Balance</div><div style="font-size:15px;font-weight:700;color:var(--bl);margin-top:2px">🤝 ${esc(partnerName)} owes you <span style="color:var(--gd)">${fmtRs(absBalance)}</span></div></div><div style="font-size:12px;color:var(--bl)">Settle →</div></div>`;
+    const partners = S.partners || [];
+    if(partners.length > 1) {
+      const rows = partners.map(p => {
+        const balance = calcPartnerBalance(p.id), abs = Math.abs(balance);
+        const label = abs < 1 ? 'Settled' : balance > 0 ? `Owes you ${fmtRs(abs)}` : `You owe ${fmtRs(abs)}`;
+        const color = abs < 1 ? 'var(--gm)' : balance > 0 ? 'var(--bl)' : 'var(--rd)';
+        return `<div onclick="event.stopPropagation();setSettlementPartner('${esc(p.id)}');showPage('settlement')" style="display:flex;justify-content:space-between;gap:8px;padding:5px 0;color:${color};font-size:12px"><b>${esc(p.name)}</b><span>${label}</span></div>`;
+      }).join('');
+      balWidget.innerHTML = `<div style="background:var(--bll);border-radius:12px;padding:11px 14px"><div style="font-size:11px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Partner Balances · tap a partner to settle</div>${rows}</div>`;
     } else {
-      balWidget.innerHTML = `<div style="background:var(--rl);border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between"><div><div style="font-size:11px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Partner Balance</div><div style="font-size:15px;font-weight:700;color:var(--rd);margin-top:2px">🧑 You owe ${esc(partnerName)} <span style="color:var(--gd)">${fmtRs(absBalance)}</span></div></div><div style="font-size:12px;color:var(--rd)">Settle →</div></div>`;
+      const partnerId = partners[0]?.id;
+      const balance = calcPartnerBalance(partnerId || undefined);
+      const absBalance = Math.abs(balance);
+      const partnerName = afmPartnerLabel(partnerId);
+      if(absBalance < 1) {
+        balWidget.innerHTML = `<div style="background:var(--gp);border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between"><div><div style="font-size:11px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Partner Balance</div><div style="font-size:15px;font-weight:700;color:var(--gm);margin-top:2px">✅ Fully Settled</div></div><div style="font-size:12px;color:var(--gl)">View →</div></div>`;
+      } else if(balance > 0) {
+        balWidget.innerHTML = `<div style="background:var(--bll);border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between"><div><div style="font-size:11px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Partner Balance</div><div style="font-size:15px;font-weight:700;color:var(--bl);margin-top:2px">🤝 ${esc(partnerName)} owes you <span style="color:var(--gd)">${fmtRs(absBalance)}</span></div></div><div style="font-size:12px;color:var(--bl)">Settle →</div></div>`;
+      } else {
+        balWidget.innerHTML = `<div style="background:var(--rl);border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between"><div><div style="font-size:11px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Partner Balance</div><div style="font-size:15px;font-weight:700;color:var(--rd);margin-top:2px">🧑 You owe ${esc(partnerName)} <span style="color:var(--gd)">${fmtRs(absBalance)}</span></div></div><div style="font-size:12px;color:var(--rd)">Settle →</div></div>`;
+      }
     }
   }
 
@@ -1889,7 +2609,7 @@ function renderSettlementGrain() {
   const el = document.getElementById('settlement-grain-list');
   if(!el) return;
   const items = registerCustodyItems();
-  const pn = esc((S.partners[0]?.name) || 'Partner');
+  const pn = esc(afmPartnerLabel());
   if(!items.length) {
     el.innerHTML = '<div style="text-align:center;padding:12px;font-size:13px;color:var(--g4)">No grain handed over yet. Set a sac allocation (Owner/Home or Partner) in the Harvest Register and it shows here.</div>';
     return;
@@ -1925,10 +2645,10 @@ function grainStockPanelHtml(cropFilter) {
 }
 
 function hdPrefillFromRegister() {
-  const crop = document.getElementById('hd-crop')?.value || '';
-  const fields = [...(document.getElementById('hd-fields')?.selectedOptions || [])].map(o => o.value);
+  const cropId = document.getElementById('hd-crop')?.value || '';
+  const fieldIds = [...(document.getElementById('hd-fields')?.selectedOptions || [])].map(o => o.value);
   let own = 0, par = 0;
-  (S.activities || []).filter(a => a.type === 'Harvest' && a.unit === 'Maund' && (!crop || a.crop === crop) && (!fields.length || (a.fields || []).some(f => fields.includes(f)))).forEach(a => {
+  (S.activities || []).filter(a => a.type === 'Harvest' && a.unit === 'Maund' && (!cropId || afmCropIdFor(a,S) === cropId) && (!fieldIds.length || activityHasFieldOverlap(a,{fieldIds}))).forEach(a => {
     const b = grainBucket(a); own += b.ownerHeld; par += b.partnerHeld;
   });
   if(!own && !par) { toast('No allocated sacs found for this crop/field in the register'); return; }
@@ -1944,104 +2664,115 @@ function hdPrefillFromRegister() {
 // PARTNER BALANCE ENGINE
 // ================================================================
 // Returns positive = partner owes owner; negative = owner owes partner
-function calcPartnerBalance() {
+function calcPartnerBalance(partnerId) {
+  const partnerIds = partnerId ? [String(partnerId)] : (S.partners || []).map(p => String(p.id));
   let balance = 0;
-  S.activities.forEach(a => {
-    if(a.unit !== 'Rs' || !a.amount || !a.paidBy || a.paidBy === 'split') return;
-    const ownerAmt = shareAmount(a, 'owner');
-    const partnerAmt = shareAmount(a, 'partner');
-    if(a.type === 'Sale') {
-      // Who received the cash?
-      if(a.paidBy === 'owner') balance -= partnerAmt; // owner holds partner's share
-      else if(a.paidBy === 'partner') balance += ownerAmt; // partner holds owner's share
-    } else {
-      // Expense — who paid the bill?
-      if(a.paidBy === 'owner') balance += partnerAmt; // owner fronted partner's share
-      else if(a.paidBy === 'partner') balance -= ownerAmt; // partner fronted owner's share
-    }
-  });
-  // Apply yield distribution imbalances
+  if(partnerIds.length) {
+    partnerIds.forEach(pid => {
+      (S.activities || []).forEach(a => { balance += afmActivityBalanceContribution(a, pid); });
+      (S.harvestDist || []).forEach(d => {
+        if(!d.offsetBalance) return;
+        const op = pctVal(d.ownerPct, 50);
+        const sideRatio = afmYieldPartnerRatio(d, pid, S);
+        if(d.mainYield && d.mainYield.total > 0 && d.mainYield.agreedPrice > 0 && !d.mainYield.priceDisputed) {
+          const partnerEntitled = d.mainYield.total * (100-op) / 100;
+          balance += Math.round(((d.mainYield.partnerTakes || 0) - partnerEntitled) * d.mainYield.agreedPrice * sideRatio);
+        }
+        (d.byproducts || []).forEach(bp => {
+          if(bp.total > 0 && bp.agreedPrice > 0 && !bp.priceDisputed) {
+            const partnerEntitled = bp.total * (100-op) / 100;
+            balance += Math.round(((bp.partnerTakes || 0) - partnerEntitled) * bp.agreedPrice * sideRatio);
+          }
+        });
+      });
+      registerCustodyItems().forEach(r => {
+        const shares = afmPartnerShareRows({partnerPct:100-r.ownerPct, ownerPct:r.ownerPct, fieldIds:r.cycle?.fieldIds, fields:r.cycle?.fields}, S);
+        const pct = shares.find(x => x.partnerId === pid)?.pct || 0;
+        balance += r.value * (100-r.ownerPct > 0 ? pct / (100-r.ownerPct) : 0);
+      });
+      (S.settlements || []).forEach(s => {
+        if(String(afmSettlementPartnerId(s) || '') !== pid) return;
+        const applied = afmSettlementAllocatedAmount(s, pid, S);
+        if(s.from === 'partner') balance -= applied;
+        else if(s.from === 'owner') balance += applied;
+      });
+    });
+    return Math.round(balance * 100) / 100;
+  }
+
+  // Compatibility for farms without a configured partner record.
+  (S.activities || []).forEach(a => { balance += afmActivityBalanceContribution(a); });
   (S.harvestDist || []).forEach(d => {
     if(!d.offsetBalance) return;
     const op = pctVal(d.ownerPct, 50);
-    // Main yield
-    if(d.mainYield && d.mainYield.total > 0 && d.mainYield.agreedPrice > 0 && !d.mainYield.priceDisputed) {
-      const ownerEntitled = d.mainYield.total * op / 100;
-      const partnerEntitled = d.mainYield.total - ownerEntitled;
-      const partnerExcess = (d.mainYield.partnerTakes || 0) - partnerEntitled; // positive = partner took extra
-      balance += Math.round(partnerExcess * d.mainYield.agreedPrice);
-    }
-    // Byproducts
-    (d.byproducts || []).forEach(bp => {
-      if(bp.total > 0 && bp.agreedPrice > 0 && !bp.priceDisputed) {
-        const pEnt = bp.total * (100-op) / 100;
-        const pExcess = (bp.partnerTakes || 0) - pEnt;
-        balance += Math.round(pExcess * bp.agreedPrice);
-      }
-    });
+    if(d.mainYield && d.mainYield.total > 0 && d.mainYield.agreedPrice > 0 && !d.mainYield.priceDisputed) balance += Math.round(((d.mainYield.partnerTakes || 0) - d.mainYield.total * (100-op)/100) * d.mainYield.agreedPrice);
+    (d.byproducts || []).forEach(bp => { if(bp.total > 0 && bp.agreedPrice > 0 && !bp.priceDisputed) balance += Math.round(((bp.partnerTakes || 0) - bp.total * (100-op)/100) * bp.agreedPrice); });
   });
-  // Grain physically held beyond entitlement, taken straight from the Harvest Register
   registerCustodyItems().forEach(r => { balance += r.value; });
-  // Apply recorded settlements
   (S.settlements || []).forEach(s => {
-    if(s.from === 'partner') balance -= s.amount; // partner paid owner, reduces debt
-    else if(s.from === 'owner') balance += s.amount; // owner paid partner, reduces debt
+    const applied = afmSettlementAllocatedAmount(s, '', S);
+    if(s.from === 'partner') balance -= applied;
+    else if(s.from === 'owner') balance += applied;
   });
-  return balance;
+  return Math.round(balance * 100) / 100;
 }
 
-function getUnsettledItems() {
-  // Returns activities that have a non-split paidBy and non-zero balance contribution
-  return S.activities.filter(a => {
-    if(a.unit !== 'Rs' || a.amount <= 0 || !a.paidBy || a.paidBy === 'split') return false;
-    if(a.paidBy === 'owner' && a.type !== 'Sale' && pctVal(a.ownerPct, 50) === 100) return false; // pure owner-only costs don't need settlement
-    const ownerAmt = shareAmount(a, 'owner');
-    const partnerAmt = shareAmount(a, 'partner');
-    const balanceAmt = a.paidBy === 'owner' ? partnerAmt : ownerAmt;
-    return balanceAmt > 0;
-  }).sort((a,b) => b.date.localeCompare(a.date)).slice(0, 30);
+function getUnsettledItems(partnerId) {
+  const selectedId = partnerId || (S.partners || [])[0]?.id || '';
+  return afmSettlementItemsForPartner(selectedId).filter(r => r.remainingAmount > 0.005);
 }
+let _settShowAll = false;
+let _settlePartnerId = '';
+function setSettlementPartner(id) { _settlePartnerId = id || ''; _settShowAll = false; renderSettlementPage(); }
+function toggleSettleItems() { _settShowAll = !_settShowAll; renderSettlementPage(); }
 
 function renderSettlementPage() {
-  const balance = calcPartnerBalance();
+  if(_settlePartnerId && !(S.partners||[]).some(p => String(p.id) === String(_settlePartnerId))) _settlePartnerId = '';
+  if(!_settlePartnerId) _settlePartnerId = afmPrimaryPartnerId();
+  const selectedPartnerId = _settlePartnerId;
+  const balance = calcPartnerBalance(selectedPartnerId || undefined);
   const absBalance = Math.abs(balance);
-  const partnerName = (S.partners[0]?.name) || 'Partner';
+  const partnerName = (S.partners||[]).find(p => String(p.id) === String(selectedPartnerId))?.name || 'Partner';
+  const partnerSelect = (S.partners||[]).length > 1
+    ? `<label style="display:flex;align-items:center;gap:8px;margin:10px 0 0;color:#fff;font-size:12px">Partner <select class="fsel" style="max-width:220px" onchange="setSettlementPartner(this.value)">${S.partners.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(selectedPartnerId)?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>` : '';
 
   // Balance card
   const balCard = document.getElementById('settlement-balance-card');
   if(balCard) {
     if(absBalance < 1) {
       balCard.style.background = 'linear-gradient(135deg,#1a3a1a,#2d5a27)';
-      balCard.innerHTML = `<div style="color:#fff;font-size:13px;opacity:.7">Net Balance</div><div style="color:#fff;font-size:26px;font-weight:700;margin-top:4px">✅ Settled</div><div style="color:rgba(255,255,255,.6);font-size:12px;margin-top:2px">No outstanding balance between you and ${esc(partnerName)}</div>`;
+      balCard.innerHTML = `<div style="color:#fff;font-size:13px;opacity:.7">Net Balance · ${esc(partnerName)}</div><div style="color:#fff;font-size:26px;font-weight:700;margin-top:4px">✅ Settled</div><div style="color:rgba(255,255,255,.6);font-size:12px;margin-top:2px">No outstanding balance with ${esc(partnerName)}</div>${partnerSelect}`;
     } else if(balance > 0) {
       balCard.style.background = 'linear-gradient(135deg,#1565c0,#1976d2)';
-      balCard.innerHTML = `<div style="color:rgba(255,255,255,.7);font-size:13px">Net Balance</div><div style="color:#fff;font-size:26px;font-weight:700;margin-top:4px">${fmtRs(absBalance)}</div><div style="color:rgba(255,255,255,.8);font-size:13px;margin-top:3px">🤝 ${esc(partnerName)} owes <b>you</b></div>`;
+      balCard.innerHTML = `<div style="color:rgba(255,255,255,.7);font-size:13px">Net Balance · ${esc(partnerName)}</div><div style="color:#fff;font-size:26px;font-weight:700;margin-top:4px">${fmtRs(absBalance)}</div><div style="color:rgba(255,255,255,.8);font-size:13px;margin-top:3px">🤝 ${esc(partnerName)} owes <b>you</b></div>${partnerSelect}`;
     } else {
       balCard.style.background = 'linear-gradient(135deg,#6a1a1a,#b71c1c)';
-      balCard.innerHTML = `<div style="color:rgba(255,255,255,.7);font-size:13px">Net Balance</div><div style="color:#fff;font-size:26px;font-weight:700;margin-top:4px">${fmtRs(absBalance)}</div><div style="color:rgba(255,255,255,.8);font-size:13px;margin-top:3px">🧑 <b>You</b> owe ${esc(partnerName)}</div>`;
+      balCard.innerHTML = `<div style="color:rgba(255,255,255,.7);font-size:13px">Net Balance · ${esc(partnerName)}</div><div style="color:#fff;font-size:26px;font-weight:700;margin-top:4px">${fmtRs(absBalance)}</div><div style="color:rgba(255,255,255,.8);font-size:13px;margin-top:3px">🧑 <b>You</b> owe ${esc(partnerName)}</div>${partnerSelect}`;
     }
   }
 
   // Unsettled items
   const itemsEl = document.getElementById('settlement-items-list');
   if(itemsEl) {
-    const items = getUnsettledItems();
+    const allItems = getUnsettledItems(selectedPartnerId);
+    const items = allItems;
     if(!items.length) {
       itemsEl.innerHTML = '<div style="text-align:center;padding:20px;font-size:13px;color:var(--g4)">No tracked transactions yet.<br>Add "Paid By" when recording expenses.</div>';
     } else {
       itemsEl.innerHTML = items.map(a => {
         const ownerAmt = shareAmount(a, 'owner');
-        const partnerAmt = shareAmount(a, 'partner');
+        const partnerAmt = afmPartnerShareAmount(a, selectedPartnerId);
         let balanceNote = '';
         if(a.type === 'Sale') {
-          if(a.paidBy === 'owner') balanceNote = `<span style="color:var(--rd)">You hold partner's ${fmtRs(partnerAmt)}</span>`;
+           if(a.paidBy === 'owner') balanceNote = `<span style="color:var(--rd)">You hold ${esc(partnerName)}'s ${fmtRs(partnerAmt)}</span>`;
           else balanceNote = `<span style="color:var(--bl)">${esc(partnerName)} holds your ${fmtRs(ownerAmt)}</span>`;
         } else {
-          if(a.paidBy === 'owner') balanceNote = `<span style="color:var(--bl)">${esc(partnerName)} owes you ${fmtRs(partnerAmt)}</span>`;
+          if(a.paidBy === 'owner') balanceNote = `<span style="color:var(--bl)">${esc(a.partnerName)} owes you ${fmtRs(partnerAmt)}</span>`;
           else balanceNote = `<span style="color:var(--rd)">You owe ${esc(partnerName)} ${fmtRs(ownerAmt)}</span>`;
         }
         const badge = a.paidBy === 'owner' ? '<span class="paid-badge paid-you">You paid</span>' : '<span class="paid-badge paid-partner">Partner paid</span>';
-        return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">${esc(a.type)}${badge}</span><span style="font-size:13px;font-weight:700">${fmtRs(a.amount)}</span></div><div style="font-size:11px;color:var(--g4);margin-top:2px">${esc(a.fields.join(', '))} · ${fmtDate(a.date)}</div><div style="font-size:12px;margin-top:5px">${balanceNote}</div></div>`;
+        const settled = a.settledAmount > 0 ? `<div style="font-size:11px;color:var(--gm);margin-top:4px">${a.settlementStatus==='settled'?'✅ Settled':'◐ Partially settled'} · ${fmtRs(a.settledAmount)} applied</div>` : '';
+        return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">${esc(a.type)}${badge}</span><span style="font-size:13px;font-weight:700">Open ${fmtRs(a.remainingAmount)}</span></div><div style="font-size:11px;color:var(--g4);margin-top:2px">${esc((a.fields||[]).join(', '))} · ${fmtDate(a.date)} · ${esc(a.partnerName)}</div><div style="font-size:12px;margin-top:5px">${balanceNote}</div>${settled}</div>`;
       }).join('');
     }
   }
@@ -2058,17 +2789,19 @@ function renderSettlementPage() {
       yieldEl.innerHTML = dists.map(d => {
         const op = pctVal(d.ownerPct, 50);
         const my = d.mainYield || {};
+        const partnerRatio = selectedPartnerId ? afmYieldPartnerRatio(d, selectedPartnerId, S) : 1;
+        const selectedPartnerTakes = Math.round((Number(my.partnerTakes)||0) * partnerRatio * 100) / 100;
         let balImpact = 0;
         let balLine = '';
         if(d.offsetBalance && my.total > 0 && my.agreedPrice > 0 && !my.priceDisputed) {
           const pEnt = my.total * (100-op)/100;
           const pExcess = (my.partnerTakes||0) - pEnt;
-          balImpact += Math.round(pExcess * my.agreedPrice);
+          balImpact += Math.round(pExcess * my.agreedPrice * partnerRatio);
         }
         (d.byproducts||[]).forEach(bp => {
           if(d.offsetBalance && bp.total > 0 && bp.agreedPrice > 0 && !bp.priceDisputed) {
             const pEnt = bp.total*(100-op)/100;
-            balImpact += Math.round(((bp.partnerTakes||0)-pEnt)*bp.agreedPrice);
+            balImpact += Math.round(((bp.partnerTakes||0)-pEnt)*bp.agreedPrice*partnerRatio);
           }
         });
         if(d.offsetBalance && balImpact !== 0) {
@@ -2081,8 +2814,8 @@ function renderSettlementPage() {
           balLine = `<div style="font-size:12px;color:#856404;margin-top:4px">⚠️ Price disputed — not in balance calculation</div>`;
         }
         const bpLine = (d.byproducts||[]).length > 0
-          ? `<div style="font-size:11px;color:var(--g4);margin-top:2px">By-products: ${d.byproducts.map(bp=>`${esc(bp.name)} ${bp.ownerTakes||0}+${bp.partnerTakes||0} ${esc(bp.unit||'')}`).join(', ')}</div>` : '';
-        return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">🌾 ${esc(d.crop||'Harvest')} · ${esc((d.fields||[]).join(', '))}</span><button onclick="deleteHarvestDist('${d.id}')" style="background:none;border:none;color:var(--rd);font-size:16px;cursor:pointer;padding:2px">🗑</button></div><div style="font-size:11px;color:var(--g4);margin-top:2px">${fmtDate(d.date)} · Total: ${my.total||0} ${esc(my.unit||'Maund')}</div><div style="font-size:12px;margin-top:4px">You took <b>${my.ownerTakes||0}</b> · ${esc(partnerName)} took <b>${my.partnerTakes||0}</b>${my.agreedPrice?` · Rate: ${fmtRs(my.agreedPrice)}/${esc(my.unit||'Mnd')}`:''}${my.priceDisputed?' <span style="color:#856404">(disputed)</span>':''}</div>${bpLine}${balLine}${d.notes?`<div style="font-size:11px;color:var(--g4);margin-top:3px">${esc(d.notes)}</div>`:''}</div>`;
+          ? `<div style="font-size:11px;color:var(--g4);margin-top:2px">By-products: ${d.byproducts.map(bp=>`${esc(bp.name)} ${bp.ownerTakes||0}+${Math.round((Number(bp.partnerTakes)||0)*partnerRatio*100)/100} ${esc(bp.unit||'')}`).join(', ')}</div>` : '';
+        return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">🌾 ${esc(d.crop||'Harvest')} · ${esc((d.fields||[]).join(', '))}</span><button onclick="deleteHarvestDist('${d.id}')" style="background:none;border:none;color:var(--rd);font-size:16px;cursor:pointer;padding:2px">🗑</button></div><div style="font-size:11px;color:var(--g4);margin-top:2px">${fmtDate(d.date)} · Total: ${my.total||0} ${esc(my.unit||'Maund')}</div><div style="font-size:12px;margin-top:4px">You took <b>${my.ownerTakes||0}</b> · ${esc(partnerName)} took <b>${selectedPartnerTakes}</b>${my.agreedPrice?` · Rate: ${fmtRs(my.agreedPrice)}/${esc(my.unit||'Mnd')}`:''}${my.priceDisputed?' <span style="color:#856404">(disputed)</span>':''}</div>${bpLine}${balLine}${d.notes?`<div style="font-size:11px;color:var(--g4);margin-top:3px">${esc(d.notes)}</div>`:''}</div>`;
       }).join('');
     }
   }
@@ -2095,8 +2828,11 @@ function renderSettlementPage() {
       paymentsEl.innerHTML = '<div style="text-align:center;padding:12px;font-size:13px;color:var(--g4)">No settlement payments recorded.</div>';
     } else {
       paymentsEl.innerHTML = pays.map(s => {
-        const fromLabel = s.from === 'owner' ? 'You → Partner' : `${esc(partnerName)} → You`;
-        return `<div class="sett-pay-card"><div><div style="font-size:13px;font-weight:600">${fromLabel} · ${fmtRs(s.amount)}</div><div style="font-size:11px;color:var(--g4)">${fmtDate(s.date)}${s.note?' · '+esc(s.note):''}</div></div><button onclick="deleteSettlement('${s.id}')" style="background:none;border:none;color:var(--rd);font-size:18px;cursor:pointer;padding:4px">🗑</button></div>`;
+        const paymentPartner = afmSettlementPartnerLabel(s);
+        const fromLabel = s.from === 'owner' ? `You → ${esc(paymentPartner)}` : `${esc(paymentPartner)} → You`;
+        const allocations = (s.allocations || []).filter(a => Number(a.amount) > 0);
+        const detail = `${allocations.length} item${allocations.length===1?'':'s'} allocated${Number(s.unallocatedAmount)>0?` · ${fmtRs(s.unallocatedAmount)} unallocated`:''}`;
+        return `<div class="sett-pay-card"><div><div style="font-size:13px;font-weight:600">${fromLabel} · ${fmtRs(s.amount)}</div><div style="font-size:11px;color:var(--g4)">${fmtDate(s.date)} · ${detail}${s.note?' · '+esc(s.note):''}</div></div><button onclick="deleteSettlement('${s.id}')" style="background:none;border:none;color:var(--rd);font-size:18px;cursor:pointer;padding:4px">🗑</button></div>`;
       }).join('');
     }
   }
@@ -2106,8 +2842,10 @@ let _editSettId = null;
 function openSettlementModal(id) {
   _editSettId = id || null;
   const s = id ? (S.settlements||[]).find(x=>x.id===id) : null;
-  const balance = calcPartnerBalance();
-  const partnerName = (S.partners[0]?.name) || 'Partner';
+  const partnerId = s ? (s.partnerId || '') : (_settlePartnerId || afmPrimaryPartnerId());
+  const balance = calcPartnerBalance(partnerId || undefined);
+  const defaultFrom = balance < 0 ? 'owner' : 'partner';
+  const partnerName = (S.partners||[]).find(p => String(p.id) === String(partnerId))?.name || 'Partner';
   const balanceStr = balance > 0
     ? `${esc(partnerName)} owes you ${fmtRs(Math.abs(balance))}`
     : balance < 0
@@ -2118,37 +2856,62 @@ function openSettlementModal(id) {
     <div style="background:var(--bll);border-radius:8px;padding:9px 12px;margin-bottom:12px;font-size:13px;color:var(--bl)">
       Current balance: <b>${balanceStr}</b>
     </div>
+    <div class="fg"><label class="fl">Partner account</label><select class="fsel" id="sett-partner" onchange="updateSettlementAllocationPreview()">${(S.partners||[]).length>1?`<option value="" ${partnerId?'':'selected'} disabled>Choose the partner this payment belongs to</option>`:''}${(S.partners||[]).map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(partnerId)?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div>
     <div class="fg"><label class="fl">Who paid?</label>
-      <select class="fsel" id="sett-from">
-        <option value="partner" ${(s?.from||'partner')==='partner'?'selected':''}>🤝 ${esc(partnerName)} paid you</option>
-        <option value="owner" ${s?.from==='owner'?'selected':''}>🧑 You paid ${esc(partnerName)}</option>
+      <select class="fsel" id="sett-from" onchange="updateSettlementAllocationPreview()">
+        <option value="partner" ${(s?.from||defaultFrom)==='partner'?'selected':''}>🤝 ${esc(partnerName)} paid you</option>
+        <option value="owner" ${(s?.from||defaultFrom)==='owner'?'selected':''}>🧑 You paid ${esc(partnerName)}</option>
       </select>
     </div>
     <div class="frow">
-      <div class="fg"><label class="fl">Amount (Rs)</label><input class="fi" type="number" id="sett-amount" value="${s?.amount||''}" placeholder="${Math.abs(balance)||'0'}"></div>
+      <div class="fg"><label class="fl">Amount (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" id="sett-amount" value="${s?.amount||''}" placeholder="${Math.abs(balance)||'0'}" oninput="updateSettlementAllocationPreview()"></div>
       <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="sett-date" value="${s?.date||todayStr()}"></div>
     </div>
+    <div id="sett-allocation-preview" style="background:var(--g1);border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:12px;color:var(--g7)"></div>
     <div class="fg"><label class="fl">Note</label><input class="fi" id="sett-note" value="${esc(s?.note||'')}" placeholder="Cash / Transfer / Partial..."></div>
     <button class="btn-p mt8" onclick="saveSettlement()">💾 ${id?'Update':'Save Payment'}</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
+  updateSettlementAllocationPreview();
+}
+
+function updateSettlementAllocationPreview() {
+  const el = document.getElementById('sett-allocation-preview');
+  if(!el) return;
+  const partnerSelect = document.getElementById('sett-partner');
+  const partnerId = partnerSelect ? partnerSelect.value : (_settlePartnerId || afmPrimaryPartnerId());
+  if(!partnerId && (S.partners||[]).length > 1) { el.textContent = 'Choose which partner this payment belongs to before allocating it.'; return; }
+  const from = document.getElementById('sett-from')?.value || 'partner';
+  const amount = Math.max(0, Number(document.getElementById('sett-amount')?.value) || 0);
+  const open = afmSettlementItemsForPartner(partnerId, _editSettId).filter(r => r.settlementFrom === from && r.remainingAmount > 0.005);
+  const plan = afmPlanSettlementAllocations(partnerId, from, amount, _editSettId);
+  const allocated = plan.allocations.reduce((sum, a) => sum + a.amount, 0);
+  el.textContent = `${open.length} open item(s). This payment will apply ${fmtRs(allocated)} from oldest first${plan.unallocatedAmount ? `; ${fmtRs(plan.unallocatedAmount)} will remain unallocated` : ''}. Partial payments are supported.`;
 }
 
 function saveSettlement() {
-  const amount = parseFloat(document.getElementById('sett-amount').value)||0;
-  if(!amount) { toast('⚠️ Enter amount'); return; }
+  const amount = afmValidAmount(document.getElementById('sett-amount').value);
+  if(!amount) { toast('⚠️ Enter an amount above zero'); return; }
+  const selectedPartner = document.getElementById('sett-partner')?.value || '';
+  const partnerId = selectedPartner || ((S.partners||[]).length === 1 ? afmPrimaryPartnerId() : '');
+  if(!partnerId && (S.partners||[]).length > 1) { toast('⚠️ Choose the partner for this payment'); return; }
+  const from = document.getElementById('sett-from').value;
+  const planned = afmPlanSettlementAllocations(partnerId, from, amount, _editSettId);
   const rec = {
     id: _editSettId || uid(),
-    from: document.getElementById('sett-from').value,
+    partnerId,
+    from,
     amount,
     date: document.getElementById('sett-date').value || todayStr(),
-    note: document.getElementById('sett-note').value.trim()
+    note: document.getElementById('sett-note').value.trim(),
+    allocations: planned.allocations,
+    unallocatedAmount: planned.unallocatedAmount,
   };
   if(!S.settlements) S.settlements = [];
   if(_editSettId) S.settlements = S.settlements.map(x=>x.id===_editSettId?rec:x);
   else S.settlements.push(rec);
   save(); closeGenericModal(); renderSettlementPage(); renderDash();
-  toast('✅ Settlement recorded'); _editSettId = null;
+  toast(`✅ Payment recorded · ${planned.allocations.length} item(s) allocated`); _editSettId = null;
 }
 
 function deleteSettlement(id) {
@@ -2164,17 +2927,17 @@ let _hdBpCount = 0;
 
 function openHarvestDistModal() {
   _hdBpCount = 0;
-  const partnerName = (S.partners[0]?.name)||'Partner';
+  const partnerName = afmPartnerLabel();
   const today = todayStr();
-  const cropOpts = S.crops.map(c=>`<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
-  const fieldOpts = S.fields.map(f=>`<option value="${esc(f.name)}">${esc(f.name)}</option>`).join('');
+  const cropOpts = S.crops.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  const fieldOpts = S.fields.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
   document.getElementById('generic-modal-title').textContent = '🌾 Log Yield Distribution';
   document.getElementById('generic-modal-body').innerHTML = `
     <div class="frow">
-      <div class="fg"><label class="fl">Crop</label><select class="fsel" id="hd-crop">${cropOpts}</select></div>
+      <div class="fg"><label class="fl">Crop</label><select class="fsel" id="hd-crop" onchange="hdCalcShares()">${cropOpts}</select></div>
       <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="hd-date" value="${today}"></div>
     </div>
-    <div class="fg"><label class="fl">Field(s)</label><select class="fsel" id="hd-fields" multiple style="height:72px">${fieldOpts}</select></div>
+    <div class="fg"><label class="fl">Field(s)</label><select class="fsel" id="hd-fields" multiple style="height:72px" onchange="hdCalcShares()">${fieldOpts}</select></div>
     <button class="btn-s" style="width:100%;margin:0 0 6px" onclick="hdPrefillFromRegister()">⬇ Fill from Harvest Register</button>
     <div style="background:var(--gp);border-radius:9px;padding:12px;margin:10px 0 4px">
       <div style="font-weight:700;font-size:13px;color:var(--gm);margin-bottom:8px">📦 Main Yield</div>
@@ -2215,7 +2978,14 @@ function hdCalcShares() {
   const price = parseFloat(document.getElementById('hd-price')?.value)||0;
   const disputed = document.getElementById('hd-disputed')?.checked;
   const unit = document.getElementById('hd-unit')?.value||'Maund';
-  const partnerName = (S.partners[0]?.name)||'Partner';
+  const partnerName = afmPartnerLabel();
+  const fieldIds = [...(document.getElementById('hd-fields')?.selectedOptions || [])].map(o => o.value);
+  const fields = fieldIds.map(id => S.fields.find(f => String(f.id) === String(id))?.name).filter(Boolean);
+  const cropId = document.getElementById('hd-crop')?.value || '';
+  const crop = S.crops.find(c => String(c.id) === String(cropId))?.name || '';
+  const date = document.getElementById('hd-date')?.value || todayStr();
+  const cycle = findCycleForActivity({fieldIds, fields, cropId, crop, date});
+  const ownerPct = arrangementOwnerPct(cycle?.id, fields, crop, date);
   const infoEl = document.getElementById('hd-share-info');
   const prevEl = document.getElementById('hd-balance-preview');
   if(infoEl && total > 0) {
@@ -2224,7 +2994,7 @@ function hdCalcShares() {
     infoEl.textContent = diff === 0 ? '✅ Accounts for full yield' : diff > 0 ? `⚠️ ${diff} ${unit} unaccounted` : `⚠️ ${Math.abs(diff)} ${unit} over-allocated`;
   }
   if(prevEl && price > 0 && total > 0 && !disputed) {
-    const pEnt = total * 0.5;
+    const pEnt = total * (100-ownerPct) / 100;
     const pExcess = partnerT - pEnt;
     const impact = Math.round(pExcess * price);
     prevEl.style.display = 'block';
@@ -2244,7 +3014,7 @@ function hdCalcShares() {
 function hdAddByproduct() {
   _hdBpCount++;
   const i = _hdBpCount;
-  const partnerName = (S.partners[0]?.name)||'Partner';
+  const partnerName = afmPartnerLabel();
   const div = document.createElement('div');
   div.id = `hd-bp-${i}`;
   div.style.cssText = 'background:var(--g1);border-radius:9px;padding:10px;margin-bottom:8px;position:relative';
@@ -2269,7 +3039,12 @@ function hdAddByproduct() {
 function saveHarvestDist() {
   const total = parseFloat(document.getElementById('hd-total').value)||0;
   if(!total) { toast('⚠️ Enter total yield'); return; }
-  const fields = Array.from(document.getElementById('hd-fields').selectedOptions).map(o=>o.value);
+  const fieldIds = Array.from(document.getElementById('hd-fields').selectedOptions).map(o=>o.value);
+  const fields = fieldIds.map(id => S.fields.find(f => String(f.id) === String(id))?.name).filter(Boolean);
+  const cropId = document.getElementById('hd-crop').value || '';
+  const crop = S.crops.find(c => String(c.id) === String(cropId))?.name || '';
+  const date = document.getElementById('hd-date').value||todayStr();
+  const cycle = findCycleForActivity({fieldIds, fields, cropId, crop, date});
   // Collect byproducts
   const byproducts = [];
   for(let i=1; i<=_hdBpCount; i++) {
@@ -2288,10 +3063,13 @@ function saveHarvestDist() {
   }
   const rec = {
     id: uid(),
-    date: document.getElementById('hd-date').value||todayStr(),
-    crop: document.getElementById('hd-crop').value,
+    date,
+    cropId,
+    crop,
+    fieldIds,
     fields,
-    ownerPct: 50,
+    cycleId:cycle?.id || '',
+    ownerPct: arrangementOwnerPct(cycle?.id, fields, crop, date),
     mainYield: {
       total,
       unit: document.getElementById('hd-unit').value,
@@ -2449,7 +3227,7 @@ function renderHarvestRegister() {
       <div class="hr-stat"><div class="hr-stat-val">${Math.round(totalKg/40*10)/10}</div><div class="hr-stat-lbl">Maund</div></div>
       <div class="hr-stat"><div class="hr-stat-val">${totalSacs||0}</div><div class="hr-stat-lbl">Sacks</div></div>
       <div class="hr-stat ${openMoves?'hr-warn':''}"><div class="hr-stat-val">${openMoves}</div><div class="hr-stat-lbl">Open</div></div>
-      <div class="hr-stat"><div class="hr-stat-val">${fmtRs(labor).replace('Rs ','')}</div><div class="hr-stat-lbl">Labor Rs</div></div>`;
+      <div class="hr-stat"><div class="hr-stat-val">${fmtRs(labor).replace(afmCurrencyLabel()+' ','')}</div><div class="hr-stat-lbl">Labor Rs</div></div>`;
   }
 
   if(!logs.length) {
@@ -2612,7 +3390,7 @@ function saveHarvestLog() {
       fields: rec.fields,
       crop: rec.crop,
       amount: Math.round(laborCost),
-      unit: 'Rs',
+      unit: 'money', isMoney: true,
       date: rec.date,
       note: harvestLedgerNote(rec),
       ownerPct: 50,
@@ -3040,7 +3818,7 @@ function renderHarvestLedger() {
   const partnerM = rows.reduce((s, a) => s + mnd(a) * pctVal(a.partnerPct, 100 - pctVal(a.ownerPct, 50)) / 100, 0);
   const byCrop = {};
   rows.forEach(a => { const k = a.crop || '(no crop)'; byCrop[k] = (byCrop[k] || 0) + mnd(a); });
-  const partnerName = esc((S.partners && S.partners[0]?.name) || 'Partner');
+  const partnerName = esc(afmPartnerLabel());
   const dists = (S.harvestDist || []).length;
   if(sumEl) sumEl.innerHTML = `
     <div class="hr-summary" style="padding:0 0 8px">
@@ -3193,9 +3971,9 @@ function upsertCottonPaymentActivity(payment) {
     crop: defaultCottonCrop(),
     cycleId,
     amount: Math.round(payment.amount || 0),
-    unit: 'Rs',
+    unit: 'money', isMoney: true,
     date: payment.date || todayStr(),
-    note: `Cotton picker payment - ${payment.picker} - ${round1(payment.totalKg)} kg${payment.rateKg ? ' @ Rs ' + payment.rateKg + '/kg' : ''}`,
+    note: `Cotton picker payment - ${payment.picker} - ${round1(payment.totalKg)} kg${payment.rateKg ? ' @ ' + afmCurrencyLabel() + ' ' + payment.rateKg + '/kg' : ''}`,
     ownerPct: 50,
     partnerPct: 50,
     laborPartnerOnly: false,
@@ -3351,7 +4129,7 @@ function renderCottonRegister() {
         <div><div style="font-size:14px;font-weight:800;color:#856404">${esc(p.picker)} paid ${fmtRs(p.amount || 0)}</div><div style="font-size:11px;color:var(--g4);margin-top:2px">${fmtDate(p.date)} - ${fmtDate(p.fromDate)} to ${fmtDate(p.toDate)}</div></div>
         <span class="hr-badge hr-badge-paid">Paid</span>
       </div>
-      <div style="font-size:12px;color:var(--g7);margin-top:6px">${round1(p.totalKg)} kg${p.rateKg ? ' @ Rs ' + p.rateKg + '/kg' : ' mixed rates'} - ${(p.records || []).length} entries</div>
+      <div style="font-size:12px;color:var(--g7);margin-top:6px">${round1(p.totalKg)} kg${p.rateKg ? ' @ ' + esc(afmCurrencyLabel()) + ' ' + p.rateKg + '/kg' : ' mixed rates'} - ${(p.records || []).length} entries</div>
       ${p.note ? `<div style="font-size:11px;color:var(--g4);margin-top:4px">${esc(p.note)}</div>` : ''}
       <div style="display:flex;gap:6px;margin-top:8px"><button class="del-btn" onclick="deleteCottonPickerPayment('${p.id}')">Delete Payment</button></div>
     </div>`).join('');
@@ -3364,7 +4142,7 @@ function renderCottonRegister() {
       </div>
       <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px">
         <span class="hr-badge hr-badge-kg">${round1(kgToMaund(l.weightKg))} mnd</span>
-        <span class="hr-badge hr-badge-cost">Rs ${Number(l.rateKg || 0)}/kg</span>
+        <span class="hr-badge hr-badge-cost">${esc(afmCurrencyLabel())} ${Number(l.rateKg || 0)}/kg</span>
         ${l.ledgerActivityId ? '<span class="hr-badge hr-badge-ledger">Yield ledger</span>' : ''}
       </div>
       ${l.note ? `<div style="font-size:11px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
@@ -3734,7 +4512,7 @@ copyHarvestRegisterSummary = function() {
   });
   text += `\nCotton: ${cotton.length} entries | ${Math.round(cottonKg)} kg | ${round1(kgToMaund(cottonKg))} mnd\n`;
   cotton.slice(0, 30).forEach(l => {
-    text += `${fmtDate(l.date)} | ${l.picker} | ${(l.fields || []).join(', ')} | ${round1(l.weightKg)} kg | Rs ${l.rateKg || 0}/kg | ${l.paid ? 'paid' : 'unpaid'}\n`;
+    text += `${fmtDate(l.date)} | ${l.picker} | ${(l.fields || []).join(', ')} | ${round1(l.weightKg)} kg | ${afmCurrencyLabel()} ${l.rateKg || 0}/kg | ${l.paid ? 'paid' : 'unpaid'}\n`;
   });
   if(!sacLogs.length && !cotton.length) {
     _legacyHarvestRegisterSummary();
@@ -3771,7 +4549,7 @@ function harvestReportLines() {
   const sacKg = sacs.reduce((s,l) => s + (Number(l.weightKg) || 0), 0);
   const cottonKg = cotton.reduce((s,l) => s + (Number(l.weightKg) || 0), 0);
   const lines = [
-    'ADIL FARM MANAGER - HARVEST REGISTER',
+    'VILLICUS - HARVEST REGISTER',
     `Exported ${todayStr()} | ${S.season || ''}`,
     '',
     `Sac total: ${sacs.length} sacs | ${Math.round(sacKg)} kg | ${round1(kgToMaund(sacKg))} maund`,
@@ -3782,7 +4560,7 @@ function harvestReportLines() {
   if(sacs.length) sacs.forEach(l => lines.push(`${l.date} | ${l.seq} | ${round1(l.weightKg)} kg | ${roundMaund(l.weightKg)} mnd | ${(l.fields || []).join(', ')} | ${l.crop || ''} | ${l.allocation || 'Unassigned'} | ${l.receiver || l.destination || ''}`));
   else lines.push('No sac records in current filter.');
   lines.push('', 'COTTON PICKING LOG');
-  if(cotton.length) cotton.forEach(l => lines.push(`${l.date} | ${l.picker || 'Picker'} | ${round1(l.weightKg)} kg | ${roundMaund(l.weightKg)} mnd | ${(l.fields || []).join(', ')} | Rs ${l.rateKg || 0}/kg | ${l.paid ? 'Paid' : 'Unpaid'}`));
+  if(cotton.length) cotton.forEach(l => lines.push(`${l.date} | ${l.picker || 'Picker'} | ${round1(l.weightKg)} kg | ${roundMaund(l.weightKg)} mnd | ${(l.fields || []).join(', ')} | ${afmCurrencyLabel()} ${l.rateKg || 0}/kg | ${l.paid ? 'Paid' : 'Unpaid'}`));
   else lines.push('No cotton records in current filter.');
   if(pays.length) {
     lines.push('', 'COTTON PICKER PAYMENTS');
@@ -3809,7 +4587,7 @@ function exportHarvestRegisterJPEGFallback() {
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = '#1b5e20';
     ctx.font = 'bold 30px Arial, sans-serif';
-    ctx.fillText((typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get('farmName'):'Farm Manager')+' - Harvest Register', 40, 44);
+    ctx.fillText((typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get('farmName'):'Villicus')+' - Harvest Register', 40, 44);
     ctx.font = '18px Arial, sans-serif';
     ctx.fillStyle = '#374151';
     let y = 84;
@@ -3934,7 +4712,7 @@ function exportHarvestRegisterPDFFallback() {
     const chunks = [];
     const pageLines = 52;
     for(let i = 0; i < lines.length; i += pageLines) chunks.push(lines.slice(i, i + pageLines));
-    if(!chunks.length) chunks.push(['ADIL FARM MANAGER - HARVEST REGISTER', 'No records.']);
+    if(!chunks.length) chunks.push(['VILLICUS - HARVEST REGISTER', 'No records.']);
     const objects = [];
     const addObj = body => { objects.push(body); return objects.length; };
     addObj(''); // catalog placeholder, id 1
@@ -3983,7 +4761,7 @@ function exportHarvestRegisterPDF() {
   const doc = new jsPDF();
   let y = 14;
   doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.setTextColor(27,94,32);
-  doc.text((typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get('farmName'):'Farm Manager')+' - Harvest Register', 10, y);
+  doc.text((typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get('farmName'):'Villicus')+' - Harvest Register', 10, y);
   y += 7;
   doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(90,90,90);
   doc.text(`Exported ${todayStr()} - ${S.season || ''}`, 10, y);
@@ -4116,7 +4894,7 @@ function filterLedger(el, type) {
 function editAct(id) {
   const a = S.activities.find(x => x.id===id);
   if(!a) return;
-  const cropOpts = S.crops.map(c=>`<option ${a.crop===c.name?'selected':''}>${esc(c.name)}</option>`).join('');
+  const cropOpts = S.crops.map(c=>`<option value="${esc(c.id)}" ${String(a.cropId||'')===String(c.id)||(!a.cropId&&a.crop===c.name)?'selected':''}>${esc(c.name)}</option>`).join('');
   const actTypes = LEDGER_ACT_TYPES;
   const typeOpts = actTypes.map(t=>`<option ${a.type===t?'selected':''}>${t}</option>`).join('');
   const linkedCycle = findCycleForActivity(a);
@@ -4124,7 +4902,7 @@ function editAct(id) {
   const wxOn = !!(a.weatherTrigger || a.weatherActionType || a.weatherConditions || a.weatherOutcome || a.type === 'Weather Action');
   const wxTriggerOpts = WX_TRIGGERS.map(t=>`<option ${a.weatherTrigger===t?'selected':''}>${esc(t)}</option>`).join('');
   const wxActionOpts = WX_ACTION_TYPES.map(t=>`<option ${a.weatherActionType===t?'selected':''}>${esc(t)}</option>`).join('');
-  const fieldChecks = S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" class="ea-fchk" value="${esc(f.name)}" ${a.fields.includes(f.name)?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:14px">${esc(f.name)} <span style="color:var(--g4);font-size:11px">${esc(f.location)} · ${f.acres}ac</span></span></label>`).join('');
+  const fieldChecks = S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" class="ea-fchk" value="${esc(f.id)}" ${(a.fieldIds||[]).some(id=>String(id)===String(f.id))||(!(a.fieldIds||[]).length&&(a.fields||[]).includes(f.name))?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:14px">${esc(f.name)} <span style="color:var(--g4);font-size:11px">${esc(f.location)} · ${f.acres}ac</span></span></label>`).join('');
   const isH = a.unit==='Maund';
   editActivityAttachmentDraft = attachmentList(a).map(att => ({...att}));
   document.getElementById('generic-modal-title').textContent = 'Edit Activity';
@@ -4134,7 +4912,7 @@ function editAct(id) {
     <div class="fg"><label class="fl">Crop</label><select class="fsel" id="ea-crop">${cropOpts}</select></div>
     <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="ea-cycle">${cycleOpts}</select><div style="font-size:10px;color:var(--g4);margin-top:3px">Leave Auto to link by crop, fields and date.</div></div>
     <div class="fg"><label class="fl">${isH?'Amount (Maund)':'Amount (Rs)'}</label><input class="fi" type="number" id="ea-amount" value="${a.amount}" placeholder="0"></div>
-    <div class="fg"><label class="fl">Unit</label><select class="fsel" id="ea-unit"><option ${a.unit==='Rs'?'selected':''}>Rs</option><option ${a.unit==='Maund'?'selected':''}>Maund</option></select></div>
+    <div class="fg"><label class="fl">Unit</label><select class="fsel" id="ea-unit"><option value="money" ${afmIsMoneyActivity(a)?'selected':''}>${esc(afmCurrencyLabel())}</option><option value="Maund" ${a.unit==='Maund'?'selected':''}>Maund</option></select></div>
     <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="ea-date" value="${a.date}"></div>
     <div class="fg"><label class="fl">Note</label><input class="fi" id="ea-note" value="${esc(a.note||'')}" placeholder="optional"></div>
     <div class="attachment-box">
@@ -4152,7 +4930,7 @@ function editAct(id) {
     </div>
     <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:pointer"><input type="checkbox" id="ea-lp" ${a.laborPartnerOnly?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:13px;color:#880e4f">Partner Labor (deduct from partner share only)</span></label>
     <label style="display:flex;align-items:center;gap:8px;margin-bottom:12px;cursor:pointer"><input type="checkbox" id="ea-lo" ${a.laborOwnerOnly?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:13px;color:var(--gm)">Owner Labor (deduct from owner share only)</span></label>
-    ${!isH ? `<div class="fg"><label class="fl">${a.type==='Sale'?'Received By':'Paid By'}</label><div class="pb-row"><button class="pb-btn ${(a.paidBy||'owner')==='owner'?'selected':''}" data-val="owner" onclick="eaPaidBy(this,'owner')">🧑 You</button><button class="pb-btn ${a.paidBy==='partner'?'selected':''}" data-val="partner" onclick="eaPaidBy(this,'partner')">🤝 Partner</button><button class="pb-btn ${a.paidBy==='split'?'selected':''}" data-val="split" onclick="eaPaidBy(this,'split')">⚖️ Split</button></div></div>` : ''}
+    ${!isH ? `<div class="fg"><label class="fl">${a.type==='Sale'?'Received By':'Paid By'}</label><div class="pb-row"><button class="pb-btn ${(a.paidBy||'owner')==='owner'?'selected':''}" data-val="owner" onclick="eaPaidBy(this,'owner')">🧑 You</button><button class="pb-btn ${a.paidBy==='partner'?'selected':''}" data-val="partner" onclick="eaPaidBy(this,'partner')">🤝 Partner</button><button class="pb-btn ${a.paidBy==='split'?'selected':''}" data-val="split" onclick="eaPaidBy(this,'split')">⚖️ Split</button></div>${(S.partners||[]).length>1?`<select class="fsel" style="margin-top:8px" id="ea-paid-partner"><option value="">Select partner</option>${S.partners.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(a.paidByPartnerId||a.partnerId||afmPrimaryPartnerId())?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`:''}</div>` : ''}
     <div style="background:var(--bll);border-radius:9px;padding:10px 12px;margin:8px 0 12px">
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--bl);font-weight:700">
         <input type="checkbox" id="ea-wx-enabled" ${wxOn?'checked':''} onchange="toggleEditWeatherFields()" style="width:18px;height:18px;accent-color:var(--bl)"> Track in weather action log
@@ -4186,29 +4964,38 @@ function toggleEditWeatherFields() {
 function saveEditAct(id) {
   const prev = S.activities.find(a => a.id === id) || {};
   if(REGISTER_MANAGED_SOURCES.includes(prev.source)) { toast(`This entry is generated by ${managedWhere(prev.source)}. Change it there so both stay in sync.`); return; }
-  const fields = [...document.querySelectorAll('.ea-fchk:checked')].map(x=>x.value);
+  const fieldIds = [...document.querySelectorAll('.ea-fchk:checked')].map(x=>x.value);
+  const fields = fieldIds.map(fieldId => S.fields.find(f=>String(f.id)===String(fieldId))?.name).filter(Boolean);
   if(!fields.length) { toast('⚠️ Select at least one field'); return; }
   const isLP = document.getElementById('ea-lp').checked;
   const isLO = document.getElementById('ea-lo')?.checked || false;
-  const op = parseFloat(document.getElementById('ea-owner').value)||0;
+  const op = afmClampPct(document.getElementById('ea-owner').value, 50);
   const pp = 100-op;
+  const _eaUnit = document.getElementById('ea-unit').value;
+  const _eaAmt = parseFloat(document.getElementById('ea-amount').value);
+  if(!Number.isFinite(_eaAmt) || _eaAmt < 0) { toast('⚠️ Enter a valid amount (not negative)'); return; }
+  if(_eaAmt === 0 && !['Irrigation','Weather Action'].includes(document.getElementById('ea-type').value)) { toast('⚠️ Enter amount'); return; }
   const wxEnabled = document.getElementById('ea-wx-enabled')?.checked || document.getElementById('ea-type').value === 'Weather Action';
   const updated = {
     ...prev,
     id,
     type: document.getElementById('ea-type').value,
     fields,
-    crop: document.getElementById('ea-crop').value,
+    fieldIds,
+    crop: S.crops.find(c=>String(c.id)===String(document.getElementById('ea-crop').value))?.name || '',
+    cropId: document.getElementById('ea-crop').value || '',
     cycleId: document.getElementById('ea-cycle')?.value || '',
-    amount: parseFloat(document.getElementById('ea-amount').value)||0,
-    unit: document.getElementById('ea-unit').value,
+    amount: _eaAmt,
+    unit: _eaUnit,
     date: document.getElementById('ea-date').value||todayStr(),
     note: document.getElementById('ea-note').value.trim(),
     ownerPct: isLO?100:(isLP?0:op),
     partnerPct: isLO?0:(isLP?100:pp),
+    partnerShares: [],
     laborPartnerOnly: isLP,
     laborOwnerOnly: isLO,
     paidBy: document.querySelector('#generic-modal-body .pb-btn.selected')?.dataset.val || 'owner',
+    paidByPartnerId: document.getElementById('ea-paid-partner')?.value || prev.paidByPartnerId || afmPrimaryPartnerId(),
     weatherTrigger: wxEnabled ? (document.getElementById('ea-wx-trigger')?.value || '') : '',
     weatherActionType: wxEnabled ? (document.getElementById('ea-wx-action-type')?.value || '') : '',
     weatherConditions: wxEnabled ? (document.getElementById('ea-wx-conditions')?.value.trim() || '') : '',
@@ -4277,7 +5064,17 @@ function selectPaidBy(el, val) {
   actPaidBy = val;
   document.querySelectorAll('.pb-btn').forEach(b => b.classList.remove('selected'));
   el.classList.add('selected');
+  toggleActivityPayerSelect();
   updateSettlementPreview();
+}
+
+function toggleActivityPayerSelect() {
+  const wrap = document.getElementById('act-partner-payer-wrap');
+  const select = document.getElementById('act-paid-partner');
+  if(!wrap || !select) return;
+  select.innerHTML = (S.partners || []).map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  if(!select.value) select.value = afmPrimaryPartnerId();
+  wrap.classList.toggle('hidden', actPaidBy !== 'partner' || !S.partners?.length);
 }
 
 function updateSettlementPreview() {
@@ -4286,10 +5083,10 @@ function updateSettlementPreview() {
   if(!spEl) return;
   if(!total || actPaidBy === 'split') { spEl.classList.add('hidden'); return; }
   spEl.classList.remove('hidden');
-  const op = parseFloat(document.getElementById('act-owner-pct')?.value)||50;
+  const op = afmClampPct(document.getElementById('act-owner-pct')?.value, 50);
   const ownerAmt = Math.round(total * op/100);
   const partnerAmt = total - ownerAmt;
-  const partnerName = (S.partners[0]?.name)||'Partner';
+  const partnerName = afmPartnerLabel();
   const isSale = actType === 'Sale';
   if(actPaidBy === 'owner') {
     spEl.innerHTML = isSale ? `→ You received all. You owe partner <b>${fmtRs(partnerAmt)}</b>` : `→ ${esc(partnerName)} owes you <b>${fmtRs(partnerAmt)}</b>`;
@@ -4374,6 +5171,7 @@ function openAddActivity(type) {
   document.getElementById('act-wx-fields')?.classList.add('hidden');
   // Reset paid-by buttons
   document.querySelectorAll('.pb-btn').forEach(b => b.classList.toggle('selected', b.dataset.val === 'owner'));
+  toggleActivityPayerSelect();
   document.getElementById('settlement-preview')?.classList.add('hidden');
   // FIX #31: reset share fields to visible default 50, not blank
   const op=document.getElementById('act-owner-pct'); if(op) op.value='50';
@@ -4483,7 +5281,7 @@ function eaSyncSplit(caller) {
 
 function updateSharePreview() {
   const total = parseFloat(document.getElementById('total-cost')?.value)||0;
-  const op = parseFloat(document.getElementById('act-owner-pct')?.value)||50;
+  const op = afmClampPct(document.getElementById('act-owner-pct')?.value, 50);
   const pp = 100-op;
   if(document.getElementById('act-partner-pct')) document.getElementById('act-partner-pct').value = pp;
   const isLP = actType==='Labor (Partner)';
@@ -4501,8 +5299,8 @@ function saveActivity() {
     unit = 'Maund';
     if(!amount) { toast('⚠️ Enter yield in Maund'); return; }
   } else {
-    amount = parseFloat(document.getElementById('total-cost')?.value)||0;
-    unit = 'Rs';
+    amount = Math.max(0, parseFloat(document.getElementById('total-cost')?.value)||0);
+    unit = 'money';
     if(!isIrr && !isWeather && !amount) { toast('⚠️ Enter amount'); return; }
   }
   const _opRaw = parseFloat(document.getElementById('act-owner-pct')?.value);
@@ -4524,6 +5322,7 @@ function saveActivity() {
     laborPartnerOnly: isLP,
     laborOwnerOnly: isLO,
     paidBy: (isH || unit==='Maund') ? undefined : actPaidBy,
+    paidByPartnerId: actPaidBy === 'partner' ? (document.getElementById('act-paid-partner')?.value || afmPrimaryPartnerId()) : '',
     weatherTrigger: wxEnabled ? (document.getElementById('act-wx-trigger')?.value || '') : '',
     weatherActionType: wxEnabled ? (document.getElementById('act-wx-action-type')?.value || '') : '',
     weatherConditions: wxEnabled ? (document.getElementById('act-wx-conditions')?.value.trim() || '') : '',
@@ -4567,7 +5366,7 @@ function saveActivity() {
         crop: document.getElementById('act-crop-select')?.value||'',
         cycleId: newAct.cycleId || '',
         amount: Math.round(amount * harvestPrice),
-        unit: 'Rs',
+        unit: 'money', isMoney: true,
         date: document.getElementById('act-date')?.value || todayStr(),
         note: `${amount} Mnd @ ${fmtRs(harvestPrice)}/Mnd`,
         ownerPct: op, partnerPct: 100-op,
@@ -4860,29 +5659,86 @@ function renderAnalytics() {
 }
 
 function renderFieldBenchmarkChart() {
-  const sorted = [...S.fields].sort((a,b) => b.profitPerAcre-a.profitPerAcre);
+  const sorted = S.fields.filter(f => Number.isFinite(f.profitPerAcre)).sort((a,b) => b.profitPerAcre-a.profitPerAcre);
   const max = sorted[0]?.profitPerAcre||1;
   const html = sorted.map((f,i) => {
     const h = Math.round(f.profitPerAcre/max*90);
     const color = i===sorted.length-1 ? 'var(--rd)' : (i<=1 ? 'var(--gl)' : 'var(--am)');
-    return `<div class="bar-group"><div class="bvx">${Math.round(f.profitPerAcre/1000)}k</div><div class="bar" style="height:${h}px;background:${color}"></div><div class="blx">${f.name.split(' ')[0]}</div></div>`;
+    return `<div class="bar-group"><div class="bvx">${afmFmtK(f.profitPerAcre)}</div><div class="bar" style="height:${h}px;background:${color}"></div><div class="blx">${f.name.split(' ')[0]}</div></div>`;
   }).join('');
   document.getElementById('field-bench-chart').innerHTML = html;
 }
 
 const MANDI_DEFAULT = {'Mung Bean':{price:7500,market:'Multan'},'Wheat':{price:3900,market:'Layyah'},'Cotton':{price:2800,market:'Multan'},'Rice':{price:3200,market:'DG Khan'},'Sunflower':{price:1800,market:'Multan'},'Canola':{price:5500,market:'Multan'}};
 
+function afmMandiProfileKey() {
+  const settings = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
+  return [settings.marketCountry || 'Pakistan', settings.marketRegion || settings.locationName || '', settings.currency || 'PKR', settings.agronomyRegion || 'south-punjab'].join('|').toLowerCase();
+}
+
+function afmMandiOverridesForProfile() {
+  if(!S.mandiOverrides || typeof S.mandiOverrides !== 'object' || Array.isArray(S.mandiOverrides)) S.mandiOverrides = {};
+  if(!S.mandiOverridesByProfile || typeof S.mandiOverridesByProfile !== 'object' || Array.isArray(S.mandiOverridesByProfile)) S.mandiOverridesByProfile = {};
+  S.dataMeta = S.dataMeta || {};
+  const key = afmMandiProfileKey();
+  const previousKey = S.dataMeta.mandiOverrideProfileKey || '';
+  let changed = false;
+  if(previousKey && previousKey !== key && Object.keys(S.mandiOverrides).length) {
+    S.mandiOverridesByProfile[previousKey] = {...S.mandiOverrides};
+    changed = true;
+  } else if(!previousKey && Object.keys(S.mandiOverrides).length && !S.mandiOverridesByProfile[key]) {
+    S.mandiOverridesByProfile[key] = {...S.mandiOverrides};
+    changed = true;
+  }
+  const current = S.mandiOverridesByProfile[key] || {};
+  if(previousKey !== key || JSON.stringify(S.mandiOverrides) !== JSON.stringify(current)) changed = true;
+  S.mandiOverrides = {...current};
+  S.mandiOverridesByProfile[key] = {...current};
+  S.dataMeta.mandiOverrideProfileKey = key;
+  if(changed && typeof save === 'function') save();
+  return S.mandiOverrides;
+}
+
+function afmSetMandiOverride(crop, price) {
+  const value = Number(price);
+  if(!String(crop || '').trim() || !Number.isFinite(value) || value <= 0) return false;
+  const overrides = afmMandiOverridesForProfile();
+  overrides[String(crop)] = value;
+  S.mandiOverridesByProfile[afmMandiProfileKey()] = {...overrides};
+  save();
+  return true;
+}
+
+function afmHasBuiltInMandiPrices() {
+  return afmCurrencyLabel() === 'PKR' && typeof MARKET_INTEL !== 'undefined' && !!MARKET_INTEL.isSouthPunjabMarket?.();
+}
+
 function renderMandiPrices() {
   const el = document.getElementById('mandi-list');
-  el.innerHTML = Object.entries(MANDI_DEFAULT).map(([crop,data]) => {
-    const price = S.mandiOverrides[crop]||data.price;
-    return `<div class="mandi-row"><div><div style="font-size:14px;font-weight:500">${crop}</div><div style="font-size:11px;color:var(--g4)">${data.market}</div></div><div style="display:flex;align-items:center;gap:8px"><div style="text-align:right"><div style="font-size:15px;font-weight:700;color:var(--gm)">${fmtRs(price)}</div><div style="font-size:10px;color:var(--g4)">per Maund</div></div><button class="mandi-edit" onclick="editMandi('${crop}',${price})">Edit</button></div></div>`;
+  if(!el) return;
+  const overrides = afmMandiOverridesForProfile();
+  const showDefaults = afmHasBuiltInMandiPrices();
+  const crops = [...new Set([...(showDefaults ? Object.keys(MANDI_DEFAULT) : []), ...Object.keys(overrides)])];
+  if(!crops.length) {
+    const settings = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
+    const area = settings.marketRegion || settings.locationName || settings.marketCountry || 'your market';
+    el.innerHTML = `<div style="padding:12px;font-size:12px;color:var(--g4);line-height:1.5">No built-in estimates are configured for ${esc(area)}. Add local prices in Settings or use the Market Intelligence page when a regional source is available.</div>`;
+    return;
+  }
+  const settings = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
+  const localMarket = settings.marketRegion || settings.locationName || 'Local market';
+  el.innerHTML = crops.map(crop => {
+    const data = MANDI_DEFAULT[crop] || {};
+    const hasOverride = Object.prototype.hasOwnProperty.call(overrides, crop);
+    const price = hasOverride ? Number(overrides[crop]) : Number(data.price);
+    const market = hasOverride && !showDefaults ? localMarket : (data.market || localMarket);
+    return `<div class="mandi-row"><div><div style="font-size:14px;font-weight:500">${esc(crop)}</div><div style="font-size:11px;color:var(--g4)">${esc(market)}</div></div><div style="display:flex;align-items:center;gap:8px"><div style="text-align:right"><div style="font-size:15px;font-weight:700;color:var(--gm)">${Number.isFinite(price)?fmtRs(price):'—'}</div><div style="font-size:10px;color:var(--g4)">per Maund</div></div><button class="mandi-edit" onclick="editMandi(decodeURIComponent('${argEnc(crop)}'),${Number.isFinite(price)?price:0})">Edit</button></div></div>`;
   }).join('');
 }
 
 function editMandi(crop, cur) {
-  const v = prompt(`Price for ${crop} (Rs/Maund):\nCurrent: ${fmtRs(cur)}`, cur);
-  if(v && !isNaN(v)) { S.mandiOverrides[crop]=parseInt(v); save(); renderMandiPrices(); toast(`${crop} updated`); }
+  const v = prompt(`Price for ${crop} (${afmCurrencyLabel()}/Maund):\nCurrent: ${fmtRs(cur)}`, cur);
+  if(v && afmSetMandiOverride(crop, v)) { renderMandiPrices(); toast(`${crop} updated`); }
 }
 
 // ================================================================
@@ -4891,10 +5747,10 @@ function editMandi(crop, cur) {
 function copyWhatsAppReport() {
   const today = new Date().toLocaleDateString('en-PK',{day:'numeric',month:'long',year:'numeric'});
   const fin = farmFinancialSummary();
-  const partner = S.partners[0];
-  let r = `🌾 *${(typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get('farmName'):'Farm Manager')} — Partner Report*\n`;
+  const partnerName = afmPartnerLabel();
+  let r = `🌾 *${(typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get('farmName'):'Villicus')} — Partner Report*\n`;
   r += `📅 ${today} | ${S.season}\n\n`;
-  r += `👤 Partner: ${partner?.name||'Farm Partner'}\n\n`;
+  r += `👤 Partner: ${partnerName}\n\n`;
   r += `📊 *Settlement Summary*\n━━━━━━━━━━━━━━━━━\n`;
   r += `Partner Produce Share: ${fmtRs(fin.partnerRev)}\n`;
   r += `Less Expense Share: -${fmtRs(fin.partnerExp-fin.pLab)}\n`;
@@ -4904,7 +5760,7 @@ function copyWhatsAppReport() {
   if(active.length) { r += `🌱 *Active Crops:*\n`; active.forEach(c=>{r+=`• ${c.emoji} ${c.crop} — ${c.fields.join('+')} [${STATUS_LABEL[c.status]}]\n`;}); r+='\n'; }
   r += `📝 *Last 5 Activities:*\n`;
   S.activities.slice(0,5).forEach(a=>{r+=`• ${fmtDate(a.date)} — ${a.type} — ${a.fields.join('+')} — ${a.unit==='Maund'?a.amount+' Mnd':fmtRs(a.amount)}\n`;});
-  r += `\n_${(typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get('farmName') : 'Farm Manager')}_`;
+  r += `\n_${(typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get('farmName') : 'Villicus')}_`;
   if(navigator.clipboard?.writeText) navigator.clipboard.writeText(r).then(()=>toast('✅ Copied — paste in WhatsApp')).catch(()=>fbCopy(r));
   else fbCopy(r);
 }
@@ -4927,76 +5783,64 @@ function renderMgmt(section) {
 }
 
 // ================================================================
-// FIELDS PAGE — dynamic render from S.fields
+// MASTER DATA FIELDS — one place to review and manage field records
 // ================================================================
 let _fieldLocFilter = 'all';
 
 function renderFieldsPage(locFilter) {
-  if(locFilter !== undefined) _fieldLocFilter = locFilter;
-  const container = document.getElementById('fields-dynamic-list');
-  if(!container) return;
-
-  const locs = [...new Set(S.fields.map(f=>f.location))];
-  const filtered = _fieldLocFilter==='all' ? S.fields : S.fields.filter(f=>f.location===_fieldLocFilter);
-
-  // Re-render location filter pills
-  const filterEl = document.getElementById('fields-loc-filters');
-  if(filterEl) {
-    filterEl.innerHTML =
-      `<div class="lp ${_fieldLocFilter==='all'?'active':''}" onclick="renderFieldsPage('all')">All</div>`+
-      locs.map(l=>`<div class="lp ${_fieldLocFilter===l?'active':''}" onclick="renderFieldsPage('${l}')">${l}</div>`).join('');
-  }
-
-  // Group by location
-  const byLoc = {};
-  filtered.forEach(f => { if(!byLoc[f.location]) byLoc[f.location]=[]; byLoc[f.location].push(f); });
-
-  const soilBadge = s => {
-    if(s==='saline') return '<span class="bsl">⚠ Saline</span>';
-    if(s==='fertile') return '<span class="bfe">Fertile</span>';
-    return '<span class="bso">'+s.charAt(0).toUpperCase()+s.slice(1)+'</span>';
-  };
-
-  let html = '';
-  Object.entries(byLoc).forEach(([loc, fields]) => {
-    html += `<div class="location-label">📍 ${loc}</div>`;
-    fields.forEach(f => {
-      const profitColor = f.profitPerAcre < 10000 ? 'color:var(--rd)' : '';
-      const yieldColor = f.yieldPerAcre < 5 ? 'color:var(--rd)' : '';
-      html += `<div class="card">
-        <div class="field-card-head">
-          <div><div class="fcn">${esc(f.name)}</div><div class="fcl">${esc(f.location)}</div></div>
-          <div><div class="fcs">${f.acres} Acres</div><div class="fbadges">${f.thaika?'<span class="bth">Thaika</span>':''}${soilBadge(f.soil)}</div></div>
-        </div>
-        <div class="field-stats-row">
-          <div class="fst"><div class="fsv">Rs ${Math.round(f.costPerAcre/1000)}k</div><div class="fsl">Cost/Acre</div></div>
-          <div class="fst"><div class="fsv" style="${yieldColor}">${f.yieldPerAcre} Mnd</div><div class="fsl">Yield/Acre</div></div>
-          <div class="fst"><div class="fsv" style="${profitColor}">+Rs ${Math.round(f.profitPerAcre/1000)}k</div><div class="fsl">Profit/Acre</div></div>
-        </div>
-        ${f.saline?`<div class="fw fw-saline">⚠️ Saline — ${f.notes||'Apply gypsum 2 bags/acre before next crop.'}</div>`:''}
-        ${f.thaika?`<div class="fw fw-thaika">🏡 Thaika — Rent Rs ${(f.rent||0).toLocaleString()}/season (50/50 shared expense)</div>`:''}
-        ${!f.saline&&!f.thaika&&f.notes?`<div class="fw" style="background:var(--g1);color:var(--g4)">${f.notes}</div>`:''}
-      </div>`;
-    });
-  });
-
-  if(!filtered.length) html = '<div style="text-align:center;padding:40px 20px;color:var(--g4)"><div style="font-size:40px">🌾</div><div style="font-size:14px;margin-top:8px">No fields found.</div></div>';
-  container.innerHTML = html;
+  renderMgmtFields(locFilter);
 }
 
 function filterFieldsPage(el, loc) {
-  renderFieldsPage(loc);
+  renderMgmtFields(loc);
 }
 
-function renderMgmtFields() {
+function renderMgmtFields(locFilter) {
+  if(locFilter !== undefined) _fieldLocFilter = locFilter;
+  const content = document.getElementById('mgmt-content');
+  if(!content) return;
+  const locations = [...new Set((S.fields || []).map(f=>String(f.location || '')))].sort((a,b)=>a.localeCompare(b));
+  const filtered = _fieldLocFilter === 'all' ? (S.fields || [])
+    : _fieldLocFilter === '__unassigned__' ? (S.fields || []).filter(f=>!String(f.location || '').trim())
+    : (S.fields || []).filter(f=>String(f.location || '') === _fieldLocFilter);
+  const locationArgs = loc => encodeURIComponent(loc || '__unassigned__');
+  const filterHtml = `<div class="loc-filters" id="mgmt-fields-loc-filters"><div class="lp ${_fieldLocFilter==='all'?'active':''}" onclick="renderMgmtFields('all')">All</div>${locations.map(loc=>{
+    const value = loc || '__unassigned__';
+    return `<div class="lp ${_fieldLocFilter===value?'active':''}" onclick="renderMgmtFields(decodeURIComponent('${locationArgs(loc)}'))">${esc(loc || 'Unassigned')}</div>`;
+  }).join('')}</div>`;
+  const soilBadge = soil => soil === 'saline' ? '<span class="bsl">⚠ Saline</span>'
+    : soil === 'fertile' ? '<span class="bfe">Fertile</span>'
+    : soil ? `<span class="bso">${esc(String(soil).charAt(0).toUpperCase()+String(soil).slice(1))}</span>` : '';
+  const byLocation = {};
+  filtered.forEach(field => { const key = String(field.location || 'Unassigned location'); (byLocation[key] ||= []).push(field); });
+  let cards = '';
+  Object.entries(byLocation).forEach(([location, fields]) => {
+    cards += `<div class="location-label">📍 ${esc(location)}</div>`;
+    fields.forEach(f => {
+      const profitColor = Number.isFinite(f.profitPerAcre) && f.profitPerAcre < 10000 ? 'color:var(--rd)' : '';
+      const yieldColor = Number.isFinite(f.yieldPerAcre) && f.yieldPerAcre < 5 ? 'color:var(--rd)' : '';
+      cards += `<div class="card">
+        <div class="field-card-head">
+          <div><div class="fcn">${esc(f.name)}</div><div class="fcl">${esc(f.location || 'Unassigned location')}</div></div>
+          <div style="text-align:right"><div class="fcs">${Number(f.acres)||0} Acres</div><div class="fbadges">${f.thaika?'<span class="bth">Thaika</span>':''}${soilBadge(f.soil)}${f.saline?'<span class="bsl">Saline water</span>':''}</div><div style="display:flex;gap:5px;justify-content:flex-end;margin-top:7px"><button class="edit-btn" onclick="openFieldModal('${esc(f.id)}')">Edit</button><button class="del-btn" onclick="deleteField('${esc(f.id)}')">Del</button></div></div>
+        </div>
+        <div class="field-stats-row">
+          <div class="fst"><div class="fsv">${afmFmtK(f.costPerAcre, afmCurrencyLabel()+' ')}</div><div class="fsl">Cost/Acre</div></div>
+          <div class="fst"><div class="fsv" style="${yieldColor}">${Number.isFinite(f.yieldPerAcre) ? f.yieldPerAcre+' Mnd' : '—'}</div><div class="fsl">Yield/Acre</div></div>
+          <div class="fst"><div class="fsv" style="${profitColor}">${Number.isFinite(f.profitPerAcre) ? '+'+afmFmtK(f.profitPerAcre, afmCurrencyLabel()+' ') : '—'}</div><div class="fsl">Profit/Acre</div></div>
+        </div>
+        ${f.saline?`<div class="fw fw-saline">⚠️ Saline — ${esc(f.notes||'Apply gypsum 2 bags/acre before next crop.')}</div>`:''}
+        ${f.thaika?`<div class="fw fw-thaika">🏡 Thaika — Rent ${fmtRs(f.rent||0)}/season (50/50 shared expense)</div>`:''}
+        ${!f.saline&&!f.thaika&&f.notes?`<div class="fw" style="background:var(--g1);color:var(--g4)">${esc(f.notes)}</div>`:''}
+      </div>`;
+    });
+  });
+  if(!filtered.length) cards = '<div style="text-align:center;padding:32px 20px;color:var(--g4)"><div style="font-size:36px">🌾</div><div style="font-size:14px;margin-top:8px">No fields found. Add a field to define your farm structure.</div></div>';
   document.getElementById('mgmt-content').innerHTML = `
-    <div class="mgmt-list" id="mgmt-fields-list"></div>
+    <div style="padding:0 16px 10px;font-size:11px;color:var(--g4)">Field records include location, acreage, soil and salinity, lease details, and performance estimates.</div>
+    ${filterHtml}
+    <div id="mgmt-fields-list" style="padding:0 12px">${cards}</div>
     <div style="padding:8px 12px"><button class="btn-add" onclick="openFieldModal()">+ Add Field</button></div>`;
-  const el = document.getElementById('mgmt-fields-list');
-  el.innerHTML = S.fields.map(f => {
-    const tags = [f.saline?'<span class="tag tag-red">Saline</span>':'', f.thaika?'<span class="tag tag-amber">Thaika</span>':'', f.soil==='fertile'?'<span class="tag tag-green">Fertile</span>':''].filter(Boolean).join(' ');
-    return `<div class="mgmt-item"><div class="mgmt-icon">🌾</div><div class="mgmt-info"><div class="mgmt-name">${esc(f.name)}</div><div class="mgmt-sub">${esc(f.location)} · ${f.acres}ac · ${esc(f.soil)} ${tags}</div></div><div class="mgmt-actions"><button class="edit-btn" onclick="openFieldModal('${f.id}')">Edit</button><button class="del-btn" onclick="deleteField('${f.id}')">Del</button></div></div>`;
-  }).join('');
 }
 
 function renderMgmtPartners() {
@@ -5043,10 +5887,10 @@ function openFieldModal(id) {
     <div id="gm-rent-row" class="${f?.thaika?'':'hidden'} fg"><label class="fl">Annual Rent (Rs)</label><input class="fi" id="gm-rent" type="number" value="${f?.rent||0}"></div>
     <div style="font-size:10px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.4px;padding:6px 0 4px;margin-top:4px">Performance Estimates</div>
     <div class="frow">
-      <div class="fg"><label class="fl">Cost/Acre (Rs)</label><input class="fi" type="number" id="gm-cost" value="${f?.costPerAcre||25000}" placeholder="25000"></div>
-      <div class="fg"><label class="fl">Yield/Acre (Mnd)</label><input class="fi" type="number" id="gm-yield" step="0.1" value="${f?.yieldPerAcre||7}" placeholder="7"></div>
+      <div class="fg"><label class="fl">Cost/Acre (Rs)</label><input class="fi" type="number" id="gm-cost" value="${f?.costPerAcre ?? ''}" placeholder="optional"></div>
+      <div class="fg"><label class="fl">Yield/Acre (Mnd)</label><input class="fi" type="number" id="gm-yield" step="0.1" value="${f?.yieldPerAcre ?? ''}" placeholder="optional"></div>
     </div>
-    <div class="fg"><label class="fl">Profit/Acre (Rs)</label><input class="fi" type="number" id="gm-profit" value="${f?.profitPerAcre||20000}" placeholder="20000"></div>
+    <div class="fg"><label class="fl">Profit/Acre (Rs)</label><input class="fi" type="number" id="gm-profit" value="${f?.profitPerAcre ?? ''}" placeholder="optional"></div>
     <div class="fg"><label class="fl">Notes</label><input class="fi" id="gm-notes" value="${esc(f?.notes||'')}" placeholder="optional"></div>
     <button class="btn-p mt8" onclick="saveFieldModal()">💾 Save Field</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
@@ -5054,11 +5898,23 @@ function openFieldModal(id) {
   document.getElementById('generic-modal').classList.remove('hidden');
 }
 
+// Optional numeric input: blank -> null (unknown), 0 is a legitimate value.
+function afmOptNum(id) {
+  const raw = (document.getElementById(id)?.value ?? '').trim();
+  if(raw === '') return null;
+  const n = parseFloat(raw);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+function afmFmtK(v, prefix) { return Number.isFinite(v) ? (prefix||'') + Math.round(v/1000) + 'k' : '—'; }
+
 function saveFieldModal() {
   const name=document.getElementById('gm-name').value.trim();
   const loc=document.getElementById('gm-loc').value.trim();
   const acres=parseFloat(document.getElementById('gm-acres').value)||0;
   if(!name||!loc||!acres) { toast('⚠️ Fill name, location, acres'); return; }
+  if(acres < 0) { toast('⚠️ Acres cannot be negative'); return; }
+  const _norm = x => String(x||'').trim().toLowerCase().replace(/\s+/g,' ');
+  if(S.fields.some(f => f.id !== editingId && _norm(f.name) === _norm(name))) { toast('⚠️ A field named "'+name+'" already exists. Field names must be unique.'); return; }
   // FIX #29: cascade field name changes to all activity/cycle/task references
   if(editingId) {
     const oldName = S.fields.find(f=>f.id===editingId)?.name;
@@ -5082,39 +5938,59 @@ function saveFieldModal() {
     thaika:document.getElementById('gm-thaika').value==='1',
     rent:parseFloat(document.getElementById('gm-rent')?.value)||0,
     notes:document.getElementById('gm-notes').value,
-    costPerAcre:parseFloat(document.getElementById('gm-cost')?.value)||existing?.costPerAcre||25000,
-    yieldPerAcre:parseFloat(document.getElementById('gm-yield')?.value)||existing?.yieldPerAcre||7,
-    profitPerAcre:parseFloat(document.getElementById('gm-profit')?.value)||existing?.profitPerAcre||20000,
+    costPerAcre:afmOptNum('gm-cost'),
+    yieldPerAcre:afmOptNum('gm-yield'),
+    profitPerAcre:afmOptNum('gm-profit'),
   };
   if(editingId) S.fields = S.fields.map(f => f.id===editingId?field:f);
   else S.fields.push(field);
-  save(); closeGenericModal(); renderMgmtFields(); renderFieldsPage(); toast(editingId?'Field updated':'Field added'); editingId=null;
+  save(); closeGenericModal(); renderMgmtFields(); toast(editingId?'Field updated':'Field added'); editingId=null;
 }
 
 // Replace a field name in every record that references fields (plans, logs, observations, ...)
 function renameFieldEverywhere(oldName, newName) {
   if(typeof khRenameField === 'function') khRenameField(oldName, newName);
   const swap = arr => arr.map(fn => fn === oldName ? newName : fn);
+  const walk = r => {
+    if(!r || typeof r !== 'object') return;
+    if(Array.isArray(r.fields)) r.fields = swap(r.fields);
+    if(Array.isArray(r.assignedFieldNames)) r.assignedFieldNames = swap(r.assignedFieldNames);
+    if(typeof r.fields === 'string' && r.fields) r.fields = r.fields.split(/\s*,\s*/).map(fn => fn === oldName ? newName : fn).join(', ');
+    if(r.field === oldName) r.field = newName;
+    if(r.fieldName === oldName) r.fieldName = newName;
+    Object.values(r).forEach(v => { if(Array.isArray(v)) v.forEach(walk); else if(v && typeof v === 'object') walk(v); });
+  };
   AFM_ARRAY_KEYS.forEach(k => {
     if(k === 'fields') return;
-    (S[k] || []).forEach(r => {
-      if(!r || typeof r !== 'object') return;
-      if(Array.isArray(r.fields)) r.fields = swap(r.fields);
-      else if(typeof r.fields === 'string' && r.fields) r.fields = r.fields.split(/\s*,\s*/).map(fn => fn === oldName ? newName : fn).join(', ');
-      if(r.field === oldName) r.field = newName;
-      if(r.fieldName === oldName) r.fieldName = newName;
-    });
+    (S[k] || []).forEach(walk);
   });
 }
-function countFieldReferences(name) {
+function countFieldReferences(id) {
   let n = 0;
+  const field = (S.fields || []).find(f => String(f.id) === String(id));
+  const targetId = String(id || '');
+  const targetName = afmRefKey(field && field.name);
+  const matchesLegacyName = value => targetName && afmRefKey(value) === targetName;
+  const walk = r => {
+    if(!r || typeof r !== 'object') return;
+    const hasCanonicalFieldIds = (Array.isArray(r.fieldIds) && r.fieldIds.length > 0) || !!r.fieldId;
+    let linked = (Array.isArray(r.fieldIds) && r.fieldIds.some(fid => String(fid) === targetId)) || String(r.fieldId || '') === targetId;
+    const assigned = Array.isArray(r.assignedFields) ? r.assignedFields : [];
+    if(assigned.some(fid => String(fid) === targetId)) linked = true;
+    if(!linked && !hasCanonicalFieldIds) {
+      const legacyFields = Array.isArray(r.fields) ? r.fields : typeof r.fields === 'string' ? r.fields.split(',').map(x => x.trim()) : [];
+      linked = legacyFields.some(matchesLegacyName) || matchesLegacyName(r.field);
+      if(!linked && assigned.length) {
+        const hasAssignedIds = assigned.some(value => (S.fields || []).some(f => String(f.id) === String(value)));
+        if(!hasAssignedIds) linked = assigned.some(matchesLegacyName);
+      }
+    }
+    if(linked) n++;
+    Object.values(r).forEach(v => { if(Array.isArray(v)) v.forEach(walk); else if(v && typeof v === 'object') walk(v); });
+  };
   AFM_ARRAY_KEYS.forEach(k => {
     if(k === 'fields') return;
-    (S[k] || []).forEach(r => {
-      if(!r || typeof r !== 'object') return;
-      const f = Array.isArray(r.fields) ? r.fields : (typeof r.fields === 'string' ? r.fields.split(/\s*,\s*/) : []);
-      if(f.includes(name) || r.field === name || r.fieldName === name) n++;
-    });
+    (S[k] || []).forEach(walk);
   });
   return n;
 }
@@ -5122,9 +5998,9 @@ function countFieldReferences(name) {
 function deleteField(id) {
   const f = S.fields.find(x=>x.id===id);
   if(!f) return;
-  const refs = countFieldReferences(f.name);
-  const warn = refs ? `\n\n${refs} records (activities, cycles, harvest, plans...) still use this field. They will keep the old name but no longer match a field.` : '';
-  if(confirm(`Delete field "${f.name}"? This cannot be undone.${warn}`)) { S.fields=S.fields.filter(x=>x.id!==id); save(); renderMgmtFields(); renderFieldsPage(); toast('Field deleted'); }
+  const refs = countFieldReferences(f.id);
+  if(refs) { alert(`"${f.name}" is used by ${refs} records (activities, cycles, harvest, plans...).\n\nDeleting it would orphan them. Rename the field instead (for example "${f.name} - old") and its history stays intact.`); return; }
+  if(confirm(`Delete field "${f.name}"? This cannot be undone.`)) { S.fields=S.fields.filter(x=>x.id!==id); save(); renderMgmtFields(); toast('Field deleted'); }
 }
 
 // ================================================================
@@ -5220,7 +6096,7 @@ function openPartnerModal(id) {
   const fieldChecks = S.fields.map(f => `<label style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" id="pf-${f.id}" ${(p?.assignedFields||[]).includes(f.id)?'checked':''} style="width:18px;height:18px"><span>${esc(f.name)} <span style="color:var(--g4);font-size:11px">${esc(f.location)}</span></span></label>`).join('');
   document.getElementById('generic-modal-body').innerHTML = `
     <div class="fg"><label class="fl">Partner Name</label><input class="fi" id="gm-pname" value="${p?.name||''}" placeholder="Partner name"></div>
-    <div class="fg"><label class="fl">Default Share (%)</label><input class="fi" id="gm-pshare" type="number" min="0" max="100" value="${p?.share||50}"></div>
+    <div class="fg"><label class="fl">Relative Share Weight</label><input class="fi" id="gm-pshare" type="number" min="0" max="100" value="${p?.share ?? 50}"><div style="font-size:10px;color:var(--g4);margin-top:3px">When multiple partners share a field, their weights divide the partner side of each entry.</div></div>
     <div class="fg"><label class="fl">Assigned Fields</label>${fieldChecks}</div>
     <div class="fg"><label class="fl">Notes</label><input class="fi" id="gm-pnotes" value="${p?.notes||''}" placeholder="Responsibilities, notes..."></div>
     <button class="btn-p mt8" onclick="savePartnerModal()">💾 Save Partner</button>
@@ -5230,10 +6106,12 @@ function openPartnerModal(id) {
 
 function savePartnerModal() {
   const name=document.getElementById('gm-pname').value.trim();
-  const share=parseFloat(document.getElementById('gm-pshare').value)||50;
+  const share=afmClampPct(document.getElementById('gm-pshare').value, 50);
   if(!name) { toast('⚠️ Enter partner name'); return; }
-  const assignedFields = S.fields.filter(f=>document.getElementById('pf-'+f.id)?.checked).map(f=>f.id);
-  const partner = {id:editingId||uid(), name, share, assignedFields, notes:document.getElementById('gm-pnotes')?.value||''};
+  if(S.partners.some(p => p.id !== editingId && afmRefKey(p.name) === afmRefKey(name))) { toast('⚠️ A partner with that name already exists'); return; }
+  const assigned = S.fields.filter(f=>document.getElementById('pf-'+f.id)?.checked);
+  const assignedFields = assigned.map(f=>f.id);
+  const partner = {id:editingId||uid(), name, share, assignedFields, assignedFieldNames:assigned.map(f=>f.name), notes:document.getElementById('gm-pnotes')?.value||''};
   if(editingId) S.partners=S.partners.map(p=>p.id===editingId?partner:p);
   else S.partners.push(partner);
   save(); closeGenericModal(); renderMgmtPartners(); toast(editingId?'Partner updated':'Partner added'); editingId=null;
@@ -5241,6 +6119,33 @@ function savePartnerModal() {
 
 function deletePartner(id) {
   if(S.partners.length<=1) { toast('⚠️ Cannot delete last partner'); return; }
+  const target = String(id);
+  const containsPartnerRef = (record, visited = new Set()) => {
+    if(!record || typeof record !== 'object' || visited.has(record)) return false;
+    visited.add(record);
+    for(const [key,value] of Object.entries(record)) {
+      if(['partnerId','paidByPartnerId'].includes(key) && String(value || '') === target) return true;
+      if(key === 'partnerIds' && Array.isArray(value) && value.some(x => String(x) === target)) return true;
+      if(value && typeof value === 'object') {
+        const values = Array.isArray(value) ? value : [value];
+        if(values.some(x => containsPartnerRef(x, visited))) return true;
+      }
+    }
+    return false;
+  };
+  const linkedRows = new Set();
+  (AFM_ARRAY_KEYS||[]).filter(key=>key!=='partners').forEach(key => (S[key]||[]).forEach(record => {
+    if(containsPartnerRef(record)) linkedRows.add(`${key}:${record.id||''}`);
+  }));
+  (S.activities||[]).forEach(a => {
+    const shared = afmIsMoneyActivity(a) && afmPartnerShareRows(a,S).some(row => String(row.partnerId) === target && row.pct > 0);
+    const unidentifiedPayer = a.paidBy === 'partner' && !(a.paidByPartnerId || a.partnerId);
+    if(shared || unidentifiedPayer) linkedRows.add(`activities:${a.id||''}`);
+  });
+  (S.harvestDist||[]).forEach(d => { if(afmYieldPartnerRatio(d,target,S) > 0) linkedRows.add(`harvestDist:${d.id||''}`); });
+  (S.settlements||[]).forEach(s => { if(!afmSettlementPartnerId(s,S) && (S.partners||[]).length>1) linkedRows.add(`settlements:${s.id||''}`); });
+  const refs = linkedRows.size;
+  if(refs) { alert(`This partner is linked to ${refs} financial record(s) or shared allocation rules. Reassign those entries and settlement payments before deleting the partner.`); return; }
   if(confirm('Delete this partner?')) { S.partners=S.partners.filter(p=>p.id!==id); save(); renderMgmtPartners(); toast('Partner deleted'); }
 }
 
@@ -5265,6 +6170,7 @@ function openCropModal(id) {
 function saveCropModal() {
   const name=document.getElementById('gm-cname').value.trim();
   if(!name) { toast('⚠️ Enter crop name'); return; }
+  if(S.crops.some(c => c.id !== editingId && c.name.trim().toLowerCase() === name.toLowerCase())) { toast('⚠️ A crop named "'+name+'" already exists'); return; }
   const crop={id:editingId||uid(),name,emoji:document.getElementById('gm-cemoji').value||'🌱',season:document.getElementById('gm-cseason').value,days:parseInt(document.getElementById('gm-cdays').value)||90,notes:document.getElementById('gm-cnotes')?.value||''};
   if(editingId) S.crops=S.crops.map(c=>c.id===editingId?crop:c);
   else S.crops.push(crop);
@@ -5272,7 +6178,17 @@ function saveCropModal() {
 }
 
 function deleteCrop(id) {
-  if(confirm('Delete this crop?')) { S.crops=S.crops.filter(c=>c.id!==id); save(); renderMgmtCrops(); toast('Crop deleted'); }
+  const crop = S.crops.find(c => String(c.id) === String(id));
+  if(!crop) return;
+  let refs = 0;
+  const walk = r => {
+    if(!r || typeof r !== 'object') return;
+    if(String(r.cropId || '') === String(id)) refs++;
+    Object.values(r).forEach(v => { if(Array.isArray(v)) v.forEach(walk); else if(v && typeof v === 'object') walk(v); });
+  };
+  AFM_ARRAY_KEYS.filter(k => k !== 'crops').forEach(k => (S[k] || []).forEach(walk));
+  if(refs) { alert(`"${crop.name}" is linked to ${refs} record(s). Rename it to keep historical records intact.`); return; }
+  if(confirm(`Delete crop "${crop.name}"? This cannot be undone.`)) { S.crops=S.crops.filter(c=>String(c.id)!==String(id)); save(); renderMgmtCrops(); toast('Crop deleted'); }
 }
 
 function closeGenericModal() { document.getElementById('generic-modal').classList.add('hidden'); }
@@ -5296,6 +6212,14 @@ const RABI_CROPS = [
 function renderCropSuggestions(season) {
   document.querySelectorAll('.stab').forEach(t=>t.classList.remove('active'));
   const tab=document.getElementById('season-tab-'+season); if(tab) tab.classList.add('active');
+  const target = document.getElementById('crop-list');
+  const southPunjabProfile = typeof MARKET_INTEL !== 'undefined' && !!MARKET_INTEL.isSouthPunjabMarket?.();
+  if(!southPunjabProfile || afmCurrencyLabel() !== 'PKR') {
+    const entries = (S.crops || []).filter(c => !c.season || String(c.season).toLowerCase().includes(season));
+    target.innerHTML = `<div class="card" style="border-left:4px solid #1570a6"><div style="font-weight:700;color:#145b84">Local agronomy profile selected</div><div style="font-size:12px;color:var(--g4);margin-top:5px;line-height:1.5">The built-in crop dates, yield estimates, pest thresholds, prices, and input plans are specific to South Punjab and PKR. Add and maintain your local crop list; no regional recommendation is shown here.</div></div>` +
+      (entries.length ? entries.map(c=>`<div class="card"><div class="crop-card-head"><div class="crop-name">${esc(c.emoji||'🌱')} ${esc(c.name)}</div><span class="cfb cg">Farm crop</span></div><div class="crop-details"><div><div class="cdl">Season</div><div class="cdv">${esc(c.season||'Set locally')}</div></div><div><div class="cdl">Duration</div><div class="cdv">${c.days ? esc(c.days)+' days' : 'Set locally'}</div></div></div><div class="crop-soil-note">${esc(c.notes||'Add local sowing, water, pest, and harvest guidance.')}</div></div>`).join('') : `<div class="card" style="font-size:12px;color:var(--g4)">No crops configured yet. Add your crops under Manage → Crops.</div>`);
+    return;
+  }
   const crops = season==='kharif'?KHARIF_CROPS:RABI_CROPS;
   const fitCls = {excellent:'ce',good:'cg',caution:'cc'};
   const fitLbl = {excellent:'Excellent Fit',good:'Good Fit',caution:'Caution'};
@@ -5328,20 +6252,20 @@ function renderPlanner() {
     <div class="fg"><label class="fl">Fields</label><select class="fsel" id="pl-field" multiple size="3">${fieldOptions}</select></div>
     <div style="margin-top:8px;overflow-x:auto">
     <table class="planner-table">
-      <thead><tr><th>Item</th><th>Total Rs</th><th>Owner</th><th>Partner</th><th></th></tr></thead>
+      <thead><tr><th>Item</th><th>Total ${esc(afmCurrencyLabel())}</th><th>Owner</th><th>${esc(afmPartnerLabel())}</th><th></th></tr></thead>
       <tbody id="planner-tbody">${tbody}</tbody>
       <tfoot><tr class="planner-total" id="planner-total-row"><td>Total</td><td id="pl-tot">—</td><td id="pl-own-tot">—</td><td id="pl-par-tot">—</td><td></td></tr></tfoot>
     </table></div>
     <button class="btn-add" onclick="addPlannerRow()">+ Add Cost Row</button>
     <div class="frow" style="margin-top:10px">
       <div class="fg"><label class="fl">Yield (Mnd/Ac)</label><input class="fi" type="number" id="pl-yield" value="8" oninput="calcPlanner()" style="padding:10px"></div>
-      <div class="fg"><label class="fl">Price (Rs/Mnd)</label><input class="fi" type="number" id="pl-price" value="7500" oninput="calcPlanner()" style="padding:10px"></div>
+      <div class="fg"><label class="fl">Price (${esc(afmCurrencyLabel())}/Mnd)</label><input class="fi" type="number" id="pl-price" value="7500" oninput="calcPlanner()" style="padding:10px"></div>
     </div>
     <div style="background:var(--gp);border-radius:10px;padding:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px;text-align:center;margin-top:4px">
       <div><div class="cdl">Revenue/Acre</div><div style="font-size:17px;font-weight:700;color:var(--gd)" id="pl-rev">—</div></div>
       <div><div class="cdl">Profit/Acre</div><div style="font-size:17px;font-weight:700;color:var(--gm)" id="pl-net">—</div></div>
       <div><div class="cdl">Your Share</div><div style="font-size:15px;font-weight:700;color:var(--gm)" id="pl-own">—</div></div>
-      <div><div class="cdl">Partner Share</div><div style="font-size:15px;font-weight:700;color:#856404" id="pl-par">—</div></div>
+      <div><div class="cdl">${esc(afmPartnerLabel())} Share</div><div style="font-size:15px;font-weight:700;color:#856404" id="pl-par">—</div></div>
     </div>
     <button class="wa-btn" onclick="sharePlannerWhatsApp()" style="margin-top:10px">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="white"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>
@@ -5350,9 +6274,19 @@ function renderPlanner() {
   calcPlanner();
 }
 
+function plannerOwnerSharePct() {
+  const fieldSelect = document.getElementById('pl-field');
+  const fields = fieldSelect?.selectedOptions?.length
+    ? [...fieldSelect.selectedOptions].map(option => option.value)
+    : (S.fields || []).map(field => field.id);
+  const crop = document.getElementById('pl-crop')?.value || '';
+  const matches = matchingCyclesForEntry(fields, crop, todayStr());
+  return matches.length === 1 ? arrangementOwnerPct(matches[0].id) : 50;
+}
+
 function calcPlanner() {
-  const partnerShare = (S.partners[0]?.share != null ? Number(S.partners[0].share) : 50);
-  const ownerShare = 100 - partnerShare;
+  const ownerShare = plannerOwnerSharePct();
+  const partnerShare = 100 - ownerShare;
   const total = plannerRows.reduce((s,r) => s+(r.total||0), 0);
   plannerRows.forEach((r,i) => {
     const oe=document.getElementById('pt-o-'+i),pe=document.getElementById('pt-p-'+i);
@@ -5380,9 +6314,9 @@ function addPlannerRow() {
 function removePlannerRow(i) { plannerRows.splice(i,1); renderPlanner(); }
 
 function sharePlannerWhatsApp() {
-  const partnerShare = (S.partners[0]?.share != null ? Number(S.partners[0].share) : 50);
-  const ownerShare = 100 - partnerShare;
-  const partnerName = (S.partners[0]?.name) || 'Partner';
+  const ownerShare = plannerOwnerSharePct();
+  const partnerShare = 100 - ownerShare;
+  const partnerName = afmPartnerLabel();
   const crop=document.getElementById('pl-crop')?.value||'Crop';
   const yield_=document.getElementById('pl-yield')?.value||8;
   const price=document.getElementById('pl-price')?.value||7500;
@@ -5394,7 +6328,7 @@ function sharePlannerWhatsApp() {
   msg+=`*Cost Breakdown:*\n`;
   plannerRows.forEach(r=>{msg+=`• ${r.label}: ${fmtRs(r.total)}\n`;});
   msg+=`\nTotal Cost: ${fmtRs(total)}/Acre\nExpected Revenue: ${fmtRs(rev)}/Acre\n*Expected Profit: ${fmtRs(net)}/Acre*\n\n`;
-  msg+=`Owner Profit (${ownerShare}%): ${fmtRs(net*ownerShare/100)}\n${partnerName} Profit (${partnerShare}%): ${fmtRs(net*partnerShare/100)}\n\n_${(typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get('farmName'):'Farm Manager')}_`;
+  msg+=`Owner Profit (${ownerShare}%): ${fmtRs(net*ownerShare/100)}\n${partnerName} Profit (${partnerShare}%): ${fmtRs(net*partnerShare/100)}\n\n_${(typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get('farmName'):'Villicus')}_`;
   if(navigator.clipboard?.writeText) navigator.clipboard.writeText(msg).then(()=>toast('✅ Copied — paste in WhatsApp')).catch(()=>fbCopy(msg));
   else fbCopy(msg);
 }
@@ -5448,7 +6382,7 @@ function renderPestPage() {
     <div style="padding:0 12px">
       <div class="fg"><label class="fl">Crop</label><select class="fsel" id="pest-crop" onchange="loadPestDefaults()">${cropOpts}</select></div>
       <div class="fg"><label class="fl">Select Fields</label><div id="pest-field-chips">${fieldChips}</div></div>
-      <div style="font-size:11px;color:var(--g4);margin-bottom:8px;line-height:1.5">💡 Edit chemical, dose and price per acre. Add/remove rows as needed.</div>
+      <div style="font-size:11px;color:var(--g4);margin-bottom:8px;line-height:1.5">${afmHasSouthPunjabPricing()?'💡 South Punjab examples. Edit chemical, dose and price per acre. Add/remove rows as needed.':'Local mode: built-in South Punjab pest products and prices are paused. Add advice and prices verified for your region.'}</div>
       <div style="overflow-x:auto">
       <table class="plan-table">
         <thead><tr><th>Pest / Disease</th><th>Stage</th><th>Chemical</th><th>Dose</th><th>Rs/Ac</th><th></th></tr></thead>
@@ -5468,6 +6402,7 @@ function togglePestField(el, fid) {
 }
 
 function loadPestDefaults() {
+  if(!afmHasSouthPunjabPricing()) { pestRows = []; renderPestRows(); return; }
   const crop = document.getElementById('pest-crop')?.value||'Mung Bean';
   pestRows = (PEST_DEFAULTS[crop]||PEST_DEFAULTS['Mung Bean']).map(r=>({...r}));
   renderPestRows();
@@ -5487,7 +6422,7 @@ function renderPestRows() {
   calcPestTotal();
 }
 
-function addPestRow() { pestRows.push({pest:'New Pest',stage:'Vegetative',chemical:'Imidacloprid 200SL',dose:'200ml/ac',price:800}); renderPestRows(); }
+function addPestRow() { pestRows.push({pest:'New Pest',stage:'Vegetative',chemical:afmHasSouthPunjabPricing()?'Imidacloprid 200SL':'Local product',dose:'',price:afmHasSouthPunjabPricing()?800:0}); renderPestRows(); }
 
 function calcPestTotal() {
   const total = pestRows.reduce((s,r)=>s+(r.price||0),0);
@@ -5527,6 +6462,7 @@ function renderFertPage() {
   fertSelFields = {};
   document.getElementById('fert-page-content').innerHTML = `
     <div style="padding:0 12px 24px">
+      ${afmHasSouthPunjabPricing()?'':'<div class="card" style="border-left:4px solid #1570a6;font-size:12px;margin-bottom:10px">Local mode: South Punjab fertilizer rates and crop stages are paused. Add locally verified products and prices.</div>'}
       <div style="background:var(--g1);border-radius:12px;padding:12px;margin-bottom:10px">
         <div class="frow" style="margin-bottom:0">
           <div class="fg"><label class="fl">Crop</label><select class="fsel" id="fert-crop" onchange="loadFertDefaults()">${cropOpts}</select></div>
@@ -5574,6 +6510,7 @@ function toggleFertField(el, fid) {
 }
 
 function loadFertDefaults() {
+  if(!afmHasSouthPunjabPricing()) { fertRows = []; renderFertRows(); return; }
   const crop = document.getElementById('fert-crop')?.value||'Mung Bean';
   fertRows = (FERT_DEFAULTS[crop]||FERT_DEFAULTS['Mung Bean']).map(r=>({...r}));
   renderFertRows();
@@ -5629,7 +6566,7 @@ function renderFertRows() {
   calcFertTotal();
 }
 
-function addFertRow() { fertRows.push({stage:'New Stage',fert:'Urea',qty:'1 bag/ac',price:5500}); renderFertRows(); }
+function addFertRow() { fertRows.push({stage:'New Stage',fert:'Local product',qty:'',price:afmHasSouthPunjabPricing()?5500:0}); renderFertRows(); }
 
 function calcFertTotal() {
   const costPerAc = fertRows.reduce((s,r)=>s+(r.price||0),0);
@@ -5697,6 +6634,7 @@ function renderIrrPage() {
   irrSelFields = {};
   document.getElementById('irr-page-content').innerHTML = `
     <div style="padding:0 12px 24px">
+      ${afmHasSouthPunjabPricing()?'':'<div class="card" style="border-left:4px solid #1570a6;font-size:12px;margin-bottom:10px">Local mode: built-in South Punjab irrigation dates and rates are paused. Create a schedule using local crop guidance and supplier costs.</div>'}
       <div style="background:var(--g1);border-radius:12px;padding:12px;margin-bottom:10px">
         <div class="frow" style="margin-bottom:0">
           <div class="fg"><label class="fl">Crop</label><select class="fsel" id="irr-crop" onchange="loadIrrDefaults()">${cropOpts}</select></div>
@@ -5722,7 +6660,7 @@ function renderIrrPage() {
         <div style="background:var(--gll);border-radius:12px;padding:14px;border:1.5px solid var(--gm)">
           <div style="font-size:11px;color:var(--gm);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Est. Total Cost</div>
           <div style="font-size:24px;font-weight:800;color:var(--gm)" id="irr-total-cost">—</div>
-          <div style="font-size:11px;color:var(--gm);margin-top:2px" id="irr-total-acres-lbl">@ Rs ${IRR_RATE_PER_AC}/ac/event</div>
+          <div style="font-size:11px;color:var(--gm);margin-top:2px" id="irr-total-acres-lbl">@ ${esc(afmCurrencyLabel())} ${afmHasSouthPunjabPricing()?IRR_RATE_PER_AC:0}/ac/event</div>
         </div>
       </div>
       <button class="btn-p" style="margin-top:12px;width:100%" onclick="saveIrrPlan()">💾 Save Irrigation Plan</button>
@@ -5745,6 +6683,7 @@ function toggleIrrField(el, fid) {
 }
 
 function loadIrrDefaults() {
+  if(!afmHasSouthPunjabPricing()) { irrRows = []; renderIrrSchedule(); return; }
   const crop = document.getElementById('irr-crop')?.value||'Mung Bean';
   irrRows = (IRR_DEFAULTS[crop]||IRR_DEFAULTS['Mung Bean']).map(r=>({...r, ratePerAc: IRR_RATE_PER_AC}));
   renderIrrSchedule();
@@ -5757,7 +6696,7 @@ function renderIrrSchedule() {
   const sowDate = new Date(sowVal + 'T00:00:00');
   const ac = _irrTotalAcres();
 
-  el.innerHTML = irrRows.map((r,i) => {
+  el.innerHTML = irrRows.length ? irrRows.map((r,i) => {
     const d = new Date(sowDate); d.setDate(d.getDate()+(r.day||0));
     const rate = r.ratePerAc !== undefined ? r.ratePerAc : IRR_RATE_PER_AC;
     const totalCost = rate * ac;
@@ -5807,7 +6746,7 @@ function renderIrrSchedule() {
             oninput="irrRows[${i}].action=this.value">
         </div>
       </div>`;
-  }).join('');
+  }).join('') : '<div class="card" style="font-size:12px;color:var(--g4)">No regional schedule loaded. Add local irrigation events below.</div>';
 
   // Update summary
   const totalCostAll = irrRows.reduce((s,r)=>s+((r.ratePerAc!==undefined?r.ratePerAc:IRR_RATE_PER_AC)*ac),0);
@@ -5816,12 +6755,12 @@ function renderIrrSchedule() {
   const elAcLbl = document.getElementById('irr-total-acres-lbl');
   if(elCount) elCount.textContent = irrRows.length;
   if(elCost) elCost.textContent = ac > 0 ? fmtRs(totalCostAll) : '—';
-  if(elAcLbl) elAcLbl.textContent = ac > 0 ? `${ac.toFixed(2)} acres total` : `@ Rs ${IRR_RATE_PER_AC}/ac/event`;
+  if(elAcLbl) elAcLbl.textContent = ac > 0 ? `${ac.toFixed(2)} acres total` : `@ ${afmCurrencyLabel()} ${afmHasSouthPunjabPricing()?IRR_RATE_PER_AC:0}/ac/event`;
 }
 
 function addIrrRow() {
   const lastDay = irrRows.length ? Math.max(...irrRows.map(r=>r.day||0)) : 0;
-  irrRows.push({day:lastDay+15, action:'Irrigation', ratePerAc:IRR_RATE_PER_AC});
+  irrRows.push({day:lastDay+15, action:'Irrigation', ratePerAc:afmHasSouthPunjabPricing()?IRR_RATE_PER_AC:0});
   renderIrrSchedule();
 }
 
@@ -6366,7 +7305,7 @@ function shareTasksWhatsApp() {
         else dueTag = ` (${daysLeft}d)`;
       }
       const cost = computeTaskCost(t);
-      const costTag = cost>0?` \u00B7 Rs ${cost.toLocaleString()}`:'';
+      const costTag = cost>0?` \u00B7 ${afmCurrencyLabel()} ${cost.toLocaleString()}`:'';
       const fields = (t.fields||[]).join(', ');
       msg += `${statusIcon} ${t.title}${dueTag}${costTag}`;
       if(fields) msg += `\n   \uD83D\uDCCD ${fields}`;
@@ -6382,7 +7321,7 @@ function shareTasksWhatsApp() {
   msg += `\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n`;
   msg += `\uD83D\uDCCA ${tasks.length} tasks \u00B7 \u2705 ${done} done \u00B7 \u2B1C ${pending} pending`;
   if(overdue) msg += ` \u00B7 \u26A0\uFE0F ${overdue} overdue`;
-  if(totalCost) msg += `\n\uD83D\uDCB0 Done cost: Rs ${totalCost.toLocaleString()}`;
+  if(totalCost) msg += `\n\uD83D\uDCB0 Done cost: ${afmCurrencyLabel()} ${totalCost.toLocaleString()}`;
 
   window.open('https://wa.me/?text='+encodeURIComponent(msg),'_blank');
 }
@@ -6519,7 +7458,7 @@ function pushTaskToLedger(id) {
     id:uid(), type:actType,
     fields:t.fields||[],
     crop:t.crop||'',
-    amount:computed, unit:'Rs',
+    amount:computed, unit:'money', isMoney:true,
     date:t.dueDate||todayStr(),
     note:t.title+(t.note?' — '+t.note:''),
     ownerPct:isLO?100:(isLP?0:50),
@@ -6562,7 +7501,7 @@ function getCycleProfitability(cycle) {
 
   S.activities.forEach(a=>{
     if(!activityBelongsToCycle(a, cycle)) return;
-    if(a.unit==='Rs') {
+    if(afmIsMoneyActivity(a)) {
       cycleActs.push(a);
       if(a.type !== 'Sale') {
         const cat = costCategoryForActivity(a);
@@ -6615,7 +7554,7 @@ function cplCollect(cycle) {
   const rev = [], cost = [], harvest = [];
   (S.activities||[]).forEach(a => {
     if(!activityBelongsToCycle(a, cycle)) return;
-    if(a.unit === 'Rs') { if(a.type === 'Sale') rev.push(a); else cost.push(a); }
+    if(afmIsMoneyActivity(a)) { if(a.type === 'Sale') rev.push(a); else cost.push(a); }
     else if(a.type === 'Harvest' && a.unit === 'Maund') harvest.push(a);
   });
   const byDate = (x, y) => (y.date||'').localeCompare(x.date||'');
@@ -6717,7 +7656,7 @@ function cplRender(cycleId) {
   } else if(v === 'harvest') {
     html = crumb(`Harvest - ${data.harvest.length} entries`) +
       cplTiles([['Harvested', round1(p.harvestMnd) + ' Mnd', 'var(--bl)'], ['Sold', round1(p.soldMnd) + ' Mnd'], ['Unsold', round1(p.unsoldMnd) + ' Mnd'], ['You hold', round1(p.ownerHeldMnd) + ' Mnd'], ['Partner holds', round1(p.partnerHeldMnd) + ' Mnd'], ['Stored / open', round1(p.storedMnd) + ' / ' + round1(p.openMnd)]]) +
-      `<div class="cpl-rate"><label>Value unsold grain at Rs/Mnd</label><input class="fi" type="number" value="${Number(c.valuationRate) || ''}" placeholder="${p.valuationRate || '0'}" onchange="cplSetRate('${cycleId}', this.value)"><div class="cpl-hint">${p.valuationRate ? `${round1(p.unsoldMnd)} Mnd x ${fmtRs(p.valuationRate)} = ${fmtRs(p.unsoldValue)} (${p.valuationSrc})` : 'Enter a rate to value unsold grain in the net result.'}</div></div>` +
+      `<div class="cpl-rate"><label>Value unsold grain at ${esc(afmCurrencyLabel())}/Mnd</label><input class="fi" type="number" value="${Number(c.valuationRate) || ''}" placeholder="${p.valuationRate || '0'}" onchange="cplSetRate('${cycleId}', this.value)"><div class="cpl-hint">${p.valuationRate ? `${round1(p.unsoldMnd)} Mnd x ${fmtRs(p.valuationRate)} = ${fmtRs(p.unsoldValue)} (${p.valuationSrc})` : 'Enter a rate to value unsold grain in the net result.'}</div></div>` +
       (data.harvest.map(a => cplRow(a, cycleId)).join('') || '<div class="cpl-empty">No harvest entries linked to this cycle.</div>');
   } else if(v === 'txn') {
     const a = (S.activities || []).find(x => x.id === key);
@@ -6810,7 +7749,7 @@ function renderFieldPL() {
   if(!(S.fields||[]).length) { el.innerHTML='<div style="font-size:12px;color:var(--g4);padding:8px 0">No fields configured.</div>'; return; }
 
   const rows = S.fields.map(f => {
-    const acts = (S.activities||[]).filter(a => (a.fields||[]).includes(f.name) && a.unit === 'Rs');
+    const acts = (S.activities||[]).filter(a => (a.fields||[]).includes(f.name) && afmIsMoneyActivity(a));
     // Prorate costs for multi-field activities by this field's acre share
     let rev=0, exp=0;
     acts.forEach(a => {
@@ -6845,7 +7784,7 @@ function renderFieldPL() {
             <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">Revenue</th>
             <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">Cost</th>
             <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">Net</th>
-            <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">Rs/Kanal</th>
+            <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">${esc(afmCurrencyLabel())}/Kanal</th>
             <th style="text-align:right;padding:6px 8px;font-size:10px;color:var(--g4)">Yield</th>
           </tr>
         </thead>
@@ -7043,7 +7982,7 @@ function renderCycleAnalytics() {
   // FIX #33: compute pLab/oLab first, then use for sharedExp
   let pLab=0, oLab=0;
   S.activities.forEach(a=>{
-    if(a.unit!=='Rs') return;
+    if(!afmIsMoneyActivity(a)) return;
     if(!activityBelongsToCycle(a, cycle)) return;
     if(a.laborPartnerOnly) pLab+=a.amount;
     if(a.laborOwnerOnly)   oLab+=a.amount;
@@ -7064,12 +8003,12 @@ function renderCycleAnalytics() {
       const fieldActs = S.activities.filter(a=>a.fields.includes(fn)&&activityBelongsToCycle(a, cycle));
       // Prorate costs by this field's share of the total acres covered by each activity
       // to avoid double-counting when an activity spans multiple fields
-      const rev = fieldActs.filter(a=>a.type==='Sale'&&a.unit==='Rs').reduce((s,a)=>{
+      const rev = fieldActs.filter(a=>a.type==='Sale'&&afmIsMoneyActivity(a)).reduce((s,a)=>{
         const actTotalAcres = (a.fields||[]).reduce((t,fn2)=>{const f2=S.fields.find(x=>x.name===fn2);return t+(f2?f2.acres:0);},0);
         const share = actTotalAcres>0 ? acres/actTotalAcres : 1/(a.fields||[]).length||1;
         return s + a.amount*share;
       },0);
-      const exp = fieldActs.filter(a=>a.unit==='Rs'&&a.type!=='Sale').reduce((s,a)=>{
+      const exp = fieldActs.filter(a=>afmIsMoneyActivity(a)&&a.type!=='Sale').reduce((s,a)=>{
         const actTotalAcres = (a.fields||[]).reduce((t,fn2)=>{const f2=S.fields.find(x=>x.name===fn2);return t+(f2?f2.acres:0);},0);
         const share = actTotalAcres>0 ? acres/actTotalAcres : 1/((a.fields||[]).length||1);
         return s + a.amount*share;
@@ -7658,7 +8597,7 @@ function saveTwLog() {
     // New session: push a fresh ledger activity if cost > 0
     if(log.cost>0) {
       const tw=S.tubewells.find(t=>t.id===twId);
-      const newAct = {id:uid(),type:'Irrigation',fields:log.fields.length?log.fields:[],crop:log.crop||'',amount:log.cost,unit:'Rs',date:log.date,note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`,ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:(tw&&tw.paidBy)||'owner',source:'tubewellLog',sourceId:log.id};
+      const newAct = {id:uid(),type:'Irrigation',fields:log.fields.length?log.fields:[],crop:log.crop||'',amount:log.cost,unit:'money',isMoney:true,date:log.date,note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`,ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:(tw&&tw.paidBy)||'owner',source:'tubewellLog',sourceId:log.id};
       S.activities.unshift(newAct);
       log.ledgerActivityId = newAct.id;
     }
@@ -7680,7 +8619,7 @@ function saveTwLog() {
     } else if(!linkedActId && log.cost>0) {
       // Was zero before, now has cost — create new ledger entry
       const tw=S.tubewells.find(t=>t.id===twId);
-      const newAct = {id:uid(),type:'Irrigation',fields:log.fields.length?log.fields:[],crop:log.crop||'',amount:log.cost,unit:'Rs',date:log.date,note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`,ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:(tw&&tw.paidBy)||'owner',source:'tubewellLog',sourceId:log.id};
+      const newAct = {id:uid(),type:'Irrigation',fields:log.fields.length?log.fields:[],crop:log.crop||'',amount:log.cost,unit:'money',isMoney:true,date:log.date,note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`,ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:(tw&&tw.paidBy)||'owner',source:'tubewellLog',sourceId:log.id};
       S.activities.unshift(newAct);
       log.ledgerActivityId = newAct.id;
     }
@@ -7732,7 +8671,7 @@ function renderCfMonthly() {
     months[m].entries.push({date,inflow,outflow,label});
   };
   S.activities.forEach(a=>{
-    if(a.unit!=='Rs') return;
+    if(!afmIsMoneyActivity(a)) return;
     if(a.source==='khata') return;   // credit purchases / sales are not cash until the Khata payment is recorded
     if(a.type==='Sale') addEntry(a.date, a.amount, 0, `Sale: ${a.fields.join('+')} ${a.crop?'('+a.crop+')':''}`);
     else addEntry(a.date, 0, a.amount, `${a.type}: ${a.fields.join('+')}${a.note?' — '+a.note:''}`);
@@ -7785,7 +8724,7 @@ function renderCfVendor() {
   // Build vendor ledger from activity notes that contain supplier names
   // Group by vendor extracted from activity notes
   const vendors={};
-  S.activities.filter(a=>a.unit==='Rs'&&a.type!=='Sale').forEach(a=>{
+  S.activities.filter(a=>afmIsMoneyActivity(a)&&a.type!=='Sale').forEach(a=>{
     const vendor = a.vendor||'General';
     if(!vendors[vendor]) vendors[vendor]={total:0,count:0,last:''};
     vendors[vendor].total+=a.amount;
@@ -8063,9 +9002,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (fcastTitle) fcastTitle.textContent = '7-Day Outlook — ' + locLabel;
     }
     // Apply season from settings if set
-    const settingsSeason = FARM_SETTINGS.get('season');
-    if (settingsSeason && !S.season) S.season = settingsSeason;
   }
+  // Season is derived, not stored forever: a manual override in Settings wins, otherwise follow today's date.
+  S.season = (typeof FARM_SETTINGS !== 'undefined' && FARM_SETTINGS.get('season')) || afmDefaultSeason();
 
   // Ensure arrays exist before any render
   if(!S.pestPlans) S.pestPlans=[];
@@ -8090,7 +9029,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   if(!S.wxActionLog) S.wxActionLog=[];
   if(!S.cycleCostLog) S.cycleCostLog=[];
   migrateAuxiliaryLogsToLedger();
-  runAfmMigrations();
+  await runAfmMigrations();
+  if(typeof CROP_TRACKER !== 'undefined') { CROP_TRACKER.migrateReferences(); CROP_TRACKER.renderDashStrip(); }
   setTimeout(() => { try { autoBackupIfDue(); renderBackupBanner(); renderBackupSettings(); } catch(_) {} }, 4000);
 
   // Update crop selector from dynamic crops list
@@ -9123,6 +10063,11 @@ function renderWxPestRisk(c, d) {
   const pestList = document.getElementById('wx-pest-list');
   const condEl   = document.getElementById('wx-pest-conditions');
   if(!pestCard || !pestList) return;
+  if(typeof MARKET_INTEL === 'undefined' || !MARKET_INTEL.isSouthPunjabMarket?.()) {
+    pestCard.style.display = 'none';
+    if(condEl) condEl.textContent = 'Regional pest thresholds are not configured for this farm profile.';
+    return;
+  }
   pestCard.style.display = '';
 
   // Attach rain7d to current object for use in triggers
@@ -9234,7 +10179,7 @@ function renderWxPestRisk(c, d) {
           </div>
           <div style="font-size:11px;background:#fff;border:1px solid var(--g2);border-radius:8px;padding:8px 10px;line-height:1.6;color:var(--g7)">
             <b>Action:</b> ${esc(r.action)}<br>
-            <span style="color:var(--g4)">Estimated cost: Rs ${r.costAc}/ac · ${esc(fieldNames)}</span>
+            <span style="color:var(--g4)">${afmCurrencyLabel()==='PKR'?`Estimated cost: ${fmtRs(r.costAc)}/ac`:'Cost varies by local supplier'} · ${esc(fieldNames)}</span>
           </div>
           ` : `
           <div style="font-size:11px;color:var(--g4);line-height:1.5">${esc(r.weatherNote)} — Monitor every 7 days.</div>
@@ -9367,8 +10312,8 @@ function openCycleCostModal(id) {
 
 function saveCycleCost() {
   const item = document.getElementById('cl-item').value.trim();
-  const amount = parseFloat(document.getElementById('cl-amount').value)||0;
-  if(!item||!amount) { toast('⚠️ Enter item and amount'); return; }
+  const amount = afmValidAmount(document.getElementById('cl-amount').value);
+  if(!item||!amount) { toast('⚠️ Enter item and an amount above zero'); return; }
   const log = {
     id: _editCostLogId||uid(),
     cycleId: document.getElementById('cl-cycle').value,
@@ -9397,7 +10342,7 @@ function pushCostToLedger(id) {
   const l=(S.cycleCostLog||[]).find(x=>x.id===id); if(!l) return;
   const cycle=S.cycles.find(c=>c.id===l.cycleId);
   const actType = l.category==='Labor'?'Labor (Shared)':l.category==='Spray'?'Spray':l.category==='Fertilizer'?'Fertilizer':l.category==='Irrigation'?'Irrigation':l.category==='Seed'?'Seed':'Expense';
-  const act={id:uid(),type:actType,fields:cycle?cycle.fields:[],crop:cycle?cycle.crop:'',amount:l.amount,unit:'Rs',date:l.date,note:l.item+(l.note?' — '+l.note:''),ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:'owner'};
+  const act={id:uid(),type:actType,fields:cycle?cycle.fields:[],crop:cycle?cycle.crop:'',amount:l.amount,unit:'money',isMoney:true,date:l.date,note:l.item+(l.note?' — '+l.note:''),ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:'owner'};
   S.activities.unshift(act);
   save(); closeGenericModal(); renderLedger(); renderDashIfActive();
   toast('✅ Pushed to Ledger — '+fmtRs(l.amount));
@@ -9608,9 +10553,15 @@ function renderCropCalendar() {
     custom:'border-left:3px solid var(--bl);background:var(--bll)',
   };
 
-  // Merge PMD entries + custom user entries
+  const southPunjabProfile = typeof MARKET_INTEL !== 'undefined' && !!MARKET_INTEL.isSouthPunjabMarket?.();
+  const profileNote = document.getElementById('cal-profile-note');
+  if(profileNote) profileNote.textContent = southPunjabProfile
+    ? 'PMD-aligned calendar for the South Punjab profile. Tap + Add Event to add custom field notes.'
+    : 'Regional calendar is paused for this farm profile. Add custom events based on your local crop calendar.';
+
+  // Merge only matching regional defaults with the farm's custom events.
   const allEvents = [
-    ...PMD_CALENDAR.filter(e => {
+    ...(southPunjabProfile ? PMD_CALENDAR : []).filter(e => {
       if(seasonFilter!=='all'&&e.season!==seasonFilter) return false;
       if(typeFilter!=='all'&&e.type!==typeFilter) return false;
       return true;
@@ -9760,33 +10711,13 @@ function afmSupportedCropCatalog() {
 function afmNormalizeSupportedCrops() {
   if(typeof S === 'undefined') return false;
   let changed = false;
-  const cropMeta = name => AFM_SUPPORTED_CROPS.find(c => c.name === afmCanonicalCrop(name));
-  const migrateCropRef = rec => {
-    if(!rec || rec.crop === undefined) return;
-    const next = afmCanonicalCrop(rec.crop);
-    if(next && next !== rec.crop) {
-      rec.crop = next;
-      const meta = cropMeta(next);
-      if(meta && rec.emoji !== undefined) rec.emoji = meta.emoji;
-      changed = true;
-    }
-  };
-
-  ['activities','cycles','tasks','fertPlans','irrPlans','pestPlans','cycleCostLog','wxActionLog','fieldObservations'].forEach(key => {
-    (S[key] || []).forEach(migrateCropRef);
-  });
-
-  const existingByName = {};
-  (S.crops || []).forEach(c => {
-    const name = afmCanonicalCrop(c.name);
-    if(afmIsSupportedCrop(name) && !existingByName[name]) existingByName[name] = {...c, name};
-  });
-  const normalized = AFM_SUPPORTED_CROPS.map(base => ({...base, ...(existingByName[base.name] || {}), id: base.id, name: base.name, emoji: base.emoji}));
-  if(JSON.stringify(S.crops || []) !== JSON.stringify(normalized)) {
-    S.crops = normalized;
+  // Preserve every user crop and its ID. The intelligence catalog is a reference library,
+  // never a replacement for the farm's master crop records.
+  if(!Array.isArray(S.crops)) { S.crops = []; changed = true; }
+  if(!S.crops.length && (typeof FARM_SETTINGS === 'undefined' || FARM_SETTINGS.get('agronomyRegion') !== 'other')) {
+    AFM_SUPPORTED_CROPS.forEach(base => S.crops.push({...base, id:uid()}));
     changed = true;
   }
-
   if(!S.fieldObservations) { S.fieldObservations = []; changed = true; }
   if(changed) save();
   return changed;
@@ -9905,3 +10836,62 @@ resetToDefault = function() {
   renderDash();
   renderCycles();
 };
+
+
+// ================================================================
+// AUDIT: record every delete on the farm-ledger side (Khata logs its own deletes)
+// Wraps each delete function: snapshot the record, run the original (it may be cancelled
+// at the confirm() prompt), and log only if the record is really gone afterwards.
+// ================================================================
+(function installDeleteAudit() {
+  const MAP = {
+    deleteAct:'activities', deleteSettlement:'settlements', deleteHarvestDist:'harvestDist', deleteHarvestLog:'harvestLogs',
+    deleteSacHarvest:'harvestSacLogs', deleteCottonPicking:'cottonPickings', deleteCottonPickerPayment:'cottonPickerPayments',
+    deleteCycle:'cycles', deleteField:'fields', deletePartner:'partners', deleteCrop:'crops', deleteInventoryItem:'inventory',
+    deleteCycleCost:'cycleCostLog', deleteTubewell:'tubewells', deleteTwLog:'tubewellLogs'
+  };
+  Object.keys(MAP).forEach(fn => {
+    const orig = window[fn];
+    if(typeof orig !== 'function') return;
+    window[fn] = function() {
+      const id = arguments[0], key = MAP[fn];
+      const before = (S[key] || []).find(r => r && r.id === id);
+      const out = orig.apply(this, arguments);
+      try {
+        if(before && !(S[key] || []).some(r => r && r.id === id)) {
+          recordAuditTrail(key, id, 'delete', before, null);
+          save();
+        }
+      } catch(_) {}
+      return out;
+    };
+  });
+})();
+
+
+// ================================================================
+// ERROR LOG - uncaught errors are kept locally (last 50) so a failure can be diagnosed instead of vanishing
+// ================================================================
+(function installErrorLog() {
+  const KEY = 'afm_error_log';
+  let lastToast = 0;
+  function push(kind, msg, where) {
+    try {
+      const log = JSON.parse(localStorage.getItem(KEY) || '[]');
+      log.unshift({ at: new Date().toISOString(), kind, msg: String(msg).slice(0, 300), where: String(where || '').slice(0, 200) });
+      localStorage.setItem(KEY, JSON.stringify(log.slice(0, 50)));
+    } catch(_) {}
+    if(Date.now() - lastToast > 15000) { lastToast = Date.now(); try { toast('⚠️ Something went wrong. Your data is safe - details saved in the error log.'); } catch(_) {} }
+  }
+  window.addEventListener('error', e => push('error', e.message, (e.filename || '').split('/').pop() + ':' + e.lineno));
+  window.addEventListener('unhandledrejection', e => push('promise', (e.reason && e.reason.message) || e.reason, ''));
+  window.afmErrorLogText = function() {
+    try { return JSON.parse(localStorage.getItem(KEY) || '[]').map(r => `${r.at} [${r.kind}] ${r.msg} ${r.where}`).join('\n') || 'No errors recorded.'; }
+    catch(_) { return 'Error log unreadable.'; }
+  };
+  window.afmCopyErrorLog = function() {
+    const t = window.afmErrorLogText();
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast('Error log copied'), () => alert(t));
+    else alert(t);
+  };
+})();

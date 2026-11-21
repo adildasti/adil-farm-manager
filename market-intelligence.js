@@ -1,10 +1,10 @@
 // ================================================================
-// ADIL FARM MANAGER — market-intelligence.js  v2.0
+// VILLICUS — market-intelligence.js  v2.0
 // ================================================================
 // PURPOSE:
 //   Live commodity mandi prices (Rice/Wheat/Cotton/Mung) and input
 //   cost reference (DAP, Urea, SOP, diesel, labour, tractor) for
-//   the Taunsa Sharif / D.G. Khan belt.
+//   South Punjab estimates and the farm's configurable market profile.
 //
 // ARCHITECTURE:
 //   Mirrors engine.js / ai-intelligence.js IIFE pattern.
@@ -52,15 +52,25 @@ const MARKET_INTEL = (() => {
   const STORAGE_KEY  = 'afm_market_v2';
   const CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours — input prices change slowly
   const API_URL      = 'https://api.anthropic.com/v1/messages';
+  function marketSettings() { return typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {}; }
+  function currencyLabel() { return String(marketSettings().currency || 'PKR').trim(); }
+  function isPakistanMarket() { return (marketSettings().marketCountry || 'Pakistan') === 'Pakistan'; }
+  function canUsePakistanFeeds() { return isPakistanMarket() && currencyLabel() === 'PKR'; }
+  function marketArea() { const s=marketSettings(); return String(s.marketRegion || s.locationName || (s.agronomyRegion === 'south-punjab' ? 'South Punjab' : '')).trim(); }
+  function marketProfileKey() { const s=marketSettings(); return [s.marketCountry||'Pakistan', marketArea(), currencyLabel()].join('|').toLowerCase(); }
+  function isSouthPunjabMarket() {
+    const area = marketArea().toLowerCase();
+    return isPakistanMarket() && marketSettings().agronomyRegion !== 'other' && (!area || /south\s*punjab|taunsa|d\.?\s*g\.?\s*khan|layyah|multan|rajanpur|bahawalpur/.test(area));
+  }
 
   // ── Commodity definitions ──────────────────────────────────────
   // id must match crop names used in app.js MANDI_DEFAULT where possible
   const COMMODITY_DEFS = [
-    { id:'basmati_1509',  label:'Basmati 1509 (Paddy)',    emoji:'🌾', unit:'Rs/maund', cropKey:'Rice',     note:'DG Khan/Multan mandi gate rate' },
+    { id:'basmati_1509',  label:'Basmati 1509 (Paddy)',    emoji:'🌾', unit:'Rs/maund', cropKey:'Rice',     note:'South Punjab paddy market rate' },
     { id:'basmati_pb07',  label:'PB-07 Paddy',             emoji:'🌾', unit:'Rs/maund', cropKey:null,       note:'Your variety — premium over 1509' },
     { id:'wheat',         label:'Wheat',                   emoji:'🌿', unit:'Rs/maund', cropKey:'Wheat',    note:'PASSCO support or open market' },
-    { id:'mung',          label:'Mung Bean (Moong)',        emoji:'🫘', unit:'Rs/maund', cropKey:'Mung Bean',note:'Taunsa/Layyah mandi rate' },
-    { id:'cotton',        label:'Cotton (Phutti)',          emoji:'🪴', unit:'Rs/maund', cropKey:'Cotton',   note:'DG Khan lint rate' },
+    { id:'mung',          label:'Mung Bean (Moong)',        emoji:'🫘', unit:'Rs/maund', cropKey:'Mung Bean',note:'South Punjab mandi rate' },
+    { id:'cotton',        label:'Cotton (Phutti)',          emoji:'🪴', unit:'Rs/maund', cropKey:'Cotton',   note:'South Punjab cotton market rate' },
     { id:'maize',         label:'Maize',                   emoji:'🌽', unit:'Rs/maund', cropKey:'Maize',    note:'Feed crop benchmark' },
   ];
 
@@ -161,13 +171,13 @@ const MARKET_INTEL = (() => {
     {
       id:'tractor_hour', label:'Tractor Hour (Local Hire)', emoji:'🚜',
       unit:'Rs/hour', category:'machinery',
-      note:'Taunsa/Layyah market rate — tillage/puddling',
+      note:'Regional tillage and puddling estimate',
       planItemMatch:['ploughing','rotavation','tillage','puddling','tractor','chisel','deep plough'],
     },
     {
       id:'labour_day', label:'Daily Labour (Farm Hand)', emoji:'👷',
       unit:'Rs/day', category:'labour',
-      note:'Taunsa rate incl. seasonal premium at transplant/harvest',
+      note:'Regional estimate including seasonal fieldwork premium',
       planItemMatch:['labour','labor','hand harvest','picking','bagging','gap filling','weeding','transplant labor'],
     },
   ];
@@ -187,6 +197,7 @@ const MARKET_INTEL = (() => {
         ts:           stored.ts,
         source:       stored.source      || 'cache',
         confidence:   stored.confidence  || 'low',
+        profileKey:   stored.profileKey  || '',
         commodities:  new Map(Object.entries(stored.commodities  || {})),
         inputs:       new Map(Object.entries(stored.inputs       || {})),
         _kgCatalog:   stored._kgCatalog  || [],
@@ -204,6 +215,7 @@ const MARKET_INTEL = (() => {
         ts:           data.ts,
         source:       data.source,
         confidence:   data.confidence,
+        profileKey:   data.profileKey || '',
         commodities:  Object.fromEntries(data.commodities),
         inputs:       Object.fromEntries(data.inputs),
         _kgCatalog:   data._kgCatalog   || [],
@@ -236,24 +248,20 @@ const MARKET_INTEL = (() => {
       day:'numeric', month:'long', year:'numeric', timeZone:'Asia/Karachi'
     });
 
+    const settings = marketSettings();
+    const country = settings.marketCountry || 'Pakistan';
+    const area = marketArea() || country;
+    const currency = currencyLabel();
+    const hasPakistanFeeds = country === 'Pakistan' && currency === 'PKR';
     const searchInstructions = hasWebSearch
-      ? `Search these sources in order of reliability:
-1. REAP (Rice Exporters Association of Pakistan) — basmati paddy prices
-2. PASSCO or Punjab Food Department — wheat support/procurement price
-3. NFDC (National Fertiliser Development Centre) or PSMA — DAP, Urea prices
-4. OGRA official website — HSD diesel ex-depot price
-5. Multan/DG Khan agri commodity market feeds — cotton, mung
-6. Any Pakistan agri news from last 7 days`
-      : `Use your training knowledge of Pakistan agricultural markets as of your most recent data.
-Provide your best estimates for the D.G. Khan / Taunsa Sharif / Layyah area of South Punjab, Pakistan.
-Be honest about confidence — use "low" if your data may be outdated, "medium" if from recent training data.`;
+      ? `Search current official commodity and agricultural market sources for ${area}, ${country}. Prefer local mandi, regulator, agricultural department, and dealer sources. Include the source and price date.`
+      : `Use only information relevant to ${area}, ${country}. Do not reuse another region's prices. Use null when prices are not verifiable and mark confidence low for estimates.`;
 
-    return `You are a Pakistan agricultural market data assistant. Today is ${today}.
+    return `You are an agricultural market data assistant for ${country}. Today is ${today}.
 
-IMPORTANT: Fertiliser prices (DAP, Urea, SOP, MOP, Nitrophos, CAN) and diesel will be supplied from
-kissanghar.pk and PSO Pakistan live scrapes AFTER this call. You do NOT need to provide those — leave
-them as null. Focus your effort on: commodity prices (paddy, wheat, cotton, mung, maize) and
-pesticide/labour rates which cannot be scraped automatically.
+The farm market area is ${area}. Report all numeric prices in ${currency} as quoted locally. Do not convert currencies or reuse South Punjab/Pakistan prices for another region.
+${hasPakistanFeeds ? 'Pakistan-only price feeds may provide fertilizer and fuel references after this call; leave those as null when a local feed is used.' : 'No Pakistan-only price feeds apply to this market. Estimate local commodities only when supported by current sources; otherwise leave prices null.'}
+Focus on crop prices and local input costs for this market.
 
 ${searchInstructions}
 
@@ -264,39 +272,39 @@ Respond ONLY with a single valid JSON object. No preamble. No explanation. No ma
   "source_note": "brief description of main source(s) used",
   "confidence": "high|medium|low",
   "commodities": {
-    "basmati_1509": { "price": NUMBER_OR_NULL, "unit": "Rs per 40kg maund", "trend": "up|down|stable|unknown", "note": "mandi source / city" },
-    "basmati_pb07": { "price": NUMBER_OR_NULL, "unit": "Rs per 40kg maund", "trend": "up|down|stable|unknown", "note": "mandi source / city" },
-    "basmati_1121": { "price": NUMBER_OR_NULL, "unit": "Rs per 40kg maund", "trend": "up|down|stable|unknown", "note": "" },
-    "wheat":        { "price": NUMBER_OR_NULL, "unit": "Rs per 40kg maund", "trend": "up|down|stable|unknown", "note": "PASSCO or open market" },
-    "mung":         { "price": NUMBER_OR_NULL, "unit": "Rs per 40kg maund", "trend": "up|down|stable|unknown", "note": "" },
-    "cotton":       { "price": NUMBER_OR_NULL, "unit": "Rs per 40kg maund", "trend": "up|down|stable|unknown", "note": "phutti or lint" },
-    "maize":        { "price": NUMBER_OR_NULL, "unit": "Rs per 40kg maund", "trend": "up|down|stable|unknown", "note": "" },
-    "sesame":       { "price": NUMBER_OR_NULL, "unit": "Rs per 40kg maund", "trend": "up|down|stable|unknown", "note": "" }
+    "basmati_1509": { "price": NUMBER_OR_NULL, "unit": "${currency} per 40kg", "trend": "up|down|stable|unknown", "note": "market source / city" },
+    "basmati_pb07": { "price": NUMBER_OR_NULL, "unit": "${currency} per 40kg", "trend": "up|down|stable|unknown", "note": "market source / city" },
+    "basmati_1121": { "price": NUMBER_OR_NULL, "unit": "${currency} per 40kg", "trend": "up|down|stable|unknown", "note": "" },
+    "wheat":        { "price": NUMBER_OR_NULL, "unit": "${currency} per 40kg", "trend": "up|down|stable|unknown", "note": "market or support price source" },
+    "mung":         { "price": NUMBER_OR_NULL, "unit": "${currency} per 40kg", "trend": "up|down|stable|unknown", "note": "" },
+    "cotton":       { "price": NUMBER_OR_NULL, "unit": "${currency} per 40kg", "trend": "up|down|stable|unknown", "note": "raw cotton or lint" },
+    "maize":        { "price": NUMBER_OR_NULL, "unit": "${currency} per 40kg", "trend": "up|down|stable|unknown", "note": "" },
+    "sesame":       { "price": NUMBER_OR_NULL, "unit": "${currency} per 40kg", "trend": "up|down|stable|unknown", "note": "" }
   },
   "inputs": {
-    "dap":           { "price": null, "unit": "Rs per 50kg bag",  "note": "auto-fetched from kissanghar.pk" },
-    "urea":          { "price": null, "unit": "Rs per 50kg bag",  "note": "auto-fetched from kissanghar.pk" },
-    "sop":           { "price": null, "unit": "Rs per 50kg bag",  "note": "auto-fetched from kissanghar.pk" },
-    "mop":           { "price": null, "unit": "Rs per 50kg bag",  "note": "auto-fetched from kissanghar.pk" },
-    "nitrophos":     { "price": null, "unit": "Rs per 50kg bag",  "note": "auto-fetched from kissanghar.pk" },
-    "can":           { "price": null, "unit": "Rs per 50kg bag",  "note": "auto-fetched from kissanghar.pk" },
-    "np_16_20":      { "price": NUMBER_OR_NULL, "unit": "Rs per 50kg bag",  "note": "" },
-    "zinc_sulphate": { "price": NUMBER_OR_NULL, "unit": "Rs per kg",        "note": "chelated zinc powder" },
-    "chlorpyrifos":  { "price": NUMBER_OR_NULL, "unit": "Rs per litre",     "note": "40% EC, Taunsa dealer" },
-    "imidacloprid":  { "price": NUMBER_OR_NULL, "unit": "Rs per litre",     "note": "200SL" },
-    "lambda":        { "price": NUMBER_OR_NULL, "unit": "Rs per litre",     "note": "2.5EC Lambda-cyhalothrin" },
-    "nominee":       { "price": NUMBER_OR_NULL, "unit": "Rs per litre",     "note": "Nominee Gold / Pretilachlor" },
-    "vitavax":       { "price": NUMBER_OR_NULL, "unit": "Rs per kg",        "note": "Vitavax Power seed treatment" },
-    "diesel":        { "price": null,           "unit": "Rs per litre",     "note": "auto-fetched from PSO/Shell" },
-    "tractor_hour":  { "price": NUMBER_OR_NULL, "unit": "Rs per hour",      "note": "Taunsa/Layyah hire rate" },
-    "labour_day":    { "price": NUMBER_OR_NULL, "unit": "Rs per day",       "note": "farm labour Taunsa" },
-    "transplant_day":{ "price": NUMBER_OR_NULL, "unit": "Rs per day",       "note": "paddy transplanting labour" }
+    "dap":           { "price": null, "unit": "${currency} per 50kg bag",  "note": "local source" },
+    "urea":          { "price": null, "unit": "${currency} per 50kg bag",  "note": "local source" },
+    "sop":           { "price": null, "unit": "${currency} per 50kg bag",  "note": "local source" },
+    "mop":           { "price": null, "unit": "${currency} per 50kg bag",  "note": "local source" },
+    "nitrophos":     { "price": null, "unit": "${currency} per 50kg bag",  "note": "local source" },
+    "can":           { "price": null, "unit": "${currency} per 50kg bag",  "note": "local source" },
+    "np_16_20":      { "price": NUMBER_OR_NULL, "unit": "${currency} per 50kg bag",  "note": "" },
+    "zinc_sulphate": { "price": NUMBER_OR_NULL, "unit": "${currency} per kg",        "note": "" },
+    "chlorpyrifos":  { "price": NUMBER_OR_NULL, "unit": "${currency} per litre",     "note": "" },
+    "imidacloprid":  { "price": NUMBER_OR_NULL, "unit": "${currency} per litre",     "note": "" },
+    "lambda":        { "price": NUMBER_OR_NULL, "unit": "${currency} per litre",     "note": "" },
+    "nominee":       { "price": NUMBER_OR_NULL, "unit": "${currency} per litre",     "note": "" },
+    "vitavax":       { "price": NUMBER_OR_NULL, "unit": "${currency} per kg",        "note": "" },
+    "diesel":        { "price": null,           "unit": "${currency} per litre",     "note": "local source" },
+    "tractor_hour":  { "price": NUMBER_OR_NULL, "unit": "${currency} per hour",      "note": "" },
+    "labour_day":    { "price": NUMBER_OR_NULL, "unit": "${currency} per day",       "note": "" },
+    "transplant_day":{ "price": NUMBER_OR_NULL, "unit": "${currency} per day",       "note": "" }
   }
 }
 
 Rules:
-- Leave dap/urea/sop/mop/nitrophos/can/diesel as null — they are overwritten by live scrapes after this call
-- All grain prices: Rs per 40kg maund. All fertiliser: Rs per 50kg bag
+- Leave dap/urea/sop/mop/nitrophos/can/diesel as null when local live feeds provide them
+- Use ${currency} for all prices. Describe the actual unit and local market convention.
 - Use null if you cannot verify — do NOT guess
 - source_note: name the actual source used (REAP, mandi, news article, etc.)
 - confidence: high = official/today, medium = reliable recent knowledge, low = older/estimated`;
@@ -506,6 +514,9 @@ Rules:
   // ── Static fallback prices (estimates for DG Khan / Taunsa) ──────────────────
   // Shown when both AI call and cache fail — ensures UI is never blank.
   function _staticFallback() {
+    if(!isSouthPunjabMarket() || currencyLabel() !== 'PKR') {
+      return {ts:null,source:'No local market estimate is configured. Add a regional AI source or enter local prices.',confidence:'low',commodities:new Map(COMMODITY_DEFS.map(d=>[d.id,{price:null,note:'Set a local price for this market.'}])),inputs:new Map(INPUT_DEFS.map(d=>[d.id,{price:null,note:'Set a local price for this market.'}]))};
+    }
     const commodities = new Map([
       ['basmati_1509', { price: 4800,  unit: 'Rs per 40kg maund', trend: 'unknown', note: 'Estimated — verify with local arthee' }],
       ['basmati_pb07', { price: 5100,  unit: 'Rs per 40kg maund', trend: 'unknown', note: 'Estimated — verify with local arthee' }],
@@ -584,6 +595,7 @@ Rules:
 
   async function _fetchLivePrices() {
     const live = {};
+    if(!canUsePakistanFeeds()) return live;
     const today = todayStr();
     const T = ms => new Promise((_, r) => setTimeout(() => r(new Error('to')), ms));
 
@@ -1078,6 +1090,10 @@ Rules:
   async function refresh(force = false) {
     if (!_cache) _cache = _loadCache();
 
+    const profileKey = marketProfileKey();
+    if(_cache && _cache.profileKey && _cache.profileKey !== profileKey) { _cache = null; try { localStorage.removeItem(STORAGE_KEY); } catch(_) {} }
+    if(_cache && !_cache.profileKey && (!isSouthPunjabMarket() || currencyLabel() !== 'PKR')) { _cache = null; try { localStorage.removeItem(STORAGE_KEY); } catch(_) {} }
+
     if (!force && _cache && !_isStale(_cache.ts)) return _cache;
 
     // In-flight dedup: if a fetch is already running, return the same promise.
@@ -1173,6 +1189,7 @@ Rules:
     if (liveData._kgCatalogTs)         { parsed._kgCatalogTs = liveData._kgCatalogTs; }
     if (liveData._pkrRate)             { parsed._pkrRate     = liveData._pkrRate; }
 
+    parsed.profileKey = marketProfileKey();
     _cache = parsed;
     _saveCache(_cache);
     return _cache;
@@ -1242,58 +1259,58 @@ Rules:
       const dap  = _cache.inputs.get('dap');
       const urea = _cache.inputs.get('urea');
       const sop  = _cache.inputs.get('sop');
-      if (dap?.price)  hints.push(`DAP: Rs ${dap.price.toLocaleString('en-PK')}/bag`);
-      if (urea?.price) hints.push(`Urea: Rs ${urea.price.toLocaleString('en-PK')}/bag`);
-      if (sop?.price)  hints.push(`SOP: Rs ${sop.price.toLocaleString('en-PK')}/bag`);
+      if (dap?.price)  hints.push(`DAP: ${currencyLabel()} ${dap.price.toLocaleString('en-US')}/bag`);
+      if (urea?.price) hints.push(`Urea: ${currencyLabel()} ${urea.price.toLocaleString('en-US')}/bag`);
+      if (sop?.price)  hints.push(`SOP: ${currencyLabel()} ${sop.price.toLocaleString('en-US')}/bag`);
     }
 
     if (type === 'Spray') {
       const cp = _cache.inputs.get('chlorpyrifos');
       const im = _cache.inputs.get('imidacloprid');
       const lm = _cache.inputs.get('lambda');
-      if (cp?.price) hints.push(`Chlorpyrifos 40EC: Rs ${cp.price.toLocaleString('en-PK')}/L`);
-      if (im?.price) hints.push(`Imidacloprid 200SL: Rs ${im.price.toLocaleString('en-PK')}/L`);
-      if (lm?.price) hints.push(`Lambda: Rs ${lm.price.toLocaleString('en-PK')}/L`);
+      if (cp?.price) hints.push(`Chlorpyrifos 40EC: ${currencyLabel()} ${cp.price.toLocaleString('en-US')}/L`);
+      if (im?.price) hints.push(`Imidacloprid 200SL: ${currencyLabel()} ${im.price.toLocaleString('en-US')}/L`);
+      if (lm?.price) hints.push(`Lambda: ${currencyLabel()} ${lm.price.toLocaleString('en-US')}/L`);
     }
 
     if (type === 'Irrigation') {
       const diesel = _cache.inputs.get('diesel');
       const tw     = _cache.inputs.get('tractor_hour');
-      if (diesel?.price) hints.push(`Diesel HSD: Rs ${diesel.price.toLocaleString('en-PK')}/L`);
-      if (tw?.price)     hints.push(`Tractor hire: Rs ${tw.price.toLocaleString('en-PK')}/hr`);
+      if (diesel?.price) hints.push(`Diesel HSD: ${currencyLabel()} ${diesel.price.toLocaleString('en-US')}/L`);
+      if (tw?.price)     hints.push(`Tractor hire: ${currencyLabel()} ${tw.price.toLocaleString('en-US')}/hr`);
     }
 
     if (type === 'Labor (Shared)' || type === 'Labor (Partner)' || type === 'Labor (Owner)') {
       const lab = _cache.inputs.get('labour_day');
       const tw  = _cache.inputs.get('tractor_hour');
-      if (lab?.price) hints.push(`Farm hand: Rs ${lab.price.toLocaleString('en-PK')}/day`);
-      if (tw?.price)  hints.push(`Tractor hire: Rs ${tw.price.toLocaleString('en-PK')}/hr`);
+      if (lab?.price) hints.push(`Farm hand: ${currencyLabel()} ${lab.price.toLocaleString('en-US')}/day`);
+      if (tw?.price)  hints.push(`Tractor hire: ${currencyLabel()} ${tw.price.toLocaleString('en-US')}/hr`);
     }
 
     if (type === 'Seed') {
       // Show retail seed reference prices from kissanghar
       const seeds = _cache.seeds || {};
-      if (seeds.pb07_seed?.price)          hints.push(`PB-07 seed: Rs ${seeds.pb07_seed.price.toLocaleString('en-PK')} (retail bag)`);
-      if (seeds.basmati_1509_seed?.price)  hints.push(`Basmati 1509 seed: Rs ${seeds.basmati_1509_seed.price.toLocaleString('en-PK')} (retail bag)`);
-      if (seeds.wheat_seed?.price)         hints.push(`Wheat seed: Rs ${seeds.wheat_seed.price.toLocaleString('en-PK')} (retail bag)`);
-      if (seeds.mung_seed?.price)          hints.push(`Mung seed: Rs ${seeds.mung_seed.price.toLocaleString('en-PK')}/kg`);
-      if (seeds.cotton_seed?.price)        hints.push(`Cotton seed: Rs ${seeds.cotton_seed.price.toLocaleString('en-PK')} (retail bag)`);
+      if (seeds.pb07_seed?.price)          hints.push(`PB-07 seed: ${currencyLabel()} ${seeds.pb07_seed.price.toLocaleString('en-US')} (retail bag)`);
+      if (seeds.basmati_1509_seed?.price)  hints.push(`Basmati 1509 seed: ${currencyLabel()} ${seeds.basmati_1509_seed.price.toLocaleString('en-US')} (retail bag)`);
+      if (seeds.wheat_seed?.price)         hints.push(`Wheat seed: ${currencyLabel()} ${seeds.wheat_seed.price.toLocaleString('en-US')} (retail bag)`);
+      if (seeds.mung_seed?.price)          hints.push(`Mung seed: ${currencyLabel()} ${seeds.mung_seed.price.toLocaleString('en-US')}/kg`);
+      if (seeds.cotton_seed?.price)        hints.push(`Cotton seed: ${currencyLabel()} ${seeds.cotton_seed.price.toLocaleString('en-US')} (retail bag)`);
       // Also show DAP as basal dose reminder
       const dap = _cache.inputs.get('dap');
-      if (dap?.price) hints.push(`DAP (basal): Rs ${dap.price.toLocaleString('en-PK')}/bag`);
+      if (dap?.price) hints.push(`DAP (basal): ${currencyLabel()} ${dap.price.toLocaleString('en-US')}/bag`);
     }
 
     if (type === 'Sale') {
       COMMODITY_DEFS.forEach(def => {
         const val = _cache.commodities.get(def.id);
-        if (val?.price) hints.push(`${def.emoji} ${def.label}: Rs ${val.price.toLocaleString('en-PK')}/mnd`);
+        if (val?.price) hints.push(`${def.emoji} ${def.label}: ${currencyLabel()} ${val.price.toLocaleString('en-US')}/mnd`);
       });
     }
 
     if (type === 'Harvest') {
       COMMODITY_DEFS.slice(0, 4).forEach(def => {
         const val = _cache.commodities.get(def.id);
-        if (val?.price) hints.push(`${def.emoji} ${def.label}: Rs ${val.price.toLocaleString('en-PK')}/mnd`);
+        if (val?.price) hints.push(`${def.emoji} ${def.label}: ${currencyLabel()} ${val.price.toLocaleString('en-US')}/mnd`);
       });
     }
 
@@ -1353,7 +1370,7 @@ Rules:
       const trendIcon  = { up:'↑', down:'↓', stable:'→', unknown:'' }[trend] || '';
       return `<div style="flex:1;min-width:0;background:var(--bg2,#f5f5f5);border-radius:9px;padding:9px 10px;position:relative">
         <div style="font-size:10px;color:var(--g4,#888);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${def.emoji} ${def.label}</div>
-        <div style="font-size:14px;font-weight:700;color:${price ? 'var(--fg,#111)' : 'var(--g4,#999)'};margin-top:2px">${price ? 'Rs ' + price.toLocaleString('en-PK') : '—'}</div>
+        <div style="font-size:14px;font-weight:700;color:${price ? 'var(--fg,#111)' : 'var(--g4,#999)'};margin-top:2px">${price ? currencyLabel()+' ' + price.toLocaleString('en-US') : '—'}</div>
         <div style="font-size:9px;color:var(--g4,#888)">per maund</div>
         ${price ? `<span style="position:absolute;top:8px;right:8px;font-size:11px;color:${trendColor};font-weight:700">${trendIcon}</span>` : ''}
       </div>`;
@@ -1371,7 +1388,7 @@ Rules:
       const price = val?.price ?? null;
       return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--bd,#eee)">
         <span style="font-size:12px;color:var(--fg,#222)">${def.emoji} ${shortLabel}</span>
-        <span style="font-size:12px;font-weight:700;color:var(--fg,#111)">${price ? 'Rs ' + price.toLocaleString('en-PK') : '—'} <span style="font-weight:400;color:var(--g4,#888);font-size:10px">/${id === 'diesel' ? 'L' : 'bag'}</span></span>
+        <span style="font-size:12px;font-weight:700;color:var(--fg,#111)">${price ? currencyLabel()+' ' + price.toLocaleString('en-US') : '—'} <span style="font-weight:400;color:var(--g4,#888);font-size:10px">/${id === 'diesel' ? 'L' : 'bag'}</span></span>
       </div>`;
     }).join('');
 
@@ -1398,7 +1415,7 @@ Rules:
     const settings = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
     if (!settings.aiApiKey && !settings.anthropicKey) { el.innerHTML = _noKeyHTML('full'); return; }
 
-    el.innerHTML = _loadingHTML('Searching mandi rates and input prices for D.G. Khan / Taunsa belt…');
+    el.innerHTML = _loadingHTML(`Searching market rates for ${marketArea() || marketSettings().marketCountry || 'your farm region'}…`);
 
     try {
       const data = await refresh();
@@ -1428,7 +1445,7 @@ Rules:
       return `<tr>
         <td style="padding:10px 8px;border-bottom:1px solid var(--bd,#eee);font-size:13px">${def.emoji} ${def.label}</td>
         <td style="padding:10px 8px;border-bottom:1px solid var(--bd,#eee);font-size:15px;font-weight:700;text-align:right;color:${price ? 'var(--fg,#111)' : 'var(--g4,#999)'}">
-          ${price ? 'Rs ' + price.toLocaleString('en-PK') : '—'}
+          ${price ? currencyLabel()+' ' + price.toLocaleString('en-US') : '—'}
         </td>
         <td style="padding:10px 8px;border-bottom:1px solid var(--bd,#eee);text-align:center;font-size:13px;font-weight:700;color:${trendColor}">${trendIcon}</td>
         <td style="padding:10px 8px;border-bottom:1px solid var(--bd,#eee);font-size:10px;color:var(--g4,#888);max-width:120px">${val?.note || def.note}</td>
@@ -1456,9 +1473,9 @@ Rules:
         return `<tr>
           <td style="padding:9px 8px;border-bottom:1px solid var(--bd,#eee);font-size:12px">${def.label}</td>
           <td style="padding:9px 8px;border-bottom:1px solid var(--bd,#eee);font-size:14px;font-weight:700;text-align:right;color:${price ? 'var(--fg,#111)' : 'var(--g4,#999)'}">
-            ${price ? 'Rs ' + price.toLocaleString('en-PK') : '—'}
+            ${price ? currencyLabel()+' ' + price.toLocaleString('en-US') : '—'}
           </td>
-          <td style="padding:9px 8px;border-bottom:1px solid var(--bd,#eee);font-size:10px;color:var(--g4,#888)">${def.unit.replace('Rs/', '/')}</td>
+          <td style="padding:9px 8px;border-bottom:1px solid var(--bd,#eee);font-size:10px;color:var(--g4,#888)">${def.unit.replace(/\bRs\b/g,currencyLabel()).replace('Rs/',''+currencyLabel()+'/')}</td>
           <td style="padding:9px 8px;border-bottom:1px solid var(--bd,#eee);font-size:10px;color:var(--g4,#888)">${val?.note || def.note}</td>
         </tr>`;
       }).join('');
@@ -1475,7 +1492,7 @@ Rules:
       <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0 8px">
         <div>
           <div style="font-size:16px;font-weight:700;color:var(--fg,#111)">📊 Market Intelligence</div>
-          <div style="font-size:11px;color:var(--g4,#888)">D.G. Khan / Taunsa belt · ${ts}</div>
+          <div style="font-size:11px;color:var(--g4,#888)">${esc(marketArea() || marketSettings().marketCountry || 'Farm market')} · ${ts}</div>
         </div>
         <button onclick="MARKET_INTEL.forceRefresh()"
           style="background:var(--bl,#1976d2);color:#fff;border:none;border-radius:8px;padding:7px 12px;font-size:12px;cursor:pointer;font-family:var(--fn)">
@@ -1493,7 +1510,7 @@ Rules:
       </div>
 
       <!-- Commodity prices -->
-      <div style="font-size:13px;font-weight:700;color:var(--fg,#222);margin-bottom:8px">🌾 Commodity Prices (Rs per 40kg Maund)</div>
+      <div style="font-size:13px;font-weight:700;color:var(--fg,#222);margin-bottom:8px">🌾 Commodity Prices (${currencyLabel()} per 40kg)</div>
       <div style="border-radius:12px;overflow:hidden;border:1px solid var(--bd,#e0e0e0);margin-bottom:16px">
         <table style="width:100%;border-collapse:collapse">
           <thead><tr style="background:var(--g1,#f5f5f5)">
@@ -1530,7 +1547,7 @@ Rules:
       <div style="font-size:10px;color:var(--g4,#999);line-height:1.7;padding:0 2px">
         ℹ️ Prices are indicative. Verify with your local arthee before selling.
         Mandi prices vary by grade, moisture, and buyer. Input prices are dealer-level estimates
-        for D.G. Khan / Taunsa and may differ by 5–10% from your supplier.
+        for ${marketArea() || 'your configured market'} and may differ from your supplier.
         <br><strong>Ledger entries are not affected by market data</strong> — you enter actual costs manually.
       </div>
     </div>`;
@@ -1553,7 +1570,7 @@ Rules:
       const def = SEED_LABELS[k] || { label:k, emoji:'🌱' };
       return `<tr>
         <td style="padding:9px 8px;border-bottom:1px solid var(--bd,#eee);font-size:12px">${def.emoji} ${def.label}</td>
-        <td style="padding:9px 8px;border-bottom:1px solid var(--bd,#eee);font-size:14px;font-weight:700;text-align:right;color:var(--fg,#111)">Rs ${v.price.toLocaleString('en-PK')}</td>
+        <td style="padding:9px 8px;border-bottom:1px solid var(--bd,#eee);font-size:14px;font-weight:700;text-align:right;color:var(--fg,#111)">${currencyLabel()} ${v.price.toLocaleString('en-US')}</td>
         <td style="padding:9px 8px;border-bottom:1px solid var(--bd,#eee);font-size:10px;color:var(--g4,#888)">${v.unit}</td>
         <td style="padding:9px 8px;border-bottom:1px solid var(--bd,#eee);font-size:10px;color:var(--g4,#888)">${v.note||''}</td>
       </tr>`;
@@ -1578,6 +1595,7 @@ Rules:
 
   // ── Sell / Hold decision widget ────────────────────────────────
   function _sellHoldHTML(pb07, rice1509) {
+    if(!isSouthPunjabMarket() || currencyLabel() !== 'PKR') return '';
     const price = pb07?.price || rice1509?.price;
     if (!price) return '';
     const label = pb07?.price ? 'PB-07' : 'Basmati 1509';
@@ -1606,7 +1624,7 @@ Rules:
       <div style="font-size:12px;font-weight:700;color:${color};margin-bottom:5px">⚡ Sell / Hold — ${label}</div>
       <div style="font-size:13px;color:${color};font-weight:600;line-height:1.5">${signal}</div>
       <div style="font-size:10px;color:${color};opacity:.7;margin-top:6px">
-        Thresholds: Hold below Rs ${HOLD_FLOOR.toLocaleString('en-PK')}/mnd · Consider selling above Rs ${SELL_CEIL.toLocaleString('en-PK')}/mnd.
+        Thresholds: Hold below ${currencyLabel()} ${HOLD_FLOOR.toLocaleString('en-US')}/mnd · Consider selling above ${currencyLabel()} ${SELL_CEIL.toLocaleString('en-US')}/mnd.
         Adjust based on your storage cost and outstanding debt position.
       </div>
     </div>`;
@@ -1658,7 +1676,7 @@ Rules:
       <br><br>
       <a href="#" onclick="typeof showPage !== 'undefined' && showPage('settings');return false"
         style="color:var(--bl,#1976d2);font-weight:600">→ Add API key in ⚙️ Settings</a>
-      &nbsp;(${providerLabel} or any other provider) to enable live price feeds for D.G. Khan / Taunsa mandis.
+      &nbsp;(${providerLabel} or any other provider) to request prices for ${marketArea() || 'your configured market'}.
     </div>`;
   }
 
@@ -1695,6 +1713,9 @@ Rules:
 
     // Internal cache accessor — used by KG_CATALOG to read _kgCatalog without a copy
     _getInternalCache: () => _cache,
+    isPakistanMarket,
+    canUsePakistanFeeds,
+    isSouthPunjabMarket,
 
     // Metadata (for other modules to introspect)
     COMMODITY_DEFS,
@@ -1840,7 +1861,7 @@ const KG_CATALOG = (() => {
           </td>
           <td style="padding:9px 10px 9px 8px;font-size:13px;font-weight:800;color:var(--gd);
             text-align:right;white-space:nowrap">
-            Rs&nbsp;${(p.price||0).toLocaleString()}
+            ${currencyLabel()}&nbsp;${(p.price||0).toLocaleString()}
           </td>
         </tr>`;
       }).join('');
@@ -1917,12 +1938,16 @@ const KG_CATALOG = (() => {
 // Tab switcher for market page
 let _mktTab = 'prices';
 function switchMarketTab(tab, el) {
+  const catalog = document.getElementById('market-tab-catalog');
+  if(tab === 'catalog' && !MARKET_INTEL.canUsePakistanFeeds()) {
+    if(catalog) catalog.innerHTML = '<div style="padding:22px 16px;font-size:13px;color:var(--g4)">The Kissanghar catalog is Pakistan-specific and shown only for PKR markets. Add prices from a local supplier for this region.</div>';
+  }
   _mktTab = tab;
   document.getElementById('market-tab-prices').classList.toggle('hidden', tab !== 'prices');
   document.getElementById('market-tab-catalog').classList.toggle('hidden', tab !== 'catalog');
   document.querySelectorAll('#market-tabs .section-tab').forEach(t => t.classList.remove('active'));
   if (el) el.classList.add('active');
-  if (tab === 'catalog') KG_CATALOG.init();
+  if (tab === 'catalog' && MARKET_INTEL.canUsePakistanFeeds()) KG_CATALOG.init();
 }
 
 function kgSetCat(cat, el) {
