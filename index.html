@@ -357,7 +357,9 @@
   </div>
   <div id="hl-summary" style="padding:0 12px"></div>
   <div class="timeline" id="hl-feed"></div>
+  <div id="hl-extra" style="padding:0 12px"></div>
   <div class="sep16"></div>
+  <div id="hl-selbar" class="hf-selbar hidden"></div>
 </div>
 
 <!-- ===== ANALYTICS ===== -->
@@ -768,7 +770,7 @@
     <div id="settlement-balance-card" style="border-radius:14px;padding:14px 16px;margin-bottom:12px"></div>
     <div class="sh" style="margin:0 0 8px"><div class="st">Unsettled Transactions</div><div class="sl2" onclick="showPage('ledger')">All Ledger →</div></div>
     <div id="settlement-items-list"></div>
-    <div class="sh" style="margin:12px 0 8px"><div class="st">Grain In Hand (Harvest Register)</div><div class="sl2" onclick="showPage('harvest-register')">Register →</div></div>
+    <div class="sh" style="margin:12px 0 8px"><div class="st">Who Took What: Grain, Sales &amp; Lots</div><div class="sl2" onclick="showPage('harvest-register')">Register →</div></div>
     <div id="settlement-grain-list"></div>
     <div class="sh" style="margin:12px 0 8px"><div class="st">Yield Distributions</div><button class="btn-p" style="padding:6px 14px;font-size:13px" onclick="openHarvestDistModal()">+ Log Distribution</button></div>
     <div id="settlement-yield-list"></div>
@@ -1195,6 +1197,7 @@ function filterTasks(el, filter) {
 <script src="cloud-sync.js"></script>
 <script src="app.js"></script>
 <script src="khata.js"></script>
+<script src="harvest-flow.js"></script>
 <script src="engine.js"></script>
 <script src="market-intelligence.js"></script>
 <script src="ai-intelligence.js"></script>

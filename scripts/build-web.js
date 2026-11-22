@@ -8,6 +8,7 @@ const entries = [
   'style.css',
   'app.js',
   'khata.js',
+  'harvest-flow.js',
   'engine.js',
   'market-intelligence.js',
   'ai-intelligence.js',
@@ -50,7 +51,7 @@ for (const entry of entries) {
 // Top-level names are not mangled, so inline onclick="..." handlers keep working; function names are kept.
 // sw.js and the already-minified vendor/ libraries are left untouched. Skip with: node scripts/build-web.js --no-minify
 const minifyTargets = [
-  'app.js', 'khata.js', 'engine.js', 'market-intelligence.js', 'ai-intelligence.js',
+  'app.js', 'khata.js', 'harvest-flow.js', 'engine.js', 'market-intelligence.js', 'ai-intelligence.js',
   'crop-tracker.js', 'plans-v2.js', 'settings.js', 'cloud-sync.js', 'lazy-libs.js', 'a11y.js'
 ];
 

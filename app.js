@@ -54,6 +54,8 @@ function defaultState() {
     harvestSacSeq: {prefixA:'FARM', prefixB:'FARM', nextNo:1},
     cottonPickings: [],
     cottonPickerPayments: [],
+    harvestSales: [],
+    harvestLots: [],
     mandiOverrides: {},
     wxActionLog: [],
     cropCalendarEvents: [],
@@ -76,7 +78,7 @@ const AFM_STATE_ID = 'farm';
 const AFM_ARRAY_KEYS = ['activities','cycles','fields','partners','crops','fertPlans','irrPlans',
   'pestPlans','cropSeasonPlans','loans','repayments','receivables','receivablePayments','settlements','notes',
   'reminders','tasks','inventory','tubewells','tubewellLogs','harvestLogs','harvestDist',
-  'harvestSacLogs','cottonPickings','cottonPickerPayments','khataParties','khataEntries',
+  'harvestSacLogs','cottonPickings','cottonPickerPayments','harvestSales','harvestLots','khataParties','khataEntries',
   'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail'];
 let _afmDbPromise = null;
 let _afmStorageReady = false;
@@ -1037,7 +1039,7 @@ function importData() {
         const arrayKeys = ['activities','cycles','fields','partners','crops','fertPlans','irrPlans',
           'pestPlans','cropSeasonPlans','loans','repayments','receivables','receivablePayments','settlements','notes',
           'reminders','tasks','inventory','tubewells','tubewellLogs','harvestLogs','harvestDist',
-          'harvestSacLogs','cottonPickings','cottonPickerPayments',
+          'harvestSacLogs','cottonPickings','cottonPickerPayments','harvestSales','harvestLots',
           'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail','khataParties','khataEntries'];
         arrayKeys.forEach(k => { if(!Array.isArray(S[k])) S[k] = []; });
         if(typeof S.mandiOverrides !== 'object' || Array.isArray(S.mandiOverrides)) S.mandiOverrides = {};
@@ -2685,7 +2687,8 @@ function calcPartnerBalance(partnerId) {
           }
         });
       });
-      registerCustodyItems().forEach(r => {
+      if(typeof hfGrainPairBalance === 'function') balance += hfGrainPairBalance(pid);
+      else registerCustodyItems().forEach(r => {
         const shares = afmPartnerShareRows({partnerPct:100-r.ownerPct, ownerPct:r.ownerPct, fieldIds:r.cycle?.fieldIds, fields:r.cycle?.fields}, S);
         const pct = shares.find(x => x.partnerId === pid)?.pct || 0;
         balance += r.value * (100-r.ownerPct > 0 ? pct / (100-r.ownerPct) : 0);
@@ -4286,6 +4289,7 @@ function saveSacHarvest(addAnother) {
 function deleteSacHarvest(id) {
   const rec = (S.harvestSacLogs || []).find(x => x.id === id);
   if(!rec) return;
+  if(typeof hfDeleteBlocked === 'function' && hfDeleteBlocked(rec)) return;
   if(!confirm('Delete this sac weight and its linked harvest yield entry?')) return;
   S.harvestSacLogs = (S.harvestSacLogs || []).filter(x => x.id !== id);
   S.activities = (S.activities || []).filter(a => a.id !== rec.ledgerActivityId && !(a.source === 'harvestSac' && a.sourceId === id));
@@ -4389,6 +4393,7 @@ function deleteCottonPicking(id) {
   const rec = (S.cottonPickings || []).find(x => x.id === id);
   if(!rec) return;
   if(rec.paymentId) { toast('Delete the picker payment first'); return; }
+  if(typeof hfDeleteBlocked === 'function' && hfDeleteBlocked(rec)) return;
   if(!confirm('Delete this cotton picking and its linked harvest yield entry?')) return;
   S.cottonPickings = (S.cottonPickings || []).filter(x => x.id !== id);
   S.activities = (S.activities || []).filter(a => a.id !== rec.ledgerActivityId && !(a.source === 'cottonPicking' && a.sourceId === id));
