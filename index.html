@@ -818,61 +818,17 @@
 <!-- ===== MARKET INTELLIGENCE ===== -->
 <div class="page" id="page-market">
   <div class="ph">
-    <div class="pt">📊 Market Intelligence</div>
-    <button onclick="MARKET_INTEL.forceRefresh('market-page-body');KG_CATALOG.refresh(true)" style="background:none;border:1px solid var(--g2);border-radius:20px;padding:5px 12px;font-size:12px;color:var(--gl);cursor:pointer;font-family:var(--fn);font-weight:600">🔄 Refresh</button>
-  </div>
-
-  <!-- Tabs -->
-  <div class="section-tabs" id="market-tabs">
-    <div class="section-tab active" id="mkt-tab-prices"  onclick="switchMarketTab('prices',this)">Mandi Prices</div>
-    <div class="section-tab"        id="mkt-tab-catalog" onclick="switchMarketTab('catalog',this)">🛒 Input Catalog</div>
+    <div class="pt">📒 Price Book</div>
+    <button onclick="MARKET_INTEL.openAddItem()" style="background:none;border:1px solid var(--g2);border-radius:20px;padding:5px 12px;font-size:12px;color:var(--gl);cursor:pointer;font-family:var(--fn)">+ Add</button>
   </div>
 
   <!-- Tab: Mandi Prices -->
   <div id="market-tab-prices" style="padding-bottom:32px">
     <div id="market-page-body">
-      <div style="font-size:12px;color:var(--g4);padding:24px 12px">⏳ Loading market data…</div>
+      <div style="font-size:12px;color:var(--g4);padding:24px 12px">Loading your price book…</div>
     </div>
   </div>
 
-  <!-- Tab: Kissanghar Full Catalog -->
-  <div id="market-tab-catalog" class="hidden" style="padding-bottom:80px">
-
-    <!-- Source badge -->
-    <div style="margin:4px 16px 10px;background:var(--gp);border-radius:10px;padding:9px 13px;font-size:11px;color:var(--gm);line-height:1.5">
-      🌐 Live from <strong>kissanghar.pk</strong> — Fertilizers · Pesticides · Seeds · Hybrid Seeds.
-      Product name, packaging, price, formulation &amp; company. Updates every 12 hours.
-    </div>
-
-    <!-- Category filter tabs -->
-    <div style="display:flex;gap:6px;padding:0 16px 8px;overflow-x:auto;scrollbar-width:none">
-      <button class="fp active" id="kg-tab-all"         onclick="kgSetCat('all',this)">All</button>
-      <button class="fp"        id="kg-tab-Fertilizers" onclick="kgSetCat('Fertilizers',this)">🌿 Fertilizers</button>
-      <button class="fp"        id="kg-tab-Pesticides"  onclick="kgSetCat('Pesticides',this)">🧴 Pesticides</button>
-      <button class="fp"        id="kg-tab-Seeds"       onclick="kgSetCat('Seeds',this)">🌱 Seeds</button>
-      <button class="fp"        id="kg-tab-HybridSeeds" onclick="kgSetCat('Hybrid Seeds',this)">🔬 Hybrid Seeds</button>
-    </div>
-
-    <!-- Search -->
-    <div style="padding:0 16px 8px">
-      <input class="fi" id="kg-search" placeholder="Search product, company, formulation…" oninput="KG_CATALOG.render()" style="font-size:13px">
-    </div>
-
-    <!-- Stats bar -->
-    <div id="kg-stats" style="padding:0 16px 5px;font-size:10px;color:var(--g4)"></div>
-
-    <!-- Product list -->
-    <div id="kg-product-list">
-      <div style="text-align:center;padding:48px 20px;color:var(--g4)">
-        <div style="font-size:40px">🛒</div>
-        <div style="font-size:13px;margin-top:10px">Tap <strong>🔄 Refresh</strong> to load live prices from kissanghar.pk</div>
-        <div style="font-size:11px;margin-top:4px">Fetches all 4 categories with full product details</div>
-      </div>
-    </div>
-
-    <!-- Last updated -->
-    <div id="kg-footer" style="padding:6px 16px 10px;font-size:10px;color:var(--g4);text-align:center"></div>
-  </div>
 </div>
 
 <!-- ===== CROP EXECUTION TRACKER ===== -->
@@ -1199,8 +1155,9 @@ function filterTasks(el, filter) {
 <script src="khata.js"></script>
 <script src="harvest-flow.js"></script>
 <script src="engine.js"></script>
-<script src="market-intelligence.js"></script>
-<script src="ai-intelligence.js"></script>
+<script src="price-book.js"></script>
+<script src="farm-knowledge.js"></script>
+<script src="farm-advisor.js"></script>
 <script>
 // ENGINE INTEGRATION — runs after both app.js and engine.js are loaded
 (function initEngine() {

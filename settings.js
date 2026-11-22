@@ -426,57 +426,12 @@ const FARM_SETTINGS = (() => {
         <button class="btn-p mt8" onclick="FARM_SETTINGS.saveLocation()">💾 Save Location</button>
       </div>
 
-      <!-- AI Provider -->
+      <!-- In-house intelligence -->
       <div class="settings-card">
-        <div class="settings-card-title">🧠 AI Provider</div>
-        <div style="font-size:12px;color:var(--g4);margin-bottom:12px;line-height:1.6">
-          Powers Farm Intelligence and live market price fetching.
-          Pick any provider below — your key and URL are stored only on this device.
-          All free-tier options work with no credit card.
-        </div>
-
-        <!-- Provider selector cards -->
-        <div style="font-size:11px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:7px">Step 1 — Choose Provider</div>
-        ${providerCards}
-
-        <!-- Key input -->
-        <div style="font-size:11px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin:12px 0 7px">Step 2 — Paste API Key</div>
-        ${hasKey ? `<div style="background:var(--gp);border-radius:8px;padding:9px 12px;margin-bottom:8px;font-size:12px;color:var(--gm);font-weight:600">
-          ✅ Key saved for ${esc(provider.label)} (${s.aiApiKey.slice(0,8)}…)
-        </div>` : `<div style="background:var(--al);border-radius:8px;padding:9px 12px;margin-bottom:8px;font-size:12px;color:#856404">
-          ⚠️ No key — AI features will run in static mode
-        </div>`}
-        <div class="fg">
-          <label class="fl">API Key <span style="font-size:10px;color:var(--g4)">placeholder: ${esc(provider.keyHint)}</span></label>
-          <input class="fi" id="st-aikey" type="password" value="${esc(s.aiApiKey)}" placeholder="${esc(provider.keyHint)}" autocomplete="off">
-        </div>
-
-        <!-- URL override (shown for custom, collapsible for others) -->
-        <div style="font-size:11px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin:12px 0 7px">
-          Step 3 — API Endpoint URL
-          ${s.aiProvider !== 'custom' ? '<span style="font-weight:400;text-transform:none;font-size:10px"> (auto-filled · change only if needed)</span>' : ''}
-        </div>
-        <div class="fg">
-          <label class="fl">Endpoint URL</label>
-          <input class="fi" id="st-aiurl" value="${esc(currentUrl)}" placeholder="https://…" style="font-size:11px">
-        </div>
-
-        <!-- Model override -->
-        <div class="fg">
-          <label class="fl">Model <span style="font-size:10px;color:var(--g4)">(leave blank for default)</span></label>
-          <input class="fi" id="st-aimodel" value="${esc(s.aiModel || '')}" placeholder="${esc(provider.model)}" style="font-size:12px">
-        </div>
-
-        <div style="display:flex;gap:8px;margin-top:10px">
-          <button class="btn-p" style="flex:1" onclick="FARM_SETTINGS.saveAIConfig()">🔑 Save AI Config</button>
-          ${hasKey ? `<button class="btn-s" onclick="FARM_SETTINGS.clearAIConfig()">🗑 Clear</button>` : ''}
-        </div>
-
-        <!-- Per-provider get-key instructions -->
-        <div style="margin-top:12px;background:var(--g1);border-radius:9px;padding:11px 13px">
-          <div style="font-size:11px;font-weight:700;color:var(--g7);margin-bottom:6px">How to get a free key for ${esc(provider.label)}:</div>
-          <div style="font-size:11px;color:var(--g4);line-height:1.8" id="st-provider-instructions"></div>
-        </div>
+        <div class="settings-card-title">🧭 Farm Intelligence</div>
+        <div style="font-size:12px;color:var(--g4);line-height:1.6">Advice comes from the farm's own data and the Punjab Agriculture / Taunsa plans stored in the app: your sowing dates, logged work, today's date, season and the weather forecast. No AI service, no API key, works offline. Market prices are the ones you type in the Market page.</div>
+        <div class="fg" style="margin-top:10px"><label class="fl">Soil fertility used for fertilizer advice</label>
+          <select class="fsel" onchange="if(typeof FARM_ADVISOR!=='undefined')FARM_ADVISOR.set('soil',this.value)">${['weak','medium','fertile'].map(k => `<option value="${k}" ${((window.S&&S.advisor&&S.advisor.soil)||'medium')===k?'selected':''}>${({weak:'Weak soil',medium:'Medium fertility',fertile:'Fertile soil'})[k]}</option>`).join('')}</select></div>
       </div>
 
       <!-- Accounts and Cloud Sync -->

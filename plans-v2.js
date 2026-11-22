@@ -624,11 +624,11 @@ function renderCropSeasonPlan() {
 
       ${(typeof MARKET_INTEL !== 'undefined' && !MARKET_INTEL.isCacheStale())
         ? `<div style="background:#e3f2fd;border-radius:9px;padding:9px 12px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <div style="font-size:11px;color:#1565c0">📊 Market rates applied · ${MARKET_INTEL.getCacheAge()} · Rates marked <strong>Live</strong> are from today's fetch</div>
+            <div style="font-size:11px;color:#1565c0">📊 Price book rates applied · ${MARKET_INTEL.getCacheAge()} · Rates marked <strong>Live</strong> come from your price book</div>
             <button onclick="cspRefreshMarketRates()" style="background:#1976d2;color:#fff;border:none;border-radius:7px;padding:5px 10px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn);white-space:nowrap">🔄 Refresh</button>
           </div>`
         : `<div style="background:var(--al);border-radius:9px;padding:9px 12px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <div style="font-size:11px;color:#856404">📊 Using default rates — fetch live prices to update costs</div>
+            <div style="font-size:11px;color:#856404">📊 Using default rates. Add your prices in the Market page to update costs</div>
             <button onclick="cspRefreshMarketRates()" style="background:#e65100;color:#fff;border:none;border-radius:7px;padding:5px 10px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn);white-space:nowrap">📡 Fetch</button>
           </div>`
       }
@@ -673,7 +673,7 @@ function cspChangeCrop(crop) {
 // Fetch fresh market prices then re-apply to current plan rows
 async function cspRefreshMarketRates() {
   if (typeof MARKET_INTEL === 'undefined') { toast('⚠️ Market intelligence not loaded'); return; }
-  toast('📡 Fetching live market prices…');
+  toast('Reloading your price book…');
   try {
     await MARKET_INTEL.forceRefresh('market-page-body');
     // Re-apply live rates to current rows without resetting user-edited doses
