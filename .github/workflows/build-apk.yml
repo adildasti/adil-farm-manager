@@ -21,7 +21,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -32,8 +32,11 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Run tests (ledger, settlement, interest, backup validation)
+      - name: Run unit and migration tests
         run: npm test
+
+      - name: Run app end-to-end regression tests
+        run: npm run test:e2e
 
       - name: Set Android versionCode from package.json + run number
         run: |
@@ -53,7 +56,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: adil-farm-manager-debug-apk
+          name: villicus-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Decode keystore
@@ -74,7 +77,7 @@ jobs:
         if: env.HAS_KEYSTORE == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: adil-farm-manager-release-apk
+          name: villicus-release-apk
           path: android/app/build/outputs/apk/release/app-release.apk
 
       - name: Build signed release AAB
@@ -91,5 +94,5 @@ jobs:
         if: env.HAS_KEYSTORE == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: adil-farm-manager-release-aab
+          name: villicus-release-aab
           path: android/app/build/outputs/bundle/release/app-release.aab

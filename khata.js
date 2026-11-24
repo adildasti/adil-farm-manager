@@ -237,8 +237,39 @@ async function khRunMigration() {
     khRepairLegacyPartyDirectionsV3();
     m.khataPartyDirectionsV3 = true; changed = true;
   }
-  if(changed) save();
-  return changed;
+  const identityWarningsAdded = khFlagSameSidePartyNameDuplicates();
+  if(changed || identityWarningsAdded) save();
+  return changed || identityWarningsAdded;
+}
+
+// Same-name parties on the same side may be distinct people. Existing ledger
+// IDs cannot reveal whether earlier records were merged, so preserve them and
+// make the ambiguity visible instead of guessing or combining balances.
+function khFlagSameSidePartyNameDuplicates() {
+  if(typeof S === 'undefined' || !S) return false;
+  S.dataMeta = S.dataMeta || {};
+  const sideFor = type => type === 'Borrower' ? 'R' : (type === 'Lender' || type === 'Bank / Institution') ? 'L' : '';
+  const groups = new Map();
+  (S.khataParties || []).forEach(p => {
+    const side=sideFor(p.type), name=khNameKey(p.name);
+    if(!side || !name) return;
+    const key=`${name}|${side}`;
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(p);
+  });
+  const warnings=S.dataMeta.migrationWarnings||[];
+  let added=false;
+  groups.forEach(parties=>{
+    if(parties.length<2) return;
+    const partyIds=parties.map(p=>String(p.id)).sort();
+    const signature=partyIds.join('|');
+    if(warnings.some(w=>w?.kind==='khata-same-side-name'&&w.signature===signature)) return;
+    warnings.push({kind:'khata-same-side-name',signature,partyIds,name:parties[0].name,
+      reason:`${parties.length} Khata records named "${parties[0].name}" are on the same account side. Their original identities cannot be inferred safely; review their entries before merging or deleting any record.`});
+    added=true;
+  });
+  if(added) S.dataMeta.migrationWarnings=warnings.slice(-200);
+  return added;
 }
 
 // Repair old imports where a lender and borrower with the same name were attached to one party.
@@ -339,6 +370,9 @@ function renderKhata(keepFocus) {
     </div>
     ${t.overdue > 0 ? `<div class="kh-over" onclick="khSetFilter('overdue')">⏰ ${fmtRs(t.overdue)} overdue across ${t.overdueParties} part${t.overdueParties > 1 ? 'ies' : 'y'} - tap to view</div>` : ''}`;
   if(sum) sum.innerHTML += khCollectHtml() + khAgeingHtml() + khFinanceHtml();
+  const identityWarnings=(S.dataMeta?.migrationWarnings||[]).filter(w=>w?.kind==='khata-same-side-name');
+  const identityReviewIds=new Set(identityWarnings.flatMap(w=>w.partyIds||[]).map(String));
+  if(sum && identityWarnings.length) sum.innerHTML += `<div class="kh-over" style="background:var(--al);color:#765700;border-color:#e7c76a">⚠️ ${identityWarnings.length} same-name Khata group${identityWarnings.length===1?'':'s'} need identity review. Balances remain separate; check each party’s entries before merging or deleting.</div>`;
   const chips = [['all','All'],['get',"You'll get"],['give',"You'll give"],['overdue','Overdue'],['settled','Settled']];
   const f = document.getElementById('kh-filters');
   if(f) f.innerHTML = chips.map(([k, l]) => `<div class="fp ${khFilter === k ? 'active' : ''}" onclick="khSetFilter('${k}')">${l}</div>`).join('');
@@ -374,6 +408,7 @@ function renderKhata(keepFocus) {
       <div class="kh-mid">
         <div class="kh-name">${esc(p.name)}</div>
         <div class="kh-sub">${esc(p.type || '')} - ${khAgo(last)}</div>
+        ${identityReviewIds.has(String(p.id)) ? '<span class="kh-badge kh-warn">Review same-name account</span>' : ''}
         ${due.overdueAmt > 0 ? `<span class="kh-badge kh-bad">Overdue ${fmtRs(due.overdueAmt)}${due.oldestOverdueDays ? ' - ' + due.oldestOverdueDays + 'd' : ''}</span>` : (due.nextDue ? `<span class="kh-badge">Due ${fmtDate(due.nextDue.date)}</span>` : '')}
         ${emi && emi.days <= 7 ? `<span class="kh-badge kh-warn">EMI ${fmtRs(emi.amount)} in ${emi.days}d</span>` : ''}
       </div>

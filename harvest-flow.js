@@ -103,14 +103,15 @@ function hfUpsertActivity(log, kind) {
   const crop = log.crop || (sac ? '' : defaultCottonCrop());
   const existing = (S.activities || []).find(a => a.id === log.ledgerActivityId);
   const explicitCycle = log.cycleAuto ? '' : (log.cycleId || '');
-  const cycleId = inferCycleId(log.fields, crop, log.date, explicitCycle);
-  const op = arrangementOwnerPct(cycleId, log.fields, crop, log.date);
+  const fieldIds = afmFieldIdsFor(log);
+  const cycleId = inferCycleId(log.fields, crop, log.date, explicitCycle, fieldIds);
+  const op = arrangementOwnerPct(cycleId, log.fields, crop, log.date, fieldIds);
   const id = log.ledgerActivityId || uid();
   const keep = existing
     ? {allocation: existing.allocation || 'Unassigned', holderId: existing.holderId || '', soldQty: existing.soldQty || 0, saleId: existing.saleId || '', lotId: existing.lotId || '', attachments: existing.attachments}
     : {allocation: log.allocation || 'Unassigned', holderId: log.holderId || '', soldQty: 0, saleId: '', lotId: ''};
   const act = Object.assign({
-    id, type: 'Harvest', fields: log.fields || [], crop, cycleId,
+    id, type: 'Harvest', fieldIds, fields: log.fields || [], crop, cropId:afmCropIdFor(log), cycleId,
     amount: roundMaund(log.weightKg), kg: Number(log.weightKg) || 0, unit: 'Maund',
     date: log.date || todayStr(),
     note: sac ? `Sac ${log.seq} - ${round1(log.weightKg)} kg${log.destination ? ' - to ' + log.destination : ''}`
@@ -159,12 +160,15 @@ function hfPositions() {
     if(h !== 'owner' && !hfIsPartner(h)) return;          // store / unassigned / sold: nobody has taken it
     const kg = hfKgOf(a);
     const cyc = findCycleForActivity(a);
-    const key = cyc ? 'c:' + cyc.id : 'k:' + (a.crop || 'Unknown');
+    const cropId=afmCropIdFor(a);
+    const cropKey=cropId?`id:${cropId}`:a.cropReferenceUnresolved?`unresolved:${a.id||a.sourceId||'unknown'}`:`label:${a.crop||'Unknown'}`;
+    const key = cyc ? 'c:' + cyc.id : 'k:' + cropKey;
     const p = pools[key] || (pools[key] = {
-      kind: 'pool', key, cycle: cyc || null, crop: cyc ? cyc.crop : (a.crop || 'Unknown'),
+      kind: 'pool', key, cycle: cyc || null, crop: cyc ? cyc.crop : (a.crop || 'Unknown'), cropId:cyc?afmCropIdFor(cyc):cropId, fieldIds:[],
       label: cyc ? `${cyc.emoji || ''} ${cyc.crop} - ${(cyc.fields || []).join('+')}`.trim() : (a.crop || 'Unknown'),
       totalKg: 0, held: {}, ent: {},
     });
+    p.fieldIds.push(...afmFieldIdsFor(a));
     p.totalKg += kg;
     p.held[h] = (p.held[h] || 0) + kg;
     const e = hfEntitle(a);
@@ -174,7 +178,14 @@ function hfPositions() {
     const p = pools[key];
     const rr = grainRateFor({key, cycle: p.cycle, sold: (stock[key] && stock[key].sold) || 0});
     p.rate = rr.rate; p.rateSrc = rr.src;
-    p.covered = dists.some(d => d.crop === p.crop && (!p.cycle || !(d.fields || []).length || (d.fields || []).some(f => (p.cycle.fields || []).includes(f))));
+    const targetFieldIds=[...new Set(p.cycle?afmFieldIdsFor(p.cycle):p.fieldIds)];
+    p.covered = dists.some(d => {
+      if(!p.cropId||afmCropIdFor(d)!==p.cropId) return false;
+      const hasFieldScope=!!((d.fieldIds||[]).length||(d.fields||[]).length||d.fieldId||d.field);
+      if(!hasFieldScope) return !d.fieldReferenceUnresolved&&!(d.unresolvedFieldRefs||[]).length;
+      const distFieldIds=afmFieldIdsFor(d);
+      return targetFieldIds.length>0&&distFieldIds.length>0&&targetFieldIds.every(id=>distFieldIds.includes(id));
+    });
     p.parties = hfPartyValues(p.held, p.ent, p.covered ? 0 : p.rate);
     items.push(p);
   });
@@ -463,11 +474,15 @@ function hfDebouncedRegister() {
   _hsRefreshT = setTimeout(() => { _hfAm = null; try { renderHarvestRegister(); } catch(e) {} }, 500);
 }
 function hfFieldChips(selected) {
-  return (S.fields || []).map(f => `<button type="button" class="hf-chip ${selected.includes(f.name) ? 'on' : ''}" data-f="${esc(f.name)}" onclick="hfToggleChip(this)">${esc(f.name)}</button>`).join('');
+  const selectedIds=new Set((selected||[]).map(String));
+  return (S.fields || []).map(f => `<button type="button" class="hf-chip ${selectedIds.has(String(f.id)) ? 'on' : ''}" data-fid="${esc(f.id)}" onclick="hfToggleChip(this)">${esc(f.name)}</button>`).join('');
 }
 function hfToggleChip(btn) { btn.classList.toggle('on'); if(document.getElementById('hs-weight')) hsPreviewSac(); }
 function hfPickedFields(containerId) {
-  return [...document.querySelectorAll('#' + containerId + ' .hf-chip.on')].map(b => b.dataset.f);
+  return [...document.querySelectorAll('#' + containerId + ' .hf-chip.on')].map(b => String(b.dataset.fid||'')).filter(Boolean);
+}
+function hfFieldNames(fieldIds) {
+  return (fieldIds||[]).map(id=>(S.fields||[]).find(f=>String(f.id)===String(id))?.name).filter(Boolean);
 }
 
 openSacHarvestModal = function(id) {
@@ -477,8 +492,8 @@ openSacHarvestModal = function(id) {
   const seq = S.harvestSacSeq || {prefixA: 'ABCD', prefixB: 'ABCD', nextNo: 1};
   const last = S.harvestLast || {};
   const cropDefault = l?.crop || last.crop || defaultSacCrop();
-  let pickedFields = l ? (l.fields || []) : (last.fields || []).filter(n => (S.fields || []).some(f => f.name === n));
-  if(!l && !pickedFields.length && (S.fields || []).length === 1) pickedFields = [S.fields[0].name];
+  let pickedFields = l ? afmFieldIdsFor(l) : afmFieldIdsFor({fieldIds:last.fieldIds||[],fields:last.fields||[]});
+  if(!l && !pickedFields.length && (S.fields || []).length === 1) pickedFields = [String(S.fields[0].id)];
   const prefixA = l?.seqPrefixA || seq.prefixA || 'ABCD';
   const prefixB = l?.seqPrefixB || seq.prefixB || 'ABCD';
   const seqNo = l?.seqNo || seq.nextNo || 1;
@@ -535,14 +550,15 @@ function hsDone() {
 
 saveSacHarvest = function(addAnother) {
   harvestEnsureStorage();
-  const fields = hfPickedFields('hs-field-chips');
+  const fieldIds = hfPickedFields('hs-field-chips');
+  const fields = hfFieldNames(fieldIds);
   const crop = document.getElementById('hs-crop')?.value || '';
   const date = document.getElementById('hs-date')?.value || todayStr();
   const prefixA = cleanSacPart(document.getElementById('hs-prefix-a')?.value || '', '');
   const prefixB = cleanSacPart(document.getElementById('hs-prefix-b')?.value || '', '');
   const seqNo = parseInt(document.getElementById('hs-seq-no')?.value, 10) || 0;
   const weightKg = parseFloat(document.getElementById('hs-weight')?.value) || 0;
-  if(!fields.length) { toast('Tap at least one field'); return; }
+  if(!fieldIds.length) { toast('Tap at least one field'); return; }
   if(!validSacPart(prefixA) || !validSacPart(prefixB)) { toast('Sac label needs 4 letters in each part (open the label section)'); return; }
   if(seqNo < 1) { toast('Enter the sac number'); return; }
   if(weightKg <= 0) { toast('Enter the scale weight in kg'); document.getElementById('hs-weight')?.focus(); return; }
@@ -554,7 +570,9 @@ saveSacHarvest = function(addAnother) {
     toast('This sac is already sold or in a lot. Remove it from that first to change weight or crop.'); return;
   }
   const rec = {
-    id: _editSacHarvestId || uid(), date, crop, fields,
+    id: _editSacHarvestId || uid(), date, crop, fieldIds, fields, cropId:afmCropIdFor({crop}),
+    ...(prev?.unresolvedFieldRefs?.length?{unresolvedFieldRefs:prev.unresolvedFieldRefs,fieldReferenceUnresolved:true}:{}),
+    ...(prev?.cropReferenceUnresolved?{cropReferenceUnresolved:true}:{}),
     cycleId: document.getElementById('hs-cycle')?.value || '',
     cycleAuto: !document.getElementById('hs-cycle')?.value,
     seqPrefixA: prefixA, seqPrefixB: prefixB, seqNo, seq, weightKg,
@@ -572,7 +590,7 @@ saveSacHarvest = function(addAnother) {
   else S.harvestSacLogs.unshift(rec);
   const wasEdit = !!_editSacHarvestId;
   if(!wasEdit) S.harvestSacSeq = {prefixA, prefixB, nextNo: seqNo + 1};
-  S.harvestLast = {crop, fields};
+  S.harvestLast = {crop, fields, fieldIds};
   if(rec.pushed !== false) refreshCycleHarvestState();
   save();
   _hfAm = null;
@@ -620,8 +638,8 @@ openCottonPickingModal = function(id) {
   const l = id ? (S.cottonPickings || []).find(x => x.id === id) : null;
   const last = S.harvestLast || {};
   const cropDefault = l?.crop || defaultCottonCrop();
-  let pickedFields = l ? (l.fields || []) : (last.cottonFields || last.fields || []).filter(n => (S.fields || []).some(f => f.name === n));
-  if(!l && !pickedFields.length && (S.fields || []).length === 1) pickedFields = [S.fields[0].name];
+  let pickedFields = l ? afmFieldIdsFor(l) : afmFieldIdsFor({fieldIds:last.cottonFieldIds||last.fieldIds||[],fields:last.cottonFields||last.fields||[]});
+  if(!l && !pickedFields.length && (S.fields || []).length === 1) pickedFields = [String(S.fields[0].id)];
   const lastRate = l?.rateKg || S.harvestLastCottonRate || '';
   const chips = hfRecentPickers().map(p => `<button type="button" class="hf-chip ${l?.picker === p ? 'on' : ''}" data-p="${esc(p)}" onclick="cpPickPicker(this)">${esc(p)}</button>`).join('');
   document.getElementById('generic-modal-title').textContent = l ? 'Edit Cotton Picking' : 'Cotton Picking';
@@ -655,11 +673,12 @@ function cpDone() { closeGenericModal(); _editCottonPickingId = null; hfDebounce
 
 saveCottonPicking = function(addAnother) {
   harvestEnsureStorage();
-  const fields = hfPickedFields('cp-field-chips');
+  const fieldIds = hfPickedFields('cp-field-chips');
+  const fields = hfFieldNames(fieldIds);
   const picker = document.getElementById('cp-picker')?.value.trim() || '';
   const weightKg = parseFloat(document.getElementById('cp-weight')?.value) || 0;
   const crop = document.getElementById('cp-crop')?.value || defaultCottonCrop();
-  if(!fields.length) { toast('Tap at least one field'); return; }
+  if(!fieldIds.length) { toast('Tap at least one field'); return; }
   if(!picker) { toast('Enter the picker name'); return; }
   if(weightKg <= 0) { toast('Enter the picker weight in kg'); document.getElementById('cp-weight')?.focus(); return; }
   const prev = _editCottonPickingId ? (S.cottonPickings || []).find(x => x.id === _editCottonPickingId) : null;
@@ -674,7 +693,9 @@ saveCottonPicking = function(addAnother) {
   const rec = {
     id: _editCottonPickingId || uid(),
     date: document.getElementById('cp-date')?.value || todayStr(),
-    crop, fields,
+    crop, fieldIds, fields, cropId:afmCropIdFor({crop}),
+    ...(prev?.unresolvedFieldRefs?.length?{unresolvedFieldRefs:prev.unresolvedFieldRefs,fieldReferenceUnresolved:true}:{}),
+    ...(prev?.cropReferenceUnresolved?{cropReferenceUnresolved:true}:{}),
     cycleId: document.getElementById('cp-cycle')?.value || '',
     cycleAuto: !document.getElementById('cp-cycle')?.value,
     picker, weightKg, rateKg,
@@ -690,7 +711,7 @@ saveCottonPicking = function(addAnother) {
   upsertHarvestActivityForCotton(rec);       // no-op while rec.pushed === false
   if(_editCottonPickingId) S.cottonPickings = S.cottonPickings.map(x => x.id === _editCottonPickingId ? rec : x);
   else S.cottonPickings.unshift(rec);
-  S.harvestLast = Object.assign({}, S.harvestLast || {}, {cottonFields: fields});
+  S.harvestLast = Object.assign({}, S.harvestLast || {}, {cottonFields: fields,cottonFieldIds:fieldIds});
   if(rateKg > 0) S.harvestLastCottonRate = rateKg;
   if(rec.pushed !== false) refreshCycleHarvestState();
   save();
@@ -1016,13 +1037,14 @@ function hfSaleApply(sale) {
   const acts = sale.actIds.map(id => am.get(id)).filter(Boolean);
   acts.forEach(a => { a.allocation = 'Sale'; a.holderId = ''; a.soldQty = a.amount; a.saleId = sale.id; hfMirror(a); });
   const fields = [...new Set(acts.flatMap(a => a.fields || []))];
-  const cycleId = (acts.find(a => a.cycleId) || {}).cycleId || inferCycleId(fields, sale.crop, sale.date, '');
-  sale.fields = fields; sale.cycleId = cycleId;
+  const fieldIds = [...new Set(acts.flatMap(a => afmFieldIdsFor(a)))];
+  const cycleId = (acts.find(a => a.cycleId) || {}).cycleId || inferCycleId(fields, sale.crop, sale.date, '', fieldIds);
+  sale.fields = fields; sale.fieldIds = fieldIds; sale.cropId = afmCropIdFor(sale); sale.cycleId = cycleId;
   const own = sale.shares.find(s => s.partyId === 'owner');
   const ownerPct = own ? Math.round(own.pct * 10000) / 10000 : 0;
   const partnerShares = sale.shares.filter(s => s.partyId !== 'owner' && hfIsPartner(s.partyId)).map(s => ({partnerId: String(s.partyId), pct: Math.round(s.pct * 10000) / 10000}));
   const act = {
-    id: uid(), type: 'Sale', fields, crop: sale.crop, cycleId, amount: sale.amount, unit: 'money', isMoney: true, date: sale.date,
+    id: uid(), type: 'Sale', fieldIds, fields, crop: sale.crop, cropId:afmCropIdFor(sale), cycleId, amount: sale.amount, unit: 'money', isMoney: true, date: sale.date,
     note: `${round1(sale.netKg)} kg net${sale.cutKg > 0 ? ' (after ' + round1(sale.cutKg) + ' kg buyer cut)' : ''} @ ${fmtRs(sale.rate)}/Mnd${sale.buyer ? ' to ' + sale.buyer : ''}`,
     ownerPct, partnerPct: Math.round((100 - ownerPct) * 10000) / 10000, partnerShares, partnerSharesAuto: false,
     laborPartnerOnly: false, laborOwnerOnly: false,

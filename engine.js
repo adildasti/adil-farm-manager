@@ -19,203 +19,34 @@ const ENGINE = (() => {
 
   // Crop stage templates — day offsets from sowing
   // Source: verified agronomic calendars for Taunsa Sharif conditions
-  const STAGE_TEMPLATES = {
-    'Mung Bean': [
-      { label:'Land Prep',  start:-7,  end:0,   color:'#8d6e63', icon:'🚜' },
-      { label:'Sowing',     start:0,   end:3,   color:'#33691e', icon:'🌱' },
-      { label:'Germination',start:3,   end:10,  color:'#558b2f', icon:'🌿' },
-      { label:'Vegetative', start:10,  end:40,  color:'#388e3c', icon:'🌿' },
-      { label:'Flowering',  start:40,  end:55,  color:'#f57f17', icon:'🌸' },
-      { label:'Pod Fill',   start:55,  end:65,  color:'#e65100', icon:'🫘' },
-      { label:'Maturity',   start:65,  end:70,  color:'#5d4037', icon:'⏳' },
-      { label:'Harvest',    start:70,  end:75,  color:'#2e7d32', icon:'🌾' },
-    ],
-    'Wheat': [
-      { label:'Land Prep',  start:-14, end:0,   color:'#8d6e63', icon:'🚜' },
-      { label:'Sowing',     start:0,   end:5,   color:'#33691e', icon:'🌱' },
-      { label:'Germination',start:5,   end:15,  color:'#558b2f', icon:'🌿' },
-      { label:'Tillering',  start:15,  end:50,  color:'#388e3c', icon:'🌿' },
-      { label:'Jointing',   start:50,  end:75,  color:'#f57f17', icon:'🔗' },
-      { label:'Heading',    start:75,  end:95,  color:'#e65100', icon:'🌾' },
-      { label:'Grain Fill', start:95,  end:115, color:'#5d4037', icon:'🌾' },
-      { label:'Maturity',   start:115, end:130, color:'#2e7d32', icon:'⏳' },
-      { label:'Harvest',    start:130, end:136, color:'#1b5e20', icon:'🚜' },
-    ],
-    'Rice': [
-      { label:'Land Prep',  start:-10, end:0,   color:'#8d6e63', icon:'🚜' },
-      { label:'Nursery',    start:-20, end:0,   color:'#558b2f', icon:'🌱' },
-      { label:'Transplant', start:0,   end:7,   color:'#388e3c', icon:'🌿' },
-      { label:'Tillering',  start:7,   end:40,  color:'#2e7d32', icon:'🌿' },
-      { label:'Panicle Init',start:40, end:65,  color:'#f57f17', icon:'🌸' },
-      { label:'Heading',    start:65,  end:80,  color:'#e65100', icon:'🌾' },
-      { label:'Grain Fill', start:80,  end:110, color:'#5d4037', icon:'🌾' },
-      { label:'Maturity',   start:110, end:120, color:'#1a6fa3', icon:'⏳' },
-      { label:'Harvest',    start:120, end:127, color:'#1b5e20', icon:'🚜' },
-    ],
-    'Cotton': [
-      { label:'Land Prep',  start:-14, end:0,   color:'#8d6e63', icon:'🚜' },
-      { label:'Sowing',     start:0,   end:7,   color:'#33691e', icon:'🌱' },
-      { label:'Emergence',  start:7,   end:20,  color:'#558b2f', icon:'🌿' },
-      { label:'Vegetative', start:20,  end:60,  color:'#388e3c', icon:'🌿' },
-      { label:'Squaring',   start:60,  end:90,  color:'#f57f17', icon:'🔲' },
-      { label:'Flowering',  start:90,  end:110, color:'#e91e63', icon:'🌸' },
-      { label:'Boll Dev',   start:110, end:140, color:'#e65100', icon:'🪴' },
-      { label:'Boll Opening',start:140,end:165, color:'#5d4037', icon:'🌨️' },
-      { label:'Harvest',    start:165, end:175, color:'#1b5e20', icon:'🚜' },
-    ],
-    'Maize': [
-      { label:'Land Prep',  start:-7,  end:0,   color:'#8d6e63', icon:'🚜' },
-      { label:'Sowing',     start:0,   end:5,   color:'#33691e', icon:'🌱' },
-      { label:'Germination',start:5,   end:12,  color:'#558b2f', icon:'🌿' },
-      { label:'Vegetative', start:12,  end:55,  color:'#388e3c', icon:'🌽' },
-      { label:'Tasseling',  start:55,  end:70,  color:'#f57f17', icon:'🌸' },
-      { label:'Silking',    start:70,  end:80,  color:'#e65100', icon:'🌽' },
-      { label:'Grain Fill', start:80,  end:100, color:'#5d4037', icon:'🌽' },
-      { label:'Maturity',   start:100, end:110, color:'#2e7d32', icon:'⏳' },
-      { label:'Harvest',    start:110, end:116, color:'#1b5e20', icon:'🚜' },
-    ],
-    'Sesame': [
-      { label:'Land Prep',  start:-7,  end:0,   color:'#8d6e63', icon:'🚜' },
-      { label:'Sowing',     start:0,   end:3,   color:'#33691e', icon:'🌱' },
-      { label:'Germination',start:3,   end:10,  color:'#558b2f', icon:'🌿' },
-      { label:'Vegetative', start:10,  end:35,  color:'#388e3c', icon:'🌿' },
-      { label:'Flowering',  start:35,  end:60,  color:'#f57f17', icon:'🌸' },
-      { label:'Capsule Dev',start:60,  end:80,  color:'#e65100', icon:'🌿' },
-      { label:'Maturity',   start:80,  end:90,  color:'#5d4037', icon:'⏳' },
-      { label:'Harvest',    start:90,  end:95,  color:'#1b5e20', icon:'🚜' },
-    ],
-    'Mungbean': [/* alias → Mung Bean */],
-    'Sunflower': [
-      { label:'Land Prep',  start:-7,  end:0,   color:'#8d6e63', icon:'🚜' },
-      { label:'Sowing',     start:0,   end:5,   color:'#33691e', icon:'🌱' },
-      { label:'Germination',start:5,   end:12,  color:'#558b2f', icon:'🌿' },
-      { label:'Vegetative', start:12,  end:50,  color:'#388e3c', icon:'🌻' },
-      { label:'Budding',    start:50,  end:65,  color:'#f57f17', icon:'🌻' },
-      { label:'Flowering',  start:65,  end:80,  color:'#fdd835', icon:'🌸' },
-      { label:'Seed Fill',  start:80,  end:95,  color:'#e65100', icon:'🌻' },
-      { label:'Maturity',   start:95,  end:105, color:'#5d4037', icon:'⏳' },
-      { label:'Harvest',    start:105, end:110, color:'#1b5e20', icon:'🚜' },
-    ],
-    'Canola': [
-      { label:'Land Prep',  start:-7,  end:0,   color:'#8d6e63', icon:'🚜' },
-      { label:'Sowing',     start:0,   end:5,   color:'#33691e', icon:'🌱' },
-      { label:'Germination',start:5,   end:12,  color:'#558b2f', icon:'🌿' },
-      { label:'Rosette',    start:12,  end:45,  color:'#388e3c', icon:'🌿' },
-      { label:'Bolting',    start:45,  end:65,  color:'#f57f17', icon:'🌸' },
-      { label:'Flowering',  start:65,  end:85,  color:'#fdd835', icon:'🌸' },
-      { label:'Pod Fill',   start:85,  end:105, color:'#e65100', icon:'🌿' },
-      { label:'Maturity',   start:105, end:120, color:'#5d4037', icon:'⏳' },
-      { label:'Harvest',    start:120, end:126, color:'#1b5e20', icon:'🚜' },
-    ],
-    'Onion': [
-      { label:'Nursery',    start:-30, end:0,   color:'#8d6e63', icon:'🧅' },
-      { label:'Transplant', start:0,   end:10,  color:'#33691e', icon:'🌱' },
-      { label:'Vegetative', start:10,  end:70,  color:'#388e3c', icon:'🌿' },
-      { label:'Bulbing',    start:70,  end:110, color:'#f57f17', icon:'🧅' },
-      { label:'Maturity',   start:110, end:125, color:'#5d4037', icon:'⏳' },
-      { label:'Harvest',    start:125, end:132, color:'#1b5e20', icon:'🚜' },
-    ],
-  };
-  STAGE_TEMPLATES['Mungbean'] = STAGE_TEMPLATES['Mung Bean'];
-  STAGE_TEMPLATES['Mustard / Canola'] = STAGE_TEMPLATES['Canola'];
+  const STAGE_TEMPLATES = Object.create(null);
 
   // Irrigation intervals by crop and stage (days between irrigations)
-  const IRR_INTERVALS = {
-    'Mung Bean': { default:12, Flowering:8,  'Pod Fill':10 },
-    'Wheat':     { default:18, Tillering:20, Jointing:16, Heading:14, 'Grain Fill':16 },
-    'Rice':      { default:3,  Tillering:4,  'Panicle Init':3, Heading:3, 'Grain Fill':5 },
-    'Cotton':    { default:14, Vegetative:16, Squaring:12, Flowering:10, 'Boll Dev':12 },
-    'Maize':     { default:10, Vegetative:12, Tasseling:8, Silking:8, 'Grain Fill':10 },
-    'Sesame':    { default:12, Vegetative:14, Flowering:10, 'Capsule Dev':12 },
-    'Sunflower': { default:12, Vegetative:14, Budding:10, Flowering:10 },
-    'Canola':    { default:18, Rosette:20, Flowering:15, 'Pod Fill':16 },
-    'Onion':     { default:8,  Vegetative:10, Bulbing:7 },
-  };
+  const IRR_INTERVALS = Object.create(null);
 
   // Fertilizer timing by crop — day offsets from sowing + trigger stage
-  const FERT_TIMELINE = {
-    'Mung Bean': [
-      { day:0,  item:'DAP @ sowing (basal)', category:'Phosphorus', critical:true },
-      { day:15, item:'Urea split 1 (vegetative boost)', category:'Nitrogen', critical:true },
-      { day:38, item:'Zinc Sulfate foliar @ pre-flowering', category:'Micronutrient', critical:false },
-    ],
-    'Wheat': [
-      { day:0,   item:'DAP @ sowing (basal P+N)', category:'Phosphorus', critical:true },
-      { day:28,  item:'Urea split 1 (crown root initiation)', category:'Nitrogen', critical:true },
-      { day:55,  item:'Urea split 2 (tillering-jointing)', category:'Nitrogen', critical:true },
-      { day:80,  item:'SOP potash (flag leaf, grain quality)', category:'Potassium', critical:false },
-      { day:88,  item:'Boron foliar (heading, grain set)', category:'Micronutrient', critical:false },
-    ],
-    'Rice': [
-      { day:0,   item:'DAP @ transplant (basal)', category:'Phosphorus', critical:true },
-      { day:15,  item:'Urea split 1 (tillering)', category:'Nitrogen', critical:true },
-      { day:42,  item:'Urea split 2 (panicle initiation)', category:'Nitrogen', critical:true },
-      { day:65,  item:'MOP potash (heading, sterility prevention)', category:'Potassium', critical:false },
-      { day:72,  item:'Zinc Sulfate foliar (if deficiency signs)', category:'Micronutrient', critical:false },
-    ],
-    'Cotton': [
-      { day:0,   item:'DAP @ sowing (basal)', category:'Phosphorus', critical:true },
-      { day:25,  item:'Urea split 1 (early vegetative)', category:'Nitrogen', critical:true },
-      { day:55,  item:'Urea split 2 (squaring stage)', category:'Nitrogen', critical:true },
-      { day:85,  item:'SOP potash (boll set)', category:'Potassium', critical:false },
-      { day:100, item:'Calcium Boron foliar (boll quality)', category:'Micronutrient', critical:false },
-    ],
-    'Maize': [
-      { day:0,  item:'DAP @ sowing (basal)', category:'Phosphorus', critical:true },
-      { day:20, item:'Urea split 1 (V5 — 5-leaf stage)', category:'Nitrogen', critical:true },
-      { day:45, item:'Urea split 2 (V10 — pre-tassel)', category:'Nitrogen', critical:true },
-      { day:65, item:'Potash SOP (silking)', category:'Potassium', critical:false },
-    ],
-    'Sesame': [
-      { day:0,  item:'DAP @ sowing (basal)', category:'Phosphorus', critical:true },
-      { day:20, item:'Urea split 1 (vegetative)', category:'Nitrogen', critical:true },
-      { day:40, item:'Borax foliar (pre-flowering)', category:'Micronutrient', critical:false },
-    ],
-    'Sunflower': [
-      { day:0,  item:'DAP @ sowing (basal)', category:'Phosphorus', critical:true },
-      { day:25, item:'Urea split 1 (vegetative)', category:'Nitrogen', critical:true },
-      { day:55, item:'SOP potash (budding)', category:'Potassium', critical:false },
-      { day:65, item:'Boron foliar (flowering, seed set)', category:'Micronutrient', critical:false },
-    ],
-    'Canola': [
-      { day:0,  item:'DAP @ sowing (basal)', category:'Phosphorus', critical:true },
-      { day:30, item:'Urea split 1 (rosette)', category:'Nitrogen', critical:true },
-      { day:60, item:'Urea split 2 (pre-flowering)', category:'Nitrogen', critical:true },
-      { day:70, item:'Boron foliar (flowering, pod set)', category:'Micronutrient', critical:false },
-    ],
-    'Onion': [
-      { day:0,  item:'DAP @ transplant (basal)', category:'Phosphorus', critical:true },
-      { day:20, item:'Urea split 1 (establishment)', category:'Nitrogen', critical:true },
-      { day:50, item:'Urea split 2 (bulbing initiation)', category:'Nitrogen', critical:true },
-      { day:80, item:'Potash SOP (bulb sizing)', category:'Potassium', critical:false },
-    ],
-  };
-  FERT_TIMELINE['Mustard / Canola'] = FERT_TIMELINE['Canola'];
-  FERT_TIMELINE['Mungbean'] = FERT_TIMELINE['Mung Bean'];
+  const FERT_TIMELINE = Object.create(null);
+
+  // Stage, irrigation, and fertilizer timelines are projected from the canonical knowledge file.
+  function syncKnowledgeCrop(cropName) {
+    if (typeof FARM_KB === 'undefined') return;
+    const name = FARM_KB.canonical(cropName) || cropName;
+    if (!name) return;
+    const calendar=FARM_KB.scheduleFor(name);
+    const referenceOnly=!!calendar && calendar.status !== 'active';
+    const stages = FARM_KB.engineStagesFor(name) || [];
+    if (stages.length) STAGE_TEMPLATES[name] = stages.map(x => ({ ...x, referenceOnly, start:Number(x.start ?? x.from), end:Number(x.end ?? x.to) }));
+    else delete STAGE_TEMPLATES[name];
+    const intervals = FARM_KB.irrigationIntervalsFor(name);
+    if (intervals) IRR_INTERVALS[name] = intervals; else delete IRR_INTERVALS[name];
+    const fertilizer = FARM_KB.fertilizerTimelineFor(name) || [];
+    if (fertilizer.length) FERT_TIMELINE[name] = fertilizer.map(x => ({...x, day:Number(x.day ?? x.from) || 0, category:x.category || 'Fertilizer'}));
+    else delete FERT_TIMELINE[name];
+  }
+  FARM_KB.cropCatalog().forEach(c => syncKnowledgeCrop(c.name));
 
   // Spray PHI windows (Pre-Harvest Intervals in days) — chemical class → PHI
-  const PHI_DAYS = {
-    'Imidacloprid':         21,
-    'Acetamiprid':          14,
-    'Dimethoate':           21,
-    'Chlorpyrifos':         28,
-    'Lambda-cyhalothrin':   14,
-    'Emamectin Benzoate':   7,
-    'Chlorantraniliprole':  7,
-    'Spinosad':             3,
-    'Abamectin':            7,
-    'Mancozeb':             3,
-    'Propiconazole':        14,
-    'Tebuconazole':         21,
-    'Carbendazim':          14,
-    'Hexaconazole':         21,
-    'Copper oxychloride':   3,
-    'Sulfur':               3,
-    'Spiromesifen':         7,
-    'Buprofezin':           21,
-    'Fipronil':             30,
-    'Indoxacarb':           7,
-  };
+  const PHI_DAYS = Object.create(null); // Use the current registered product label; no generic PHI is assumed.
 
   // IRAC MoA Groups (simplified for resistance tracking)
   const IRAC_GROUPS = {
@@ -238,19 +69,7 @@ const ENGINE = (() => {
     'Metalaxyl': 4,
   };
 
-  // Heatwave thresholds for South Punjab (Taunsa Sharif)
-  const CLIMATE_THRESHOLDS = {
-    heatwave:        40,   // °C — crop stress begins
-    extremeHeat:     44,   // °C — Loo wind risk, spray prohibited
-    frostRisk:       4,    // °C — wheat frost damage window
-    highHumidity:    80,   // % — fungal risk threshold
-    lowHumidity:     45,   // % — sucking pest risk threshold
-    windNoSpray:     20,   // km/h — do not spray
-    heavyRain7d:     30,   // mm — waterlogging risk on clay
-    droughtInterval: 7,    // days without irrigation = drought stress flag
-  };
-
-  // Rice-specific saline water risk — reads from FARM_SETTINGS (configurable in Settings page)
+  // Optional water-quality review flag from settings; it never supplies a blend rate.
   function getSalineBlendMode() {
     if (typeof FARM_SETTINGS !== 'undefined') return FARM_SETTINGS.get('salineWaterMode') || false;
     return false;
@@ -267,6 +86,18 @@ const ENGINE = (() => {
   // ──────────────────────────────────────────────────────────────
 
   function today() { return todayStr(); }
+
+  function ledgerActivityMatchesCycle(activity, cycle) {
+    if(typeof cycleMatchesActivity === 'function') return cycleMatchesActivity(cycle, activity, false);
+    const activityFields=typeof afmFieldIdsFor==='function'?afmFieldIdsFor(activity):activity?.fieldIds||[];
+    const cycleFields=typeof afmFieldIdsFor==='function'?afmFieldIdsFor(cycle):cycle?.fieldIds||[];
+    if(!activityFields.length||!cycleFields.length||!activityFields.some(id=>cycleFields.includes(id))) return false;
+    const activityCrop=typeof afmCropIdFor==='function'?afmCropIdFor(activity):activity?.cropId||'';
+    const cycleCrop=typeof afmCropIdFor==='function'?afmCropIdFor(cycle):cycle?.cropId||'';
+    if(activityCrop&&cycleCrop) return activityCrop===cycleCrop;
+    if(activity?.cropReferenceUnresolved||cycle?.cropReferenceUnresolved) return false;
+    return !activity?.crop||!cycle?.crop||String(activity.crop).toLowerCase()===String(cycle.crop).toLowerCase();
+  }
 
   function daysBetween(d1, d2) {
     // Returns d2 - d1 in days (positive = d2 is after d1)
@@ -319,7 +150,8 @@ const ENGINE = (() => {
     const sowDate    = cycle.start;
     const harvestPlan= cycle.harvest;
     const crop       = cycle.crop;
-    const stages     = STAGE_TEMPLATES[crop] || STAGE_TEMPLATES['Mung Bean'];
+    syncKnowledgeCrop(crop);
+    const stages     = STAGE_TEMPLATES[FARM_KB.canonical(crop)] || [];
     const tod        = today();
 
     if (!sowDate) {
@@ -328,7 +160,7 @@ const ENGINE = (() => {
 
     const daysSinceSow   = daysBetween(sowDate, tod);
     const daysToHarvest  = harvestPlan ? daysBetween(tod, harvestPlan) : null;
-    const totalDays      = harvestPlan ? daysBetween(sowDate, harvestPlan) : (stages[stages.length-1]?.end || 90);
+    const totalDays      = harvestPlan ? daysBetween(sowDate, harvestPlan) : (stages.length ? stages[stages.length-1].end : null);
 
     // Map stages to absolute dates based on actual sowing date
     const stageTimeline = stages.map(s => ({
@@ -348,7 +180,7 @@ const ENGINE = (() => {
     const activeStage = stageTimeline.find(s => s.isActive);
     const currentStage = activeStage
       ? activeStage.label
-      : (daysSinceSow !== null && daysSinceSow >= totalDays ? 'Mature / Ready' : 'Pre-sowing');
+      : (totalDays !== null && daysSinceSow !== null && daysSinceSow >= totalDays ? 'Mature / Ready' : stages.length ? 'Pre-sowing' : 'Stage not in local calendar');
 
     const stageProgress = totalDays > 0 && daysSinceSow !== null
       ? Math.min(100, Math.max(0, Math.round((daysSinceSow / totalDays) * 100)))
@@ -376,49 +208,35 @@ const ENGINE = (() => {
   // ──────────────────────────────────────────────────────────────
   function computeIrrigationSchedule(cycle, stageData, wxSnapshot) {
     const crop = cycle.crop;
-    const intervals = IRR_INTERVALS[crop] || IRR_INTERVALS['Mung Bean'];
-    const cycleFieldIds = typeof afmFieldIdsFor === 'function' ? afmFieldIdsFor(cycle) : [];
-    const cycleCropId = typeof afmCropIdFor === 'function' ? afmCropIdFor(cycle) : '';
+    syncKnowledgeCrop(crop);
+    const intervals = IRR_INTERVALS[FARM_KB.canonical(crop)] || null;
 
     // Determine current stage interval
     const stageName = stageData.currentStage;
-    const interval  = intervals[stageName] || intervals['default'] || 12;
+    const interval  = intervals ? (intervals[stageName] || intervals.default || null) : null;
 
     // Find last irrigation from ledger
     const lastIrrActivity = (typeof S !== 'undefined' ? S.activities : [])
       .filter(a => a.type === 'Irrigation' &&
-        (cycleFieldIds.length && typeof afmFieldIdsFor === 'function'
-          ? afmFieldIdsFor(a).some(id => cycleFieldIds.includes(id))
-          : (a.fields || []).some(fn => (cycle.fields || []).includes(fn))) &&
-        (cycleCropId && typeof afmCropIdFor === 'function'
-          ? (!afmCropIdFor(a) || afmCropIdFor(a) === cycleCropId)
-          : (a.crop === cycle.crop || !a.crop)))
+        ledgerActivityMatchesCycle(a, cycle))
       .sort((a, b) => b.date.localeCompare(a.date))[0];
 
     const lastIrrDate = lastIrrActivity?.date || cycle.start || today();
     const daysSinceIrr = daysBetween(lastIrrDate, today());
 
-    // Rainfall correction — if >10mm rain in last 7 days, push irrigation by 3 days
-    let rainAdjust = 0;
-    if (wxSnapshot && wxSnapshot._rain7d > 10) rainAdjust = 3;
-    if (wxSnapshot && wxSnapshot._rain7d > 25) rainAdjust = 6; // heavy rain
-
-    // Clay soil correction
-    const fieldData = (typeof S !== 'undefined' ? S.fields : [])
-      .filter(f => cycleFieldIds.length ? cycleFieldIds.includes(String(f.id)) : (cycle.fields || []).includes(f.name));
-    const hasClayField = fieldData.some(f => f.soil === 'clay');
-    const clayAdjust   = hasClayField ? 1 : 0;
-
-    const adjustedInterval = interval + rainAdjust + clayAdjust;
-    const nextIrrDate = addDays(lastIrrDate, adjustedInterval);
-    const daysUntilIrr = daysBetween(today(), nextIrrDate);
+    // A stage interval is usable only when the region-matched source template is
+    // active. Rain and clay do not add universal day adjustments to that evidence.
+    const rainAdjust = 0;
+    const adjustedInterval = interval;
+    const nextIrrDate = adjustedInterval === null ? null : addDays(lastIrrDate, adjustedInterval);
+    const daysUntilIrr = nextIrrDate ? daysBetween(today(), nextIrrDate) : null;
 
     // Saline blending warning for rice
     const salineBlendAlert = crop === 'Rice' && getSalineBlendMode();
 
     // Drought stress flag
     const isDroughtStressed = daysSinceIrr !== null &&
-      daysSinceIrr > adjustedInterval + CLIMATE_THRESHOLDS.droughtInterval;
+      adjustedInterval !== null && daysSinceIrr > adjustedInterval;
 
     return {
       lastIrrDate,
@@ -446,7 +264,8 @@ const ENGINE = (() => {
     const sowDate  = cycle.start;
     if (!sowDate) return [];
 
-    const template  = FERT_TIMELINE[crop] || [];
+    syncKnowledgeCrop(crop);
+    const template  = FERT_TIMELINE[FARM_KB.canonical(crop)] || [];
     const activities = typeof S !== 'undefined' ? S.activities : [];
     const tod        = today();
 
@@ -459,12 +278,7 @@ const ENGINE = (() => {
       const alreadyApplied = activities.some(a =>
         a.type === 'Fertilizer' &&
         Math.abs(daysBetween(targetDate, a.date)) <= windowDays &&
-        (typeof afmFieldIdsFor === 'function' && afmFieldIdsFor(cycle).length
-          ? afmFieldIdsFor(a).some(id => afmFieldIdsFor(cycle).includes(id))
-          : (a.fields || []).some(fn => (cycle.fields || []).includes(fn))) &&
-        (typeof afmCropIdFor === 'function' && afmCropIdFor(cycle)
-          ? (!afmCropIdFor(a) || afmCropIdFor(a) === afmCropIdFor(cycle))
-          : (a.crop === cycle.crop || !a.crop))
+        ledgerActivityMatchesCycle(a, cycle)
       );
 
       return {
@@ -495,19 +309,25 @@ const ENGINE = (() => {
     const activities = typeof S !== 'undefined' ? S.activities : [];
     const sprayActs  = activities.filter(a => a.type === 'Spray' && a.date);
 
-    const memory = {}; // fieldName → crop → { irac: {group: count}, frac: {group: count}, chemicals: [...], lastSprayDate }
+    const memory = {}; // stable field ID → stable crop ID/label → chemistry history
 
     sprayActs.forEach(a => {
       const chem   = parseChemical(a.note);
       const iracGrp= chem ? IRAC_GROUPS[chem] : null;
       const fracGrp= chem ? FRAC_GROUPS[chem] : null;
 
-      (a.fields || []).forEach(fn => {
-        if (!memory[fn]) memory[fn] = {};
-        const crop = a.crop || 'Unknown';
-        if (!memory[fn][crop]) memory[fn][crop] = { irac: {}, frac: {}, chemicals: [], lastSprayDate: null, sprayCount: 0 };
+      if(a.cropReferenceUnresolved) return;
+      const fieldIds=typeof afmFieldIdsFor==='function'?afmFieldIdsFor(a):a.fieldIds||[];
+      const cropId=typeof afmCropIdFor==='function'?afmCropIdFor(a):a.cropId||'';
+      const crop=a.crop||'Unknown';
+      fieldIds.forEach(fieldId => {
+        const field=(S.fields||[]).find(f=>String(f.id)===String(fieldId));
+        const fieldLabel=field?.name||String(fieldId);
+        const cropKey=cropId||`label:${crop}`;
+        if (!memory[fieldId]) memory[fieldId] = {};
+        if (!memory[fieldId][cropKey]) memory[fieldId][cropKey] = { fieldId:String(fieldId), field:fieldLabel, cropId:String(cropId||''), crop, irac: {}, frac: {}, chemicals: [], lastSprayDate: null, sprayCount: 0 };
 
-        const rec = memory[fn][crop];
+        const rec = memory[fieldId][cropKey];
         if (iracGrp) rec.irac[iracGrp] = (rec.irac[iracGrp] || 0) + 1;
         if (fracGrp) rec.frac[fracGrp] = (rec.frac[fracGrp] || 0) + 1;
         if (chem && !rec.chemicals.includes(chem)) rec.chemicals.push(chem);
@@ -518,8 +338,9 @@ const ENGINE = (() => {
 
     // Build warnings
     const warnings = [];
-    Object.entries(memory).forEach(([field, crops]) => {
-      Object.entries(crops).forEach(([crop, rec]) => {
+    Object.values(memory).forEach(crops => {
+      Object.values(crops).forEach(rec => {
+        const {field,crop}=rec;
         Object.entries(rec.irac).forEach(([grp, count]) => {
           if (count >= 3) {
             warnings.push({
@@ -551,48 +372,10 @@ const ENGINE = (() => {
   // Checks upcoming harvests against last spray dates.
   // Flags if harvest is within PHI window of a chemical.
   // ──────────────────────────────────────────────────────────────
-  function computePHIAlerts(cycles) {
-    const activities = typeof S !== 'undefined' ? S.activities : [];
-    const alerts     = [];
-    const tod        = today();
-
-    cycles.forEach(cycle => {
-      if (!cycle.harvest || cycle.status === 'completed') return;
-      const daysToHarvest = daysBetween(tod, cycle.harvest);
-      if (daysToHarvest === null || daysToHarvest > 45) return;
-
-      // Get last spray for this cycle's fields
-      const sprays = activities
-        .filter(a => a.type === 'Spray' && (a.fields || []).some(fn => (cycle.fields || []).includes(fn)))
-        .sort((a, b) => b.date.localeCompare(a.date));
-
-      sprays.forEach(spray => {
-        const chem = parseChemical(spray.note);
-        if (!chem) return;
-        const phi = PHI_DAYS[chem];
-        if (!phi) return;
-        const daysSinceSpray = daysBetween(spray.date, tod);
-        if (daysSinceSpray === null) return;
-        const remainingPHI   = phi - daysSinceSpray;
-        if (remainingPHI > 0 && daysToHarvest <= phi) {
-          alerts.push({
-            cycleId:      cycle.id,
-            crop:         cycle.crop,
-            fields:       cycle.fields,
-            chemical:     chem,
-            phi,
-            sprayDate:    spray.date,
-            harvestDate:  cycle.harvest,
-            daysToHarvest,
-            remainingPHI,
-            severity:     remainingPHI > 7 ? 'HIGH' : 'MEDIUM',
-            message:      `⚠️ PHI Alert: ${chem} (PHI ${phi}d) — ${remainingPHI}d remaining. ${cycle.crop} harvest in ${daysToHarvest}d.`,
-          });
-        }
-      });
-    });
-
-    return alerts;
+  function computePHIAlerts() {
+    // A safe pre-harvest interval is product, crop, formulation and label specific.
+    // The knowledge base therefore asks the farmer to verify the current label instead of guessing.
+    return [];
   }
 
   // ──────────────────────────────────────────────────────────────
@@ -600,74 +383,10 @@ const ENGINE = (() => {
   // Evaluates current weather against crop vulnerabilities.
   // Returns climate action items.
   // ──────────────────────────────────────────────────────────────
-  function computeClimateAlerts(wxSnapshot, cycles) {
-    if (!wxSnapshot) return [];
-    const alerts = [];
-    const temp   = wxSnapshot.temperature_2m;
-    const humid  = wxSnapshot.relative_humidity_2m;
-    const wind   = wxSnapshot.wind_speed_10m;
-    const rain7d = wxSnapshot._rain7d || 0;
-
-    // Global climate events
-    if (temp >= CLIMATE_THRESHOLDS.extremeHeat) {
-      alerts.push({
-        type: 'EXTREME_HEAT', severity: 'HIGH',
-        message: `🔥 Extreme heat ${Math.round(temp)}°C — Loo wind risk. Do NOT spray any chemical today. Emergency irrigation required on all crops.`,
-        actionRequired: true,
-      });
-    } else if (temp >= CLIMATE_THRESHOLDS.heatwave) {
-      alerts.push({
-        type: 'HEATWAVE', severity: 'MEDIUM',
-        message: `☀️ Heatwave ${Math.round(temp)}°C — Spray early morning only (before 9 AM). Increase irrigation frequency. Monitor cotton bolls for dropping.`,
-        actionRequired: true,
-      });
-    }
-
-    if (wind >= CLIMATE_THRESHOLDS.windNoSpray) {
-      alerts.push({
-        type: 'HIGH_WIND', severity: 'MEDIUM',
-        message: `💨 Strong wind ${Math.round(wind)} km/h — Do not spray today. Pesticide drift risk. Reschedule to morning calm.`,
-        actionRequired: true,
-      });
-    }
-
-    if (humid >= CLIMATE_THRESHOLDS.highHumidity) {
-      alerts.push({
-        type: 'HIGH_HUMIDITY', severity: 'MEDIUM',
-        message: `💧 High humidity ${Math.round(humid)}% — Fungal disease risk elevated. Scout for rust, blight, mould. Preventive fungicide window open.`,
-        actionRequired: false,
-      });
-    }
-
-    if (humid <= CLIMATE_THRESHOLDS.lowHumidity) {
-      alerts.push({
-        type: 'LOW_HUMIDITY', severity: 'MEDIUM',
-        message: `🏜️ Low humidity ${Math.round(humid)}% — Sucking pest risk (whitefly, jassid, aphid) elevated. Scout all fields within 24h.`,
-        actionRequired: false,
-      });
-    }
-
-    if (rain7d >= CLIMATE_THRESHOLDS.heavyRain7d) {
-      alerts.push({
-        type: 'WATERLOGGING', severity: 'HIGH',
-        message: `🌧️ ${Math.round(rain7d)}mm rain in 7 days — Waterlogging risk on clay fields (Dhori especially). Check drainage. Delay irrigation. Root rot risk active.`,
-        actionRequired: true,
-      });
-    }
-
-    // Frost risk for wheat (Rabi season)
-    const riceOrWheatCycles = cycles.filter(c =>
-      (c.crop === 'Wheat' || c.crop === 'Rice') && c.status !== 'completed'
-    );
-    if (temp <= CLIMATE_THRESHOLDS.frostRisk && riceOrWheatCycles.length > 0) {
-      alerts.push({
-        type: 'FROST_RISK', severity: 'HIGH',
-        message: `❄️ Frost risk ${Math.round(temp)}°C — Delay urea application on wheat. Irrigate fields before forecasted frost (irrigation raises soil temp). Monitor jointing wheat.`,
-        actionRequired: true,
-      });
-    }
-
-    return alerts;
+  function computeClimateAlerts() {
+    // Forecast-responsive, crop-specific guidance is shown by FARM_ADVISOR only when
+    // a current local evidence record supports it; no universal spray/water recipe is emitted here.
+    return [];
   }
 
   // ──────────────────────────────────────────────────────────────
@@ -699,7 +418,7 @@ const ENGINE = (() => {
           fields:   cycle.fields,
           title:    label,
           detail:   `${cycle.crop} on ${cycle.fields.join(', ')} — Last: ${fmtShort(irr.lastIrrDate)} (${irr.daysSinceIrr}d ago). Interval: ${irr.interval}d${irr.rainAdjust ? ' (rain-adjusted +' + irr.rainAdjust + 'd)' : ''}.`,
-          salineAlert: irr.salineBlendAlert ? '⚠️ Blend tubewell water — EC 3.6 dS/m. Rice sensitive above 2.0 dS/m.' : null,
+          salineAlert: irr.salineBlendAlert ? '⚠ Irrigation-water quality is flagged for review. Check current EC, SAR/RSC and crop sensitivity with local guidance; no blend rate is inferred.' : null,
         });
       }
 
@@ -840,23 +559,15 @@ const ENGINE = (() => {
   function computeHarvestForecast(cycle, stageData, wxSnapshot) {
     if (!cycle.start) return null;
     const crop      = cycle.crop;
-    const stages    = STAGE_TEMPLATES[crop] || [];
+    syncKnowledgeCrop(crop);
+    const stages    = STAGE_TEMPLATES[FARM_KB.canonical(crop)] || [];
     const harvestSt = stages.find(s => s.label === 'Harvest');
     if (!harvestSt) return null;
 
     const baseHarvestDate = addDays(cycle.start, harvestSt.start);
 
-    // Climate stress adjustments
-    let delayDays = 0;
-    if (wxSnapshot) {
-      const temp = wxSnapshot.temperature_2m;
-      if (temp >= CLIMATE_THRESHOLDS.heatwave && (crop === 'Wheat' || crop === 'Canola')) {
-        delayDays -= 3; // Heat accelerates grain fill and maturity in wheat
-      }
-      if (temp <= 15 && crop === 'Rice') {
-        delayDays += 5; // Cool temps delay rice maturity
-      }
-    }
+    // The calendar is an unadjusted reference window; follow observed phenology and local bulletins.
+    const delayDays = 0;
 
     const forecastDate = addDays(baseHarvestDate, delayDays);
     const plannedDate  = cycle.harvest;
@@ -1215,7 +926,7 @@ const ENGINE = (() => {
 
       const irrNote = irr ? `<div style="font-size:11px;margin-top:8px;padding:6px 8px;background:var(--bll);border-radius:7px;color:${irrColor}">
         💧 Next irrigation: ${irr.daysUntilIrr !== null ? (irr.daysUntilIrr <= 0 ? 'OVERDUE' : 'in ' + irr.daysUntilIrr + 'd') : '—'} (${irr.nextIrrDate ? new Date(irr.nextIrrDate+'T00:00:00').toLocaleDateString('en-PK',{day:'numeric',month:'short'}) : '—'})
-        ${irr.salineBlendAlert ? '<br><span style="color:var(--rd)">⚠️ Blend tubewell water for rice.</span>' : ''}
+        ${irr.salineBlendAlert ? '<br><span style="color:var(--rd)">⚠ Review irrigation-water test results and local guidance.</span>' : ''}
       </div>` : '';
 
       const upcomingFerts = cc.fertSchedule
@@ -1269,7 +980,7 @@ const ENGINE = (() => {
       Object.entries(crops).forEach(([crop, rec]) => {
         if (!rec.chemicals.length) return;
         html += `<div class="card-sm" style="margin:0 12px 5px">
-          <div style="font-size:12px;font-weight:700">${field} — ${crop}</div>
+          <div style="font-size:12px;font-weight:700">${rec.field} — ${rec.crop}</div>
           <div style="font-size:11px;color:var(--g4);margin-top:2px">${rec.sprayCount} sprays · Last: ${rec.lastSprayDate ? new Date(rec.lastSprayDate+'T00:00:00').toLocaleDateString('en-PK',{day:'numeric',month:'short'}) : '—'}</div>
           <div style="font-size:11px;color:var(--g7);margin-top:4px">Chemicals: ${rec.chemicals.join(', ')}</div>
           ${Object.keys(rec.irac).length ? `<div style="font-size:10px;color:var(--g4);margin-top:2px">IRAC groups used: ${Object.entries(rec.irac).map(([g,c]) => `Gr.${g}×${c}`).join(', ')}</div>` : ''}
@@ -1351,78 +1062,9 @@ const ENGINE = (() => {
 (function enhanceFarmEngineV2() {
   if (typeof ENGINE === 'undefined') return;
 
-  const FALLBACK_CROPS = [
-    { name:'Cotton', emoji:'🪴', season:'Kharif', days:165 },
-    { name:'Wheat', emoji:'🌾', season:'Rabi', days:130 },
-    { name:'Rice', emoji:'🍚', season:'Kharif', days:125 },
-    { name:'Maize', emoji:'🌽', season:'Kharif', days:110 },
-    { name:'Sesame', emoji:'🌿', season:'Kharif', days:90 },
-    { name:'Mung Bean', emoji:'🌿', season:'Kharif', days:70 },
-    { name:'Sunflower', emoji:'🌻', season:'Kharif/Rabi', days:105 },
-    { name:'Mustard / Canola', emoji:'🌼', season:'Rabi', days:120 },
-    { name:'Onion', emoji:'🧅', season:'Rabi', days:125 },
-  ];
-
-  const ALIASES = {
-    'mungbean':'Mung Bean',
-    'mung bean':'Mung Bean',
-    'canola':'Mustard / Canola',
-    'mustard':'Mustard / Canola',
-    'mustard / canola':'Mustard / Canola',
-    'rapeseed':'Mustard / Canola',
-    'cotton (narma)':'Cotton',
-    'rice (basmati 1121)':'Rice',
-    'corn':'Maize',
-    'onion / garlic':'Onion',
-  };
-
-  const CROP_PROFILES = {
-    'Cotton': {
-      scout:5, focus:'Whitefly, jassid, thrips, pink bollworm',
-      sensitivities:['Heat above 40C causes square/boll shedding','Dry hot wind increases sucking pests','Avoid repeated pyrethroids'],
-      weedWindow:[0,45], sprayRule:'Spray only after leaf counts cross threshold; rotate IRAC groups.',
-    },
-    'Wheat': {
-      scout:7, focus:'Aphid, yellow rust, brown rust',
-      sensitivities:['Terminal heat after heading reduces grain fill','Foggy humid mornings raise rust pressure','Do not delay CRI irrigation'],
-      weedWindow:[0,50], sprayRule:'Fungicide only at first rust signs or high-risk flag-leaf window.',
-    },
-    'Rice': {
-      scout:5, focus:'Stem borer, BPH, leaf folder, blast',
-      sensitivities:['Salinity and stagnant heat stress seedlings','Monsoon humidity raises blast/sheath blight','Drainage matters after heavy rain'],
-      weedWindow:[0,35], sprayRule:'Do not spray BPH blindly; check lower canopy and conserve beneficials.',
-    },
-    'Maize': {
-      scout:4, focus:'Fall army worm, stem borer, leaf blights',
-      sensitivities:['Heat and moisture stress at tasseling reduce grain set','Whorl scouting is mandatory','Post-rain FAW pressure increases'],
-      weedWindow:[0,40], sprayRule:'Directed whorl treatment only when FAW threshold is crossed.',
-    },
-    'Sesame': {
-      scout:6, focus:'Phytophthora, gall midge, whitefly, capsule borer',
-      sensitivities:['Very sensitive to waterlogging','Raised beds reduce monsoon losses','Capsules shatter if harvest delayed'],
-      weedWindow:[0,35], sprayRule:'Drainage and scouting first; avoid routine high-cost sprays.',
-    },
-    'Mung Bean': {
-      scout:5, focus:'Whitefly/MYMV, thrips, aphid, pod borer',
-      sensitivities:['Whitefly vectors MYMV in hot dry spells','Short crop means late sprays have poor ROI','Pod fill moisture is critical'],
-      weedWindow:[0,30], sprayRule:'Vector control only after scouting; rogue MYMV plants early.',
-    },
-    'Sunflower': {
-      scout:7, focus:'Aphid, head moth, Alternaria',
-      sensitivities:['Moisture stress at flowering reduces seed set','Boron at flowering may help if deficient','Bird/head damage near maturity'],
-      weedWindow:[0,35], sprayRule:'Protect flowering/head stage; avoid unnecessary vegetative sprays.',
-    },
-    'Mustard / Canola': {
-      scout:6, focus:'Aphid, diamondback moth, Alternaria',
-      sensitivities:['Aphids explode in mild dry flowering weather','Frost at flowering can hurt pods','Sulfur/boron deficiency can reduce set'],
-      weedWindow:[0,45], sprayRule:'Aphid spray only at colony threshold; protect pollinators.',
-    },
-    'Onion': {
-      scout:4, focus:'Thrips, purple blotch, downy mildew, cutworm',
-      sensitivities:['Thrips pressure in warm dry wind','Humidity/fog triggers fungal leaf diseases','Bulbing needs steady moisture'],
-      weedWindow:[0,60], sprayRule:'Rotate chemistry tightly; thrips resistance builds fast.',
-    },
-  };
+  const FALLBACK_CROPS = FARM_KB.cropCatalog();
+  const ALIASES = Object.create(null);
+  const CROP_PROFILES = Object.create(null);
 
   const TYPE_META = {
     IRRIGATION:{icon:'💧', label:'Irrigation'},
@@ -1468,9 +1110,7 @@ const ENGINE = (() => {
     return String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 54) || 'event';
   }
   function canonicalCrop(name) {
-    if(typeof window !== 'undefined' && typeof window.afmCanonicalCrop === 'function') return window.afmCanonicalCrop(name);
-    const raw = String(name || '').trim();
-    return ALIASES[raw.toLowerCase()] || raw;
+    return typeof FARM_KB !== 'undefined' ? (FARM_KB.canonical(name) || String(name || '').trim()) : String(name || '').trim();
   }
   function supportedCrops() {
     return (typeof window !== 'undefined' && window.AFM_SUPPORTED_CROPS) ? window.AFM_SUPPORTED_CROPS : FALLBACK_CROPS;
@@ -1484,50 +1124,46 @@ const ENGINE = (() => {
     return c?.emoji || '🌱';
   }
   function profile(name) {
-    return CROP_PROFILES[canonicalCrop(name)] || { scout:7, focus:'Field scouting', sensitivities:['Use actual field logs'], weedWindow:[0,40], sprayRule:'Scout before intervention.' };
+    const g = FARM_KB.getGuide(canonicalCrop(name));
+    return { scout:7, focus:g?.decision_focus || 'Field scouting', sensitivities:g?.localization_gaps || ['Use field observations and current local guidance'], weedWindow:null, sprayRule:'Scout, verify the diagnosis and apply a region-valid threshold before considering treatment.' };
   }
   function getStageTemplates(crop) {
     const c = canonicalCrop(crop);
-    return ENGINE.STAGE_TEMPLATES?.[c] || ENGINE.STAGE_TEMPLATES?.[crop] || ENGINE.STAGE_TEMPLATES?.['Mung Bean'] || [];
+    const schedule=FARM_KB.scheduleFor(c);
+    const referenceOnly=!!schedule && schedule.status !== 'active';
+    return (FARM_KB.engineStagesFor(c) || []).map(stage=>({...stage,referenceOnly}));
   }
   function getIrrIntervals(crop) {
     const c = canonicalCrop(crop);
-    return ENGINE.IRR_INTERVALS?.[c] || ENGINE.IRR_INTERVALS?.[crop] || ENGINE.IRR_INTERVALS?.['Mung Bean'] || { default:12 };
+    return FARM_KB.irrigationIntervalsFor(c) || null;
   }
   function getFertTimeline(crop) {
     const c = canonicalCrop(crop);
-    return ENGINE.FERT_TIMELINE?.[c] || ENGINE.FERT_TIMELINE?.[crop] || [];
+    return FARM_KB.fertilizerTimelineFor(c) || [];
   }
   function getPestCalendar(crop) {
     const c = canonicalCrop(crop);
-    if(typeof PEST_CALENDAR !== 'undefined') return PEST_CALENDAR[c] || PEST_CALENDAR[crop] || [];
-    return [];
+    return FARM_KB.getThresholds(c).filter(t=>t.status==='active' && FARM_KB.regionMatches(t.region,FARM_KB.regionContext())).map(t=>({pest:t.pest_name,threshold:t.criteria,region:t.source_region,status:t.status,sources:t.sources,transferability:t.transferability,action:t.action_policy}));
   }
   function weatherPack() {
     const data = (typeof _wxCache !== 'undefined' && _wxCache) ? _wxCache : null;
     const c = data?.current || null;
     const d = data?.daily || null;
-    const rain7 = d?.precipitation_sum ? d.precipitation_sum.reduce((s, v) => s + (Number(v) || 0), 0) : (Number(c?.precipitation) || 0);
-    const rain3 = d?.precipitation_sum ? d.precipitation_sum.slice(0, 3).reduce((s, v) => s + (Number(v) || 0), 0) : (Number(c?.precipitation) || 0);
+    const rain7 = d?.precipitation_sum ? d.precipitation_sum.reduce((s, v) => s + (Number(v) || 0), 0) : (c && c.precipitation != null ? Number(c.precipitation) : null);
+    const rain3 = d?.precipitation_sum ? d.precipitation_sum.slice(0, 3).reduce((s, v) => s + (Number(v) || 0), 0) : (c && c.precipitation != null ? Number(c.precipitation) : null);
     return {
       raw:data, current:c, daily:d,
-      temp:Number(c?.temperature_2m ?? 34),
-      humid:Number(c?.relative_humidity_2m ?? 55),
-      wind:Number(c?.wind_speed_10m ?? 8),
+      temp:c?.temperature_2m != null ? Number(c.temperature_2m) : null,
+      humid:c?.relative_humidity_2m != null ? Number(c.relative_humidity_2m) : null,
+      wind:c?.wind_speed_10m != null ? Number(c.wind_speed_10m) : null,
       rain7, rain3,
     };
   }
   function cycleFields(cycle) { return cycle?.fields || []; }
-  function overlaps(aFields, bFields) {
-    return (aFields || []).some(f => (bFields || []).includes(f));
-  }
   function activityForCycle(a, cycle) {
     if(!a || !cycle) return false;
-    if(a.cycleId && a.cycleId === cycle.id) return true;
-    if(!overlaps(a.fields, cycle.fields)) return false;
-    const ac = canonicalCrop(a.crop);
-    const cc = canonicalCrop(cycle.crop);
-    if(ac && cc && ac !== cc) return false;
+    if(a.cycleId) return a.cycleId === cycle.id;
+    if(!ledgerActivityMatchesCycle(a,cycle)) return false;
     if(cycle.start && a.date && a.date < addDays(cycle.start, -30)) return false;
     if(cycle.harvest && a.date && a.date > addDays(cycle.harvest, 30)) return false;
     return true;
@@ -1539,7 +1175,7 @@ const ENGINE = (() => {
   }
   function observationsForCycle(cycle) {
     return (S.fieldObservations || [])
-      .filter(o => (o.cycleId && o.cycleId === cycle.id) || (canonicalCrop(o.crop) === canonicalCrop(cycle.crop) && overlaps(o.fields, cycle.fields)))
+      .filter(o => o.cycleId ? o.cycleId === cycle.id : ledgerActivityMatchesCycle(o,cycle))
       .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   }
   function latestObs(cycle, predicate) {
@@ -1552,6 +1188,9 @@ const ENGINE = (() => {
     return (S.fieldObservations || []).some(o => o.eventKey === key) || (S.activities || []).some(a => a.engineEventKey === key);
   }
   function makeEvent(seed) {
+    const cycleRecord=seed.cycle?(S.cycles||[]).find(c=>String(c.id)===String(seed.cycle)):null;
+    const fieldIds=seed.fieldIds||cycleRecord?.fieldIds||(typeof afmFieldIdsFor==='function'?afmFieldIdsFor({fields:seed.fields||[]}):[]);
+    const cropId=seed.cropId||cycleRecord?.cropId||(typeof afmCropIdFor==='function'?afmCropIdFor({crop:seed.crop||''}):'');
     const ev = {
       date:seed.date || today(),
       dateSort:seed.date || today(),
@@ -1559,6 +1198,8 @@ const ENGINE = (() => {
       severity:seed.severity || 'INFO',
       cycle:seed.cycle || '',
       crop:canonicalCrop(seed.crop || ''),
+      cropId,
+      fieldIds,
       fields:seed.fields || [],
       title:seed.title || '',
       detail:seed.detail || '',
@@ -1597,29 +1238,25 @@ const ENGINE = (() => {
       stageTimeline:timeline,
       activeStage:active,
       totalDays:total,
+      referenceOnly:stages.some(s=>s.referenceOnly),
       stageProgress:total > 0 && dss !== null ? Math.max(0, Math.min(100, Math.round(dss / total * 100))) : 0,
     };
   }
 
   function fieldAcres(fields) {
     const ids = typeof afmFieldIdsFor === 'function' ? afmFieldIdsFor({fields:fields || []}) : [];
-    const rows = ids.length
-      ? ids.map(id => (S.fields || []).find(x => String(x.id) === String(id)))
-      : (fields || []).map(name => (S.fields || []).find(x => x.name === name));
+    const rows = ids.map(id => (S.fields || []).find(x => String(x.id) === String(id)));
     return rows.reduce((sum, field) => sum + (Number(field?.acres) || 0), 0);
   }
 
   function computeIrrigation(cycle, stages, wx) {
     if(!cycle.start) return null;
     const intervals = getIrrIntervals(cycle.crop);
-    const base = intervals[stages.currentStage] || intervals.default || 12;
+    const base = intervals ? (intervals[stages.currentStage] || intervals.default || null) : null;
+    if(!Number.isFinite(Number(base)) || Number(base) <= 0) return null;
     const fields = cycleFields(cycle);
-    const fieldIds = typeof afmFieldIdsFor === 'function' ? afmFieldIdsFor(cycle) : [];
-    const fieldData = (S.fields || []).filter(f => fieldIds.length ? fieldIds.includes(String(f.id)) : fields.includes(f.name));
-    const clayAdjust = fieldData.some(f => f.soil === 'clay') ? 1 : 0;
-    const heatAdjust = wx.temp >= 40 ? -2 : 0;
-    const rainAdjust = wx.rain7 >= 25 ? 6 : wx.rain7 >= 10 ? 3 : 0;
-    const interval = Math.max(canonicalCrop(cycle.crop) === 'Rice' ? 3 : 5, base + clayAdjust + heatAdjust + rainAdjust);
+    const heatAdjust = 0, rainAdjust = 0;
+    const interval = Number(base);
     const last = activitiesForCycle(cycle, 'Irrigation')[0];
     const lastDate = last?.date || cycle.start;
     const nextDate = addDays(lastDate, interval);
@@ -1629,8 +1266,8 @@ const ENGINE = (() => {
       type:'IRRIGATION', severity:level, cycle:cycle.id, crop:cycle.crop, fields,
       date:nextDate, operation:'Irrigation',
       title:daysUntil < 0 ? `Irrigation overdue by ${Math.abs(daysUntil)}d` : `Irrigation due in ${Math.max(0, daysUntil)}d`,
-      detail:`${canonicalCrop(cycle.crop)} on ${fields.join(', ')}. Last irrigation ${fmtDateShort(lastDate)}; interval ${interval}d${rainAdjust ? ', rain adjusted +' + rainAdjust + 'd' : ''}${heatAdjust ? ', heat shortened 2d' : ''}.`,
-      actionHint:canonicalCrop(cycle.crop) === 'Rice' ? 'Check water depth and blend saline tubewell water where possible.' : 'Check soil moisture before running tubewell.',
+      detail:`${canonicalCrop(cycle.crop)} on ${fields.join(', ')}. Last irrigation ${fmtDateShort(lastDate)}; cited interval ${interval}d.`,
+      actionHint:'Check crop stage, root-zone moisture, water availability and local guidance before irrigating.',
     });
     return { base, interval, lastDate, nextDate, daysUntil, rainAdjust, heatAdjust, event };
   }
@@ -1656,8 +1293,9 @@ const ENGINE = (() => {
 
   function riskForPest(entry, stages, wx, cycle) {
     const dss = stages.daysSinceSow;
-    const window = entry.stageDays || [0, 999];
-    const inStage = dss !== null && dss >= window[0] - 5 && dss <= window[1] + 5;
+    const window = Array.isArray(entry.stageDays) && entry.stageDays.length === 2 ? entry.stageDays : null;
+    if(!window && typeof entry.weatherTrigger !== 'function') return 'LOW';
+    const inStage = !!window && dss !== null && dss >= window[0] - 5 && dss <= window[1] + 5;
     let weatherHit = false;
     try { weatherHit = !!entry.weatherTrigger({ temp:wx.temp, humid:wx.humid, wind:wx.wind, rain7:wx.rain7, rain3:wx.rain3 }); } catch(e) {}
     const recentClear = latestObs(cycle, o =>
@@ -1694,17 +1332,6 @@ const ENGINE = (() => {
       }
     });
 
-    const lastScout = latestObs(cycle, o => o.kind === 'Scouting');
-    const nextScout = lastScout?.date ? addDays(lastScout.date, prof.scout) : today();
-    const due = daysBetween(today(), nextScout);
-    if((due === null || due <= 1) && stages.daysSinceSow !== null && stages.daysSinceSow >= 0 && !events.some(e => e.type === 'SCOUTING')) {
-      events.push(makeEvent({
-        type:'SCOUTING', severity:due < 0 ? 'MEDIUM' : 'INFO', cycle:cycle.id, crop:cycle.crop, fields:cycle.fields,
-        date:nextScout, operation:'Scouting', title:`Routine scouting due`,
-        detail:`${canonicalCrop(cycle.crop)} focus: ${prof.focus}. Last scout: ${lastScout ? fmtDateShort(lastScout.date) : 'not logged'}.`,
-        actionHint:prof.sprayRule,
-      }));
-    }
     return { risks, events };
   }
 
@@ -1726,16 +1353,18 @@ const ENGINE = (() => {
   }
 
   function computeWeed(cycle, stages, wx) {
-    const [start, end] = profile(cycle.crop).weedWindow || [0, 40];
+    const window=profile(cycle.crop).weedWindow;
+    if(!Array.isArray(window) || window.length !== 2) return [];
+    const [start, end] = window;
     const dss = stages.daysSinceSow;
     if(dss === null || dss < start || dss > end) return [];
     const last = latestObs(cycle, o => o.kind === 'Weed Check');
     if(last && daysBetween(last.date, today()) <= 7) return [];
-    const severity = wx.rain7 > 8 ? 'MEDIUM' : 'INFO';
+    const severity = Number(wx.rain7) > 8 ? 'MEDIUM' : 'INFO';
     return [makeEvent({
       type:'WEED', severity, cycle:cycle.id, crop:cycle.crop, fields:cycle.fields, date:today(),
       operation:'Weed Check', title:'Weed competition check',
-      detail:`Critical weed window day ${dss}. ${wx.rain7 > 8 ? 'Recent rain can trigger fresh flush.' : 'Check rows before competition reduces yield.'}`,
+      detail:`Crop-specific weed reference window, day ${dss}. ${Number(wx.rain7) > 8 ? 'Recent rainfall may warrant an additional field check.' : 'Inspect the crop and record weeds before choosing control.'}`,
       actionHint:'Prefer mechanical/spot control first; herbicide only at correct crop stage and weed size.',
     })];
   }
@@ -1757,38 +1386,13 @@ const ENGINE = (() => {
         detail:`Planned harvest was ${fmtDateShort(cycle.harvest)}. Check crop maturity and log actual harvest.`,
       }));
     }
-    const stagesList = getStageTemplates(cycle.crop);
-    const harvestStage = stagesList.find(s => s.label === 'Harvest');
-    const base = cycle.start && harvestStage ? addDays(cycle.start, harvestStage.start) : cycle.harvest;
-    let shift = 0;
-    if(canonicalCrop(cycle.crop) === 'Wheat' && wx.temp >= 40) shift -= 3;
-    if(canonicalCrop(cycle.crop) === 'Rice' && wx.temp <= 16) shift += 4;
-    return { events, forecastDate:base ? addDays(base, shift) : cycle.harvest, climateShift:shift };
+    return { events, forecastDate:cycle.harvest || null, climateShift:0 };
   }
 
   function computeClimate(activeCycles, wx) {
-    const events = [];
-    if(wx.temp >= 44) events.push(makeEvent({type:'CLIMATE', severity:'HIGH', date:today(), title:`Extreme heat ${Math.round(wx.temp)}C`, detail:'No chemical spray today. Prioritize emergency irrigation and heat-safe labor timing.', actionHint:'Use early morning/evening only.'}));
-    else if(wx.temp >= 40) events.push(makeEvent({type:'CLIMATE', severity:'MEDIUM', date:today(), title:`Heatwave ${Math.round(wx.temp)}C`, detail:'Increase moisture monitoring. Spray only before 9am if wind is safe and crop is not stressed.'}));
-    if(wx.wind >= 20) events.push(makeEvent({type:'CLIMATE', severity:'MEDIUM', date:today(), title:`High wind ${Math.round(wx.wind)} km/h`, detail:'Hold spray operations to avoid drift and poor coverage.'}));
-    if(wx.rain7 >= 25) events.push(makeEvent({type:'CLIMATE', severity:'HIGH', date:today(), title:`Rainfall ${Math.round(wx.rain7)}mm in 7d`, detail:'Delay irrigation. Check drainage, root disease and weed flush on clay/low fields.'}));
-    if(wx.humid >= 80) events.push(makeEvent({type:'CLIMATE', severity:'MEDIUM', date:today(), title:`High humidity ${Math.round(wx.humid)}%`, detail:'Disease scouting window active. Fungicide requires disease risk plus field symptoms.'}));
-    const d = wx.daily;
-    if(d?.time) {
-      d.time.slice(0, 5).forEach((date, i) => {
-        const tmax = Number(d.temperature_2m_max?.[i] || 0);
-        const rain = Number(d.precipitation_sum?.[i] || 0);
-        const wind = Number(d.wind_speed_10m_max?.[i] || 0);
-        if(i > 0 && (tmax >= 40 || rain >= 10 || wind >= 22)) {
-          events.push(makeEvent({
-            type:'CLIMATE', severity:tmax >= 44 || rain >= 25 ? 'HIGH' : 'MEDIUM', date,
-            title:tmax >= 40 ? `Forecast heat ${Math.round(tmax)}C` : rain >= 10 ? `Forecast rain ${Math.round(rain)}mm` : `Forecast wind ${Math.round(wind)} km/h`,
-            detail:'Forecast risk from Open-Meteo cache. Adjust spray, irrigation and labor timing.',
-          }));
-        }
-      });
-    }
-    return events;
+    // Weather stays visible as a forecast in the Weather page. It does not
+    // create crop actions without a crop-, stage- and region-matched rule.
+    return [];
   }
 
   function parseChemical(note) {
@@ -1802,12 +1406,17 @@ const ENGINE = (() => {
     const memory = {};
     const warnings = [];
     (S.activities || []).filter(a => a.type === 'Spray').forEach(a => {
+      if(a.cropReferenceUnresolved) return;
       const chem = parseChemical(a.note);
       const group = groupMap[chem] || '';
-      (a.fields || []).forEach(field => {
-        const crop = canonicalCrop(a.crop || 'Unknown');
-        const key = `${field}__${crop}`;
-        if(!memory[key]) memory[key] = { field, crop, groups:{}, chemicals:[], sprayCount:0, lastSprayDate:'' };
+      const fieldIds=typeof afmFieldIdsFor==='function'?afmFieldIdsFor(a):a.fieldIds||[];
+      const cropId=typeof afmCropIdFor==='function'?afmCropIdFor(a):a.cropId||'';
+      const crop=a.crop||'Unknown';
+      fieldIds.forEach(fieldId => {
+        const fieldRecord=(S.fields||[]).find(f=>String(f.id)===String(fieldId));
+        const field=fieldRecord?.name||String(fieldId);
+        const key = `${fieldId}__${cropId||`label:${crop}`}`;
+        if(!memory[key]) memory[key] = { fieldId:String(fieldId), cropId:String(cropId||''), field, crop:canonicalCrop(crop), groups:{}, chemicals:[], sprayCount:0, lastSprayDate:'' };
         const rec = memory[key];
         rec.sprayCount++;
         if(chem && !rec.chemicals.includes(chem)) rec.chemicals.push(chem);
@@ -1817,14 +1426,13 @@ const ENGINE = (() => {
     });
     Object.values(memory).forEach(rec => {
       Object.entries(rec.groups).forEach(([group, count]) => {
-        if(count >= 3) warnings.push({ field:rec.field, crop:rec.crop, group, count, severity:count >= 4 ? 'HIGH' : 'MEDIUM', message:`${group} used ${count} times on ${rec.field} (${rec.crop}). Rotate chemistry now.` });
+        if(count >= 3) warnings.push({ field:rec.field, crop:rec.crop, group, count, severity:'INFO', message:`The ledger records ${count} uses in ${group} on ${rec.field} (${rec.crop}). Confirm the product's current mode-of-action group and review crop- and region-specific resistance guidance before the next treatment.` });
       });
     });
     return { memory, warnings };
   }
 
   function computePhi(cycles) {
-    const phiDays = { imidacloprid:21, acetamiprid:14, chlorpyrifos:28, dimethoate:21, emamectin:7, spinosad:3, chlorantraniliprole:7, abamectin:7, mancozeb:3, propiconazole:14, tebuconazole:21, carbendazim:14, hexaconazole:21 };
     const events = [];
     cycles.forEach(cycle => {
       if(!cycle.harvest || cycle.status === 'completed') return;
@@ -1832,15 +1440,15 @@ const ENGINE = (() => {
       if(dth === null || dth > 45) return;
       activitiesForCycle(cycle, 'Spray').forEach(a => {
         const chem = parseChemical(a.note);
-        const phi = phiDays[chem];
-        if(!phi) return;
+        const phi = Number(a.labelPhiDays ?? a.phiDays);
+        if(!Number.isFinite(phi) || phi <= 0) return;
         const since = daysBetween(a.date, today());
         const remaining = phi - since;
         if(remaining > 0 && dth <= phi) {
           events.push(makeEvent({
             type:'PHI', severity:remaining > 7 ? 'HIGH' : 'MEDIUM', cycle:cycle.id, crop:cycle.crop, fields:cycle.fields, date:today(),
-            title:`PHI active: ${chem}`,
-            detail:`${remaining}d PHI remaining. Harvest in ${dth}d. Do not harvest/sell before interval clears.`,
+            title:`Recorded PHI: ${chem}`,
+            detail:`${remaining}d remain from the PHI entered for this activity. Verify the exact product label, crop, formulation and harvest interval before acting.`,
           }));
         }
       });
@@ -1855,8 +1463,8 @@ const ENGINE = (() => {
       if(d !== null && d >= 0 && d <= 5) {
         events.push(makeEvent({
           type:'STAGE', severity:'INFO', cycle:cycle.id, crop:cycle.crop, fields:cycle.fields, date:s.startDate,
-          operation:'Stage Check', title:`${s.label} begins in ${d}d`,
-          detail:`Biological timeline shifted from actual sowing date ${fmtDateShort(cycle.start)}.`,
+          operation:'Stage Check', title:`${s.referenceOnly ? 'Reference stage window: ' : ''}${s.label} begins in ${d}d`,
+          detail:s.referenceOnly ? `Legacy calendar estimate from actual sowing date ${fmtDateShort(cycle.start)}. Confirm the crop stage in the field.` : `Biological timeline from actual sowing date ${fmtDateShort(cycle.start)}.`,
         }));
       }
     });
@@ -1892,7 +1500,7 @@ const ENGINE = (() => {
 
     const climateEvents = computeClimate(cycles, wx);
     const resistanceData = computeResistance();
-    const resistanceEvents = resistanceData.warnings.slice(0, 3).map(w => makeEvent({ type:'RESISTANCE', severity:w.severity, crop:w.crop, fields:[w.field], date:today(), title:`Resistance risk: ${w.group}`, detail:w.message }));
+    const resistanceEvents = resistanceData.warnings.slice(0, 3).map(w => makeEvent({ type:'RESISTANCE', severity:w.severity, crop:w.crop, fields:[w.field], date:today(), title:`Repeated recorded use: ${w.group}`, detail:w.message }));
     const phiEvents = computePhi(cycles);
 
     const timeline = [];
@@ -1935,7 +1543,7 @@ const ENGINE = (() => {
     const cal = { stageCal:[], irrigationCal:[], fertilizerCal:[], sprayCal:[], scoutingCal:[], diseaseCal:[], climateCal:[], weedCal:[], harvestCal:[] };
     comps.forEach(cc => {
       const cycle = cc.cycle;
-      (cc.stages.stageTimeline || []).filter(s => !s.isPast).forEach(s => cal.stageCal.push({ date:s.startDate, crop:cycle.crop, fields:cycle.fields, label:`${cycle.crop}: ${s.label}`, detail:`${fmtDateShort(s.startDate)} to ${fmtDateShort(s.endDate)}`, eventKey:'' }));
+      (cc.stages.stageTimeline || []).filter(s => !s.isPast).forEach(s => cal.stageCal.push({ date:s.startDate, crop:cycle.crop, fields:cycle.fields, label:`${s.referenceOnly?'Reference stage · ':''}${cycle.crop}: ${s.label}`, detail:`${fmtDateShort(s.startDate)} to ${fmtDateShort(s.endDate)}${s.referenceOnly?' · verify against observed crop stage':''}`, eventKey:'' }));
       if(cc.irrigation) {
         let d = cc.irrigation.nextDate;
         for(let i = 0; i < 3; i++) {
@@ -1979,20 +1587,16 @@ const ENGINE = (() => {
       tabs.appendChild(tab);
     }
     const banner = document.getElementById('engine-status-banner');
-    if(banner) banner.innerHTML = 'Crop-specific engine active for Cotton, Wheat, Rice, Maize, Sesame, Mung Bean, Sunflower, Mustard/Canola and Onion. Recommendations change after actual field logs, scouting results, weather and ledger events.';
+    if(banner) banner.innerHTML = `Farm Intelligence for ${escHtml(FARM_KB.regionContext().label)}. Crop guidance and evidence are filtered by their stated region and validation status; field records and current local prices drive farm decisions.`;
   }
 
   function renderEngineDashStripV2() {
     const el = document.getElementById('engine-dash-strip');
     if(!el) return;
-    if(typeof FARM_SETTINGS !== 'undefined' && FARM_SETTINGS.get('agronomyRegion') === 'other') {
-      el.innerHTML = '<div style="font-size:12px;color:var(--g4);padding:8px 0">Regional crop alerts are paused. Select South Punjab in Settings for local built-in thresholds, or use advice from your local agronomist.</div>';
-      return;
-    }
     const s = getStateV2();
     const items = s.dailyTimeline.filter(e => !e.logged).slice(0, 4);
     if(!items.length) {
-      el.innerHTML = '<div style="font-size:12px;color:var(--g4);padding:8px 0">✓ No urgent engine actions. Log field results to keep recommendations live.</div>';
+      el.innerHTML = '<div style="font-size:12px;color:var(--g4);padding:8px 0">No region-validated automatic field actions are available for these records yet. Review source-linked guidance and log field observations.</div>';
       return;
     }
     el.innerHTML = items.map(e => {
@@ -2009,12 +1613,9 @@ const ENGINE = (() => {
     ensureEngineTabs();
     const el = document.getElementById('engine-page-content');
     if(!el) return;
-    if(typeof FARM_SETTINGS !== 'undefined' && FARM_SETTINGS.get('agronomyRegion') === 'other') {
-      const banner = document.getElementById('engine-status-banner');
-      if(banner) banner.textContent = 'Regional agronomy is not configured. The crop calendars and thresholds in this intelligence engine apply to South Punjab; no regional recommendation is shown here.';
-      el.innerHTML = '<div class="card" style="margin:12px;border-left:4px solid #1570a6"><div style="font-weight:700;color:#145b84">Local crop intelligence is not configured</div><div style="font-size:12px;color:var(--g4);line-height:1.6;margin-top:6px">Use locally verified crop stages, pest thresholds, and treatment guidance for your region. Your farm records and field observations remain available.</div></div>';
-      return;
-    }
+    const region=FARM_KB.regionContext();
+    const banner=document.getElementById('engine-status-banner');
+    if(banner) banner.textContent=`Farm Intelligence for ${region.label}. Crop guidance, calendars and thresholds display only within their stated source region and validation status.`;
     const s = getStateV2();
     const active = [...document.querySelectorAll('#engine-tabs .section-tab')].find(t => t.classList.contains('active'))?.dataset.tab || 'ops';
     if(active === 'ops') renderOps(el, s);
@@ -2191,7 +1792,7 @@ const ENGINE = (() => {
       return `<div class="card" style="margin:0 12px 10px">
         <div style="display:flex;justify-content:space-between;gap:10px">
           <div><div style="font-size:15px;font-weight:800">${cropEmoji(c.crop)} ${escHtml(c.crop)}</div><div style="font-size:11px;color:var(--g4)">${escHtml(c.fields.join(', '))}</div></div>
-          <div style="text-align:right"><div style="font-size:12px;font-weight:800;color:var(--bl)">${escHtml(st.currentStage)}</div><div style="font-size:10px;color:var(--g4)">Day ${st.daysSinceSow ?? '-'}</div></div>
+          <div style="text-align:right"><div style="font-size:12px;font-weight:800;color:var(--bl)">${escHtml(st.currentStage)}</div><div style="font-size:10px;color:var(--g4)">${st.referenceOnly?'Reference stage · verify in field<br>':''}Day ${st.daysSinceSow ?? '-'}</div></div>
         </div>
         <div style="height:6px;background:var(--g2);border-radius:4px;margin:9px 0 4px;overflow:hidden"><div style="height:100%;width:${st.stageProgress}%;background:var(--gl)"></div></div>
         <div style="display:flex;justify-content:space-between;font-size:9px;color:var(--g4)"><span>${st.stageProgress}% complete</span><span>${st.daysToHarvest !== null ? st.daysToHarvest + 'd to harvest' : 'Harvest not set'}</span></div>
@@ -2327,23 +1928,25 @@ const ENGINE = (() => {
     const thresholdExceeded = !!document.getElementById('eng-log-threshold')?.checked;
     const note = document.getElementById('eng-log-note')?.value.trim() || '';
     if(!S.fieldObservations) S.fieldObservations = [];
-    const obs = { id:typeof uid === 'function' ? uid() : 'obs' + Date.now(), eventKey:key, kind, date, crop:e.crop, cycleId:e.cycle || '', fields:e.fields || [], pest, count, threshold:e.threshold || '', thresholdExceeded, note, source:'engine', ts:Date.now() };
+    const obs = { id:typeof uid === 'function' ? uid() : 'obs' + Date.now(), eventKey:key, kind, date, crop:e.crop, cropId:e.cropId||'', cycleId:e.cycle || '', fieldIds:e.fieldIds||[], fields:e.fields || [], pest, count, threshold:e.threshold || '', thresholdExceeded, note, source:'engine', ts:Date.now() };
     S.fieldObservations.unshift(obs);
 
     const createsActivity = ['Irrigation','Fertilizer','Spray','Weather Action','Harvest'].includes(kind);
     if(createsActivity) {
       const type = kind === 'Weather Action' ? 'Weather Action' : kind;
-      const ownerPct = typeof arrangementOwnerPct === 'function' ? arrangementOwnerPct(e.cycle || '', e.fields || [], e.crop || '', date) : 50;
+      const ownerPct = typeof arrangementOwnerPct === 'function' ? arrangementOwnerPct(e.cycle || '', e.fields || [], e.crop || '', date, e.fieldIds||[]) : 50;
       const act = {
         id:typeof uid === 'function' ? uid() : 'act' + Date.now(),
         engineEventKey:key,
         fieldObservationId:obs.id,
         type,
+        fieldIds:e.fieldIds||[],
         fields:e.fields || [],
         crop:e.crop || '',
+        cropId:e.cropId||'',
         cycleId:e.cycle || '',
         amount:cost,
-        unit:type === 'Harvest' ? 'Maund' : 'Rs',
+        unit:type === 'Harvest' ? 'Maund' : 'money',
         date,
         note:[e.title, pest, count, note].filter(Boolean).join(' - '),
         ownerPct,
@@ -2376,12 +1979,12 @@ const ENGINE = (() => {
     }
     if(!S.fieldObservations) S.fieldObservations = [];
     const kind = e.type === 'IRRIGATION' ? 'Irrigation' : e.type === 'WEED' ? 'Weed Check' : e.type === 'DISEASE' ? 'Disease Check' : e.type === 'STAGE' ? 'Stage Check' : 'Scouting';
-    const obs = { id:typeof uid === 'function' ? uid() : 'obs' + Date.now(), eventKey:key, kind, date:today(), crop:e.crop, cycleId:e.cycle || '', fields:e.fields || [], pest:e.pest || '', count:'clear', threshold:e.threshold || '', thresholdExceeded:false, note:'Ticked clear/done from Farm Intelligence.', source:'engine', ts:Date.now() };
+    const obs = { id:typeof uid === 'function' ? uid() : 'obs' + Date.now(), eventKey:key, kind, date:today(), crop:e.crop, cropId:e.cropId||'', cycleId:e.cycle || '', fieldIds:e.fieldIds||[], fields:e.fields || [], pest:e.pest || '', count:'clear', threshold:e.threshold || '', thresholdExceeded:false, note:'Ticked clear/done from Farm Intelligence.', source:'engine', ts:Date.now() };
     S.fieldObservations.unshift(obs);
     if(kind === 'Irrigation') {
       const date = today();
-      const ownerPct = typeof arrangementOwnerPct === 'function' ? arrangementOwnerPct(e.cycle || '', e.fields || [], e.crop || '', date) : 50;
-      const act = { id:typeof uid === 'function' ? uid() : 'act' + Date.now(), engineEventKey:key, fieldObservationId:obs.id, type:'Irrigation', fields:e.fields || [], crop:e.crop || '', cycleId:e.cycle || '', amount:0, unit:'money', isMoney:true, date, note:e.title + ' - ticked done from Farm Intelligence', ownerPct, partnerPct:100 - ownerPct, laborPartnerOnly:false, laborOwnerOnly:false, paidBy:'owner' };
+      const ownerPct = typeof arrangementOwnerPct === 'function' ? arrangementOwnerPct(e.cycle || '', e.fields || [], e.crop || '', date, e.fieldIds||[]) : 50;
+      const act = { id:typeof uid === 'function' ? uid() : 'act' + Date.now(), engineEventKey:key, fieldObservationId:obs.id, type:'Irrigation', fieldIds:e.fieldIds||[], fields:e.fields || [], crop:e.crop || '', cropId:e.cropId||'', cycleId:e.cycle || '', amount:0, unit:'money', isMoney:true, date, note:e.title + ' - ticked done from Farm Intelligence', ownerPct, partnerPct:100 - ownerPct, laborPartnerOnly:false, laborOwnerOnly:false, paidBy:'owner' };
       if(typeof syncCycleFromActivity === 'function') syncCycleFromActivity(act);
       S.activities.unshift(act);
     }

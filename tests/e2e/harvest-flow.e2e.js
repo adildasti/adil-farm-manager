@@ -11,7 +11,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   const w = dom.window, ev = c => w.eval(c), res = [], d = w.document;
   const check = (n, ok, x) => res.push((ok ? 'PASS ' : 'FAIL ') + n + (x !== undefined ? '  -> ' + x : ''));
   const setv = (id, v) => { const e = d.getElementById(id); if(!e) { console.log(res.join('\n')); console.log('LAST TOAST:', d.getElementById('toast') && d.getElementById('toast').textContent); throw new Error('missing #' + id); } e.value = v; };
-  ev(`S.fields=[{id:'f1',name:'Bans Wala',acres:5},{id:'f2',name:'Kikar',acres:4}]; S.partners=[{id:'pa',name:'Ali',share:50},{id:'pb',name:'Bilal',share:50}]; S.activities=[]; S.crops=S.crops||[];`);
+  ev(`S.fields=[{id:'f1',name:'Bans Wala',acres:5},{id:'f2',name:'Kikar',acres:4}]; S.partners=[{id:'pa',name:'Ali',share:50},{id:'pb',name:'Bilal',share:50}]; S.activities=[]; S.crops=[{id:'crop-cotton',knowledgeId:'cotton',name:'Cotton',emoji:'🌿'}];`);
   const cropOpt = ev(`(function(){const h=cropOptions('Cotton');return /Cotton/.test(h)})()`);
   check('Cotton crop is selectable', cropOpt);
 

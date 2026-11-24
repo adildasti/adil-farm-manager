@@ -64,7 +64,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   const staleCurrencyLabels = [...dom_.querySelectorAll('label,th,.fl,.cdl,.fsl,.hr-stat-lbl,.settings-card-title,.stat-val,.dsr-amt,.hr-badge-cost,[data-currency-label]')].filter(el => /\bRs\b/.test(el.textContent));
   check('rendered money labels contain no fixed Rs label', staleCurrencyLabels.length === 0, staleCurrencyLabels.slice(0,4).map(el=>el.textContent.trim()).join(' | '));
   ev(`CROP_TRACKER.renderTrackerPage()`);
-  check('Taunsa tracker guidance pauses outside its PKR region profile', ev(`CROP_TRACKER.getAllCrops().length`) === 0 && /Regional crop tracker paused/.test(dom_.getElementById('tracker-page-body').textContent));
+  check('changing currency does not hide the region-aware crop tracker', ev(`CROP_TRACKER.getAllCrops().includes('Wheat')`) && !/Regional crop tracker paused/.test(dom_.getElementById('tracker-page-body').textContent));
   ev(`FARM_SETTINGS.set('currency','PKR'); FARM_SETTINGS.applyToDOM()`);
   const trackerJson = ev(`JSON.stringify(CROP_TRACKER.createTracker(null,'','Wheat',['Bans Wala'],5,'2026-11-21',['f1'],'c2'))`);
   const tracker = JSON.parse(trackerJson);

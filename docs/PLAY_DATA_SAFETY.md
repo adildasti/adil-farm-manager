@@ -1,66 +1,61 @@
-# Google Play – Data safety worksheet (DRAFT)
+# Google Play data safety worksheet (draft)
 
-Prepared from what the app's code actually does. **Re-check it whenever you add a feature, SDK or server.**
-It is guidance, not legal advice, and Play's form wording changes: confirm each answer in Play Console before submitting.
-Items marked **VERIFY** depend on a decision only you can make.
+Prepared from the current Villicus app source. Re-check it whenever a feature, SDK, backend, or permission changes. Google Play's form wording can change, so confirm each answer in Play Console before submission. Replace the policy placeholders before publishing.
 
-## 1. What the code does (evidence)
+## 1. Current app behavior
 
-| Fact | Where to check |
+| Fact | Evidence |
 |---|---|
-| No analytics, ads, crash-reporting or tracking SDKs (no Firebase, Sentry, AdMob, Analytics) | search the source; `package.json` has only Capacitor plugins |
-| Farm data lives in IndexedDB + a localStorage mirror on the device | `app.js` (`AFM_DB_NAME`, mirror logic) |
-| AI assistant sends farm name, location name, up to 8 fields (name/location/acres/soil), recent activities and a Khata (ledger) summary to the chosen provider, with the user's own API key | `ai-intelligence.js` (`buildFarmContext`, `callAI`) |
-| AI providers: Google Gemini, Groq, DeepSeek, Anthropic, custom endpoint | `settings.js` (`AI_PROVIDERS`) |
-| Weather sends latitude/longitude (default area, or device location on request) to Open-Meteo | `settings.js`, `app.js` |
-| Market/fuel/currency data fetched from third-party sites, partly via public relay services; no farm data in those requests | `market-intelligence.js` |
-| GeoMeasure loads map tiles (Esri, Google, OSM, OpenTopoMap) and place search (Nominatim); GPS used on-device | `geomeasure.html` |
-| Optional Supabase sync (sign-in + a snapshot of the **entire farm state** incl. attached photos, owner name and saved farm latitude/longitude) – **not live until you deploy a project** | `cloud-sync.js` (`snapshotEnvelope`), `supabase/migrations/` |
-| API keys excluded from backups; backups are unencrypted JSON | `FIXES.md`, e2e test "backup does NOT contain API keys" |
-| Permissions: INTERNET, CAMERA, ACCESS_COARSE/FINE_LOCATION, storage (legacy, capped by SDK level) | `AndroidManifest.xml` |
+| Farm records are stored locally by default in IndexedDB, with localStorage settings and compatibility data. No sign-in is needed for offline use. | `app.js`, `settings.js` |
+| The app source has no analytics, ads, or crash-reporting SDK. | `package.json` and Android dependencies |
+| Market Prices is a manual, farmer-entered price book stored inside farm state. The app does not fetch mandi, fuel, or exchange-rate quotes. If cloud sync is enabled, those farm-state prices are part of the farm snapshot. | `price-book.js`, `cloud-sync.js` (`snapshotEnvelope`) |
+| Weather requests send the configured farm latitude and longitude to Open-Meteo when weather is loaded. | `app.js` (`fetchWeather`) |
+| GeoMeasure requests map tiles for the viewed map area. Place search and reverse geocoding send search text or coordinates to OpenStreetMap's Nominatim service. | `geomeasure.html`, `settings.js` |
+| Optional cloud sync uses the Supabase URL and publishable key configured by the user. It sends the whole farm state, crop tracker state, and an allowlist of profile settings, including farm coordinates. Farm state can include ledger details, the manual price book, activities, and attached photos. | `cloud-sync.js` (`snapshotEnvelope`, `syncableSettings`), `supabase/migrations/` |
+| Cloud auth tokens remain in device localStorage and are not included in farm backups or snapshots. Legacy AI-key fields from older versions are not used or synced; backups omit them. | `cloud-sync.js`, `app.js` (`buildBackupBlob`) |
+| User-created backups are plain, unencrypted files. | `app.js` (`buildBackupBlob`, `exportData`) |
+| Android permissions include internet, camera, location, and legacy storage permissions capped by Android version. | `android/app/src/main/AndroidManifest.xml` |
 
-## 2. Form answers
+## 2. Suggested Play Console answers
 
 ### Data collection and security
+
 | Question | Suggested answer |
 |---|---|
-| Does your app collect or share any of the required user data types? | **Yes** (optional features send data off the device) |
-| Is all of the user data collected by your app encrypted in transit? | **Yes** (all requests use HTTPS; the app rejects non-HTTPS Supabase URLs) |
-| Do you provide a way for users to request that their data is deleted? | **Yes if you enable cloud sync** (publish a deletion email/process, see policy section 5). If you ship without cloud sync, the data is local only and the user deletes it by uninstalling. **VERIFY** |
+| Does the app collect or share required user data types? | **Yes** if users enable cloud sync or use external location services; explain these are optional and user-initiated. |
+| Is data encrypted in transit? | **Yes** for app requests, which use HTTPS. Local backups are not encrypted. |
+| Can users request deletion? | **Yes only after you publish and operate a contact/deletion process for the configured cloud project.** Fill in the policy contact details first. Local-only records can be removed by deleting them or clearing/uninstalling app data; exported backup files must be deleted separately. |
 
-### Data types (declare each as *optional*, user-initiated; none are "required")
-| Play data type | Declare? | Why / when | Purpose |
-|---|---|---|---|
-| **Location – Precise** | Yes | Device GPS coordinates sent to Open-Meteo for weather when the user taps "use my location" | App functionality |
-| **Location – Approximate** | Yes | Default/entered area coordinates sent for weather; saved farm coordinates in the cloud snapshot | App functionality |
-| **Personal info – Name** | Yes | Farm, party and partner names inside AI prompts; owner name in the cloud snapshot | App functionality |
-| **Personal info – Email address** | Only if cloud sync is live | Supabase sign-in | Account management |
-| **Financial info – Other financial info** | Yes | Ledger/Khata summaries in AI prompts and in the cloud snapshot | App functionality |
-| **App activity – Other user-generated content** | Yes | Activities and records in AI prompts and the cloud snapshot | App functionality |
-| **Photos and videos** | Yes (when cloud sync is live) | The cloud snapshot is a copy of the whole farm state (`snapshotEnvelope()` in `cloud-sync.js`), which includes photos attached to activities | App functionality |
-| Device or other IDs, Web browsing, Contacts, Health, Messages | No | Not collected | |
+### Data types (optional, feature-triggered)
+
+| Play data type | Declare? | Why / purpose |
+|---|---|---|
+| Location – precise and approximate | Yes if declaring external services | Coordinates are sent to Open-Meteo for weather. GeoMeasure map and place-search requests reveal the map area or place query to the selected map/geocoding service. App functionality. |
+| Personal info – name | Yes if cloud sync is available | Farm, partner, party, and owner names can be in the farm snapshot. App functionality. |
+| Personal info – email address | Yes if cloud sign-in is available | Supabase Auth account. Account management. |
+| Financial info – other financial info | Yes if cloud sync is available | Khata/ledger, settlement, and other financial records may be in the farm snapshot. App functionality. |
+| App activity / user-generated content | Yes if cloud sync is available | Farm, field, cycle, harvest, activity, and price-book records may be in the farm snapshot. App functionality. |
+| Photos and videos | Yes if cloud sync is available and users attach photos | Photos included in farm records may be uploaded as part of the snapshot. App functionality. |
+| Device IDs, browsing history, contacts, health, messages | No | Not collected by the app. |
 
 ### Sharing
-Play counts sending data to a third party as "sharing", with an exemption for service providers acting on your behalf under contract.
-- **AI providers** (Google, Groq, DeepSeek, Anthropic, custom) receive data the **user** chooses to send with the **user's own key**. The conservative answer is to declare it as shared for *App functionality*. **VERIFY** with Play's current definition of "service provider".
-- **Open-Meteo / map and market services** receive coordinates or ordinary web requests. Declare location as shared for *App functionality* unless you decide they qualify as service providers.
 
-## 3. Other Play Console declarations
+Supabase receives the farm snapshot only when a user configures a project, signs in, and starts sync. Open-Meteo receives weather coordinates. Nominatim receives place-search text or reverse-geocoding coordinates; map tile providers receive tile requests for the viewed area. These are feature providers, not advertising or analytics. The app has no AI-provider request in its current runtime.
+
+## 3. Other Play Console items to verify
 
 | Item | Suggested answer |
 |---|---|
-| Privacy policy URL | Host `docs/privacy-policy.html` over HTTPS and paste the URL (fill in the `[PLACEHOLDERS]` first) |
-| Ads | **No** |
-| Target audience | **18 and over** (business tool; not for children) |
-| App access | All functionality available without sign-in (cloud sync is optional) |
-| Financial features | App records loans/payments between people but does not lend, hold or transfer money. Likely "no financial features", but read Play's current financial-features definitions. **VERIFY** |
-| Location permission | Foreground only; justification: weather for the user's farm and GeoMeasure field mapping |
-| Camera permission | Attach photos to records |
-| Storage | Saves user-created exports/backups |
-| News app / Government app / Health app | No |
+| Privacy policy URL | Host `docs/privacy-policy.html` over HTTPS after replacing placeholders. |
+| Ads | No. |
+| Audience | Adults/business users; verify the current Play Console category. |
+| App access | Offline features need no account. Cloud sync requires a configured Supabase project and account. |
+| Financial features | The app records farm transactions between people; it does not lend, hold, or transfer money. Confirm against Play's current definitions. |
+| Location and camera permissions | Explain that location supports weather and field measurement, and camera/photos support attaching evidence to farm records. |
 
-## 4. Known gaps to fix before relying on these answers
+## 4. Before publishing
 
-1. The app has **no app lock** and **unencrypted backups**; the policy says so honestly. Fixing them is on the roadmap.
-2. Market data goes through **public relay services** you do not control. Consider removing them or making that feature opt-in.
-3. The package ID is still `com.adilfarm.manager`. Change it before the first Play upload; it cannot be changed afterwards.
+1. Publish the privacy policy with the operator name, contact email, and cloud provider/hosting details filled in.
+2. Confirm the actual Supabase deployment, retention, and deletion process.
+3. Recheck Play's current data-safety definitions and declarations when submitting the APK.
+4. Backups remain unencrypted; advise users to store them securely.

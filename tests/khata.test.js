@@ -57,7 +57,7 @@ test('migration: previously merged same-name lender and borrower entries split b
     dataMeta:{migrations:{khataV1:true,khataV2:true,khataPartyDirectionsV3:false}}
   };
   const local = new Map();
-  const k = load('khata.js', ['khNameKey','khEnsure','khParty','khSortEntries','khEntriesOf','khSigned','khOpening','khBalance','khAnnualRate','khInterestCalc','khMigrateLegacy','khRepairLegacyPartyDirectionsV3','khSavePreMigrationCopy','khRunMigration'], {
+  const k = load('khata.js', ['khNameKey','khEnsure','khParty','khSortEntries','khEntriesOf','khSigned','khOpening','khBalance','khAnnualRate','khInterestCalc','khMigrateLegacy','khRepairLegacyPartyDirectionsV3','khFlagSameSidePartyNameDuplicates','khSavePreMigrationCopy','khRunMigration'], {
     statements:[/const khR2 = /],globals:{S,uid:(()=>{let n=0;return()=>`id${++n}`})(),todayStr:()=> '2026-11-20',save(){},localStorage:{setItem:(key,value)=>local.set(key,String(value))}}
   });
   await k.khRunMigration();
@@ -73,6 +73,20 @@ test('migration: previously merged same-name lender and borrower entries split b
   assert.equal(snapshot.state.khataEntries[0].partyId,'merged');
   await k.khRunMigration();
   assert.equal(S.khataParties.length,2);
+});
+
+test('same-name parties on the same account side are flagged for review without merging balances', () => {
+  const S={
+    khataParties:[{id:'p1',name:'Ali',type:'Lender'},{id:'p2',name:' ali ',type:'Bank / Institution'},{id:'p3',name:'Ali',type:'Borrower'}],
+    khataEntries:[{id:'e1',partyId:'p1',amount:500},{id:'e2',partyId:'p2',amount:250}],dataMeta:{migrationWarnings:[]}
+  };
+  const k=load('khata.js',['khNameKey','khFlagSameSidePartyNameDuplicates'],{statements:[/const khR2 = /],globals:{S}});
+  assert.equal(k.khFlagSameSidePartyNameDuplicates(),true);
+  assert.equal(S.khataEntries[0].partyId,'p1');
+  assert.equal(S.khataEntries[1].partyId,'p2');
+  assert.deepEqual(JSON.parse(JSON.stringify(S.dataMeta.migrationWarnings[0].partyIds)),['p1','p2']);
+  assert.match(S.dataMeta.migrationWarnings[0].reason,/cannot be inferred safely/);
+  assert.equal(k.khFlagSameSidePartyNameDuplicates(),false,'the review warning is idempotent');
 });
 
 test('migration: flat interest with no stated tenure is accrued daily, not guessed as 12 months', () => {

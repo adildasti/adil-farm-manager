@@ -5,7 +5,7 @@
 // ================================================================
 // DEFAULT DATA
 // ================================================================
-// Pakistan cropping seasons: Kharif = Apr-Sep, Rabi = Oct-Mar. Rabi is labelled by its sowing year.
+// Calendar labels are farm context; crop dates and season windows come from Farm Knowledge.
 function afmDefaultSeason(d) {
   d = d || new Date();
   const m = d.getMonth(), y = d.getFullYear();
@@ -17,18 +17,8 @@ function defaultState() {
   return {
     fields: [],
     partners: [],
-    crops: [
-      {id:'c1',name:'Mung Bean',emoji:'🌿',season:'Kharif',days:70,notes:'Fast-growing summer legume'},
-      {id:'c2',name:'Wheat',emoji:'🌾',season:'Rabi',days:130,notes:'Winter staple grain'},
-      {id:'c3',name:'Cotton',emoji:'🪴',season:'Kharif',days:165,notes:'Cash crop'},
-      {id:'c4',name:'Rice',emoji:'🍚',season:'Kharif',days:125,notes:'Paddy / transplanted'},
-      {id:'c5',name:'Sunflower',emoji:'🌻',season:'Kharif',days:100,notes:'Saline-tolerant option'},
-      {id:'c6',name:'Canola',emoji:'🛢️',season:'Rabi',days:120,notes:'Good rotation after legumes'},
-      {id:'c7',name:'Maize',emoji:'🌽',season:'Kharif',days:110,notes:'Versatile cereal'},
-      {id:'c8',name:'Onion',emoji:'🧅',season:'Rabi',days:130,notes:'High-value vegetable'},
-      {id:'c9',name:'Sesame',emoji:'🌿',season:'Kharif',days:90,notes:'Drought-tolerant oil seed'},
-      {id:'crop-mustard-canola',name:'Mustard / Canola',emoji:'🌼',season:'Rabi',days:120,notes:'Oilseed rotation after mungbean'},
-    ],
+    // Farmer-selected crop identities only. Agronomy, dates, durations and recipes live in Farm Knowledge.
+    crops: [],
     activities: [],
     cycles: [],
     fertPlans: [],
@@ -96,6 +86,36 @@ function normalizeStateShape(data) {
   if(!next.grainRates || typeof next.grainRates !== 'object' || Array.isArray(next.grainRates)) next.grainRates = {};
   if(!next.dataMeta.migrations || typeof next.dataMeta.migrations !== 'object') next.dataMeta.migrations = {};
   return next;
+}
+
+// One-time normalization of the legacy soil selector. Texture and salinity are
+// separate facts: "fertile" and "normal" do not establish soil texture.
+function afmMigrateFieldSoilProfiles(state) {
+  state = state || S;
+  if(!state) return false;
+  state.dataMeta = state.dataMeta || {};
+  state.dataMeta.migrations = state.dataMeta.migrations || {};
+  if(state.dataMeta.migrations.fieldSoilProfileV1) return false;
+  const repairs = [];
+  (state.fields || []).forEach(f => {
+    if(!f || typeof f !== 'object') return;
+    const old = String(f.soil || '').trim().toLowerCase();
+    let next = old;
+    if(/salin|salt/.test(old)) {
+      next = /clay/.test(old) ? 'clay' : /loam/.test(old) ? 'loamy' : 'unknown';
+      f.saline = true;
+    }
+    else if(/clay/.test(old)) next = 'clay';
+    else if(/loam/.test(old)) next = 'loamy';
+    else if(!['unknown',''].includes(old)) next = 'unknown';
+    if(next !== old) {
+      repairs.push({fieldId:f.id || '',previousSoil:old,soil:next,salinityRecorded:!!f.saline});
+      f.soil = next;
+    } else if(!old) f.soil = 'unknown';
+  });
+  if(repairs.length) state.dataMeta.fieldSoilProfileRepairs = (state.dataMeta.fieldSoilProfileRepairs || []).concat(repairs).slice(-500);
+  state.dataMeta.migrations.fieldSoilProfileV1 = true;
+  return true;
 }
 
 function afmRefKey(value) { return String(value == null ? '' : value).trim().replace(/\s+/g, ' ').toLocaleLowerCase(); }
@@ -225,52 +245,88 @@ function afmEnsureCropPlaceholder(state, label) {
   return crop;
 }
 
-// Keep the human-readable names as snapshots for display and exports. fieldIds/cropId are the canonical links.
-function afmNormalizeRecordReferences(record, state) {
+// Keep human-readable names as snapshots, but use IDs as canonical links.
+// Ambiguous legacy names stay unresolved and visible for review instead of binding to array order.
+function afmNormalizeRecordReferences(record, state, collection) {
   if(!record || typeof record !== 'object') return;
+  collection = collection || 'records';
   const fields = Array.isArray(record.fields) ? record.fields : null;
   const fieldText = typeof record.fields === 'string' ? record.fields : null;
-  const fieldIds = Array.isArray(record.fieldIds) ? record.fieldIds : [];
+  const hasFieldIds = Array.isArray(record.fieldIds);
+  const fieldIds = hasFieldIds ? record.fieldIds : [];
   if(fields || fieldText || fieldIds.length) {
     const refs = fields || (fieldText ? fieldText.split(',').map(x=>x.trim()).filter(Boolean) : fieldIds);
     const ids = [];
     const labels = [];
+    const unresolved = new Set(Array.isArray(record.unresolvedFieldRefs) ? record.unresolvedFieldRefs.map(afmRefKey) : []);
     refs.forEach((ref, i) => {
-      const byId = (state.fields || []).find(f => String(f.id) === String(fieldIds[i] || ref));
-      const byName = (state.fields || []).find(f => afmRefKey(f.name) === afmRefKey(ref));
-      // Once an ID exists it is authoritative. Names remain snapshots for display and legacy import only.
-      let field = byId || byName;
-      if(!field) field = afmEnsureFieldPlaceholder(state, fields ? ref : `Recovered field ${String(ref)}`);
-      if(field && !ids.includes(field.id)) { ids.push(field.id); labels.push(field.name); }
+      const linkedId = hasFieldIds ? fieldIds[i] : '';
+      let field = linkedId ? (state.fields || []).find(f => String(f.id) === String(linkedId)) : null;
+      let ambiguous = false;
+      if(!field && !linkedId) {
+        const matches = (state.fields || []).filter(f => afmRefKey(f.name) === afmRefKey(ref));
+        if(matches.length === 1) field = matches[0];
+        else if(matches.length > 1 || unresolved.has(afmRefKey(ref))) ambiguous = true;
+        else field = afmEnsureFieldPlaceholder(state, fields ? ref : `Recovered field ${String(ref)}`);
+      }
+      if(field) { ids.push(String(field.id)); labels.push(field.name); }
+      else {
+        // Keep the unresolved slot aligned with its display snapshot; consumers treat it as no link.
+        ids.push(linkedId ? String(linkedId) : '');
+        labels.push(String(ref == null ? '' : ref));
+        if(ambiguous) {
+          unresolved.add(afmRefKey(ref));
+          afmAddMigrationWarning(state, {recordId:record.id || '',collection,entity:'field',oldId:String(ref),reason:`Field name "${String(ref)}" matches multiple fields; assign the correct field in the pre-migration record before relying on field reports.`});
+        } else if(linkedId) {
+          afmAddMigrationWarning(state, {recordId:record.id || '',collection,entity:'field',oldId:String(linkedId),reason:`Field ID "${String(linkedId)}" is not present in Master Data; review this record before relinking it.`});
+        }
+      }
     });
     record.fieldIds = ids;
+    if(unresolved.size) record.unresolvedFieldRefs = [...unresolved];
     if(fields) record.fields = labels;
     else if(fieldText !== null) record.fields = labels.join(', ');
   }
   if(typeof record.field === 'string' || record.fieldId) {
-    const byId = (state.fields || []).find(f => String(f.id) === String(record.fieldId || record.field));
-    const byName = (state.fields || []).find(f => afmRefKey(f.name) === afmRefKey(record.field));
-    const field = byId || byName || (record.field ? afmEnsureFieldPlaceholder(state, record.field) : (record.fieldId ? afmEnsureFieldPlaceholder(state, `Recovered field ${record.fieldId}`) : null));
-    if(field) { record.fieldId = field.id; if(typeof record.field === 'string') record.field = field.name; }
+    const linkedId = String(record.fieldId || '').trim();
+    let field = linkedId ? (state.fields || []).find(f => String(f.id) === linkedId) : null;
+    if(!field && !linkedId && record.field) {
+      const matches=(state.fields||[]).filter(f=>afmRefKey(f.name)===afmRefKey(record.field));
+      if(matches.length===1) field=matches[0];
+      else if(matches.length>1 || record.fieldReferenceUnresolved) {
+        record.fieldReferenceUnresolved=true;
+        afmAddMigrationWarning(state,{recordId:record.id||'',collection,entity:'field',oldId:String(record.field),reason:`Field name "${String(record.field)}" matches multiple fields; assign the correct field in the pre-migration record before relying on field reports.`});
+      } else field=afmEnsureFieldPlaceholder(state,record.field);
+    }
+    if(field) { record.fieldId=String(field.id); if(typeof record.field==='string') record.field=field.name; }
+    else if(linkedId) afmAddMigrationWarning(state,{recordId:record.id||'',collection,entity:'field',oldId:linkedId,reason:`Field ID "${linkedId}" is not present in Master Data; review this record before relinking it.`});
   }
   if(typeof record.crop === 'string' || record.cropId) {
-    const byId = (state.crops || []).find(c => String(c.id) === String(record.cropId || record.crop));
-    const byName = (state.crops || []).find(c => afmRefKey(c.name) === afmRefKey(record.crop));
-    const crop = byId || byName || (record.crop ? afmEnsureCropPlaceholder(state, record.crop) : (record.cropId ? afmEnsureCropPlaceholder(state, `Recovered crop ${record.cropId}`) : null));
-    if(crop) { record.cropId = crop.id; record.crop = crop.name; }
+    const linkedId=String(record.cropId||'').trim();
+    let crop=linkedId?(state.crops||[]).find(c=>String(c.id)===linkedId):null;
+    if(!crop&&!linkedId&&record.crop) {
+      const matches=(state.crops||[]).filter(c=>afmRefKey(c.name)===afmRefKey(record.crop));
+      if(matches.length===1) crop=matches[0];
+      else if(matches.length>1||record.cropReferenceUnresolved) {
+        record.cropReferenceUnresolved=true;
+        afmAddMigrationWarning(state,{recordId:record.id||'',collection,entity:'crop',oldId:String(record.crop),reason:`Crop name "${String(record.crop)}" matches multiple Master Data crops; review and assign the correct crop ID.`});
+      } else crop=afmEnsureCropPlaceholder(state,record.crop);
+    }
+    if(crop) { record.cropId=String(crop.id); record.crop=crop.name; }
+    else if(linkedId) afmAddMigrationWarning(state,{recordId:record.id||'',collection,entity:'crop',oldId:linkedId,reason:`Crop ID "${linkedId}" is not present in Master Data; review this record before relinking it.`});
   }
   Object.keys(record).forEach(key => {
     const value = record[key];
     if(key === 'fields' || key === 'fieldIds' || key === 'field' || key === 'fieldId' || key === 'crop' || key === 'cropId') return;
-    if(Array.isArray(value)) value.forEach(item => { if(item && typeof item === 'object') afmNormalizeRecordReferences(item, state); });
-    else if(value && typeof value === 'object') afmNormalizeRecordReferences(value, state);
+    if(Array.isArray(value)) value.forEach(item => { if(item && typeof item === 'object') afmNormalizeRecordReferences(item, state, collection); });
+    else if(value && typeof value === 'object') afmNormalizeRecordReferences(value, state, collection);
   });
 }
 
 function afmNormalizeReferences(state) {
   (AFM_ARRAY_KEYS || []).forEach(key => {
     if(key === 'fields' || key === 'crops') return;
-    (state[key] || []).forEach(row => afmNormalizeRecordReferences(row, state));
+    (state[key] || []).forEach(row => afmNormalizeRecordReferences(row, state, key));
   });
 }
 
@@ -278,37 +334,47 @@ function afmNormalizePartnerFieldAssignments(state) {
   (state.partners || []).forEach(partner => {
     const source = Array.isArray(partner.assignedFields) ? partner.assignedFields : (Array.isArray(partner.assignedFieldIds) ? partner.assignedFieldIds : []);
     const snapshots = Array.isArray(partner.assignedFieldNames) ? partner.assignedFieldNames : [];
-    const ids = [], names = [];
+    const ids = [], names = [], unresolved = new Set(partner.unresolvedAssignedFieldNames || []);
     source.forEach((value, index) => {
       const byId = (state.fields || []).find(field => String(field.id) === String(value));
-      const byName = (state.fields || []).find(field => afmRefKey(field.name) === afmRefKey(snapshots[index] || value));
-      const field = byId || byName;
+      const label = snapshots[index] || value;
+      const matches = byId ? [] : (state.fields || []).filter(field => afmRefKey(field.name) === afmRefKey(label));
+      const field = byId || (matches.length === 1 ? matches[0] : null);
       if(field && !ids.includes(String(field.id))) { ids.push(String(field.id)); names.push(field.name); }
-      else if(!field && String(value || '').trim() && !ids.includes(String(value))) { ids.push(String(value)); names.push(String(snapshots[index] || '')); }
+      else if(matches.length > 1) {
+        unresolved.add(String(label || ''));
+        afmAddMigrationWarning(state,{recordId:partner.id||'',collection:'partners',entity:'field',oldId:String(label),reason:`Assigned field name "${String(label)}" matches multiple fields; select the intended field in partner setup.`});
+      } else if(!field && String(value || '').trim() && !ids.includes(String(value))) { ids.push(String(value)); names.push(String(snapshots[index] || '')); }
     });
     partner.assignedFields = ids;
     partner.assignedFieldNames = names;
+    if(unresolved.size) partner.unresolvedAssignedFieldNames=[...unresolved];
   });
 }
 
 function afmFieldIdsFor(record, state) {
   state = state || (typeof S !== 'undefined' ? S : {fields:[]});
+  if(record?.fieldReferenceUnresolved || (record?.unresolvedFieldRefs || []).length) {
+    const ids=(record?.fieldIds || []).map(ref => String((state.fields || []).find(field => String(field.id) === String(ref))?.id || '')).filter(Boolean);
+    const scalar=record?.fieldId && (state.fields || []).some(field=>String(field.id)===String(record.fieldId)) ? String(record.fieldId) : '';
+    return [...new Set(ids.concat(scalar ? [scalar] : []))];
+  }
   const fieldLabels = Array.isArray(record?.fields) ? record.fields : typeof record?.fields === 'string' ? record.fields.split(',').map(x=>x.trim()).filter(Boolean) : [];
-  const refs = Array.isArray(record?.fieldIds) && record.fieldIds.length
-    ? record.fieldIds
-    : fieldLabels;
   const fields = state.fields || [];
+  if(Array.isArray(record?.fieldIds) && record.fieldIds.length) return [...new Set(record.fieldIds.map(ref => String(fields.find(field => String(field.id) === String(ref))?.id || '')).filter(Boolean))];
+  const refs = fieldLabels;
   return [...new Set(refs.map(ref => {
-    const byId = fields.find(field => String(field.id) === String(ref));
-    const byName = fields.find(field => afmRefKey(field.name) === afmRefKey(ref));
-    return String((byId || byName)?.id || '');
+    const matches=fields.filter(field=>afmRefKey(field.name)===afmRefKey(ref));
+    return String(matches.length===1?matches[0].id:'');
   }).filter(Boolean))];
 }
 
 function afmCropIdFor(record, state) {
   state = state || (typeof S !== 'undefined' ? S : {crops:[]});
   if(record?.cropId && (state.crops || []).some(crop => String(crop.id) === String(record.cropId))) return String(record.cropId);
-  return String((state.crops || []).find(crop => afmRefKey(crop.name) === afmRefKey(record?.crop))?.id || '');
+  if(record?.cropReferenceUnresolved) return '';
+  const matches=(state.crops||[]).filter(crop=>afmRefKey(crop.name)===afmRefKey(record?.crop));
+  return String(matches.length===1?matches[0].id:'');
 }
 
 function afmRepairLinkedCycleIds(state, repairs) {
@@ -366,6 +432,7 @@ function afmMigrateInventedFieldDefaults(state) {
 // Imported backups and all local commits pass through this normalizer, so linked entities stay addressable by ID.
 function afmPrepareFarmState(state) {
   state = normalizeStateShape(state);
+  afmMigrateFieldSoilProfiles(state);
   const idRepairs = afmRepairDuplicateIds(state);
   afmRepairReferencesToDuplicateIds(state, idRepairs);
   (state.activities || []).forEach(a => {
@@ -379,11 +446,21 @@ function afmPrepareFarmState(state) {
   return state;
 }
 
+function afmHasAmbiguousPartnerAssignmentForActivity(activity, state) {
+  state = state || (typeof S !== 'undefined' ? S : null) || {partners:[],fields:[]};
+  const ids=afmFieldIdsFor(activity,state);
+  const names=new Set([...(Array.isArray(activity?.fields)?activity.fields:typeof activity?.fields==='string'?activity.fields.split(','):[]),
+    ...ids.map(id=>(state.fields||[]).find(f=>String(f.id)===String(id))?.name||'')].map(afmRefKey).filter(Boolean));
+  if(!names.size) return false;
+  return (state.partners||[]).some(partner=>(partner.unresolvedAssignedFieldNames||[]).some(name=>names.has(afmRefKey(name))));
+}
+
 function afmPartnerShareRows(activity, state) {
   state = state || (typeof S !== 'undefined' ? S : null) || {partners:[]};
   const partners = state.partners || [];
   const totalPct = afmClampPct(activity?.partnerPct, 100 - afmClampPct(activity?.ownerPct, 50));
   const rows = (activity?.partnerShares || []).filter(x => x && partners.some(p => String(p.id) === String(x.partnerId)) && Number(x.pct) > 0);
+  if(activity?.partnerSharesSnapshotV1) return rows.map(x => ({partnerId:String(x.partnerId),pct:Number(x.pct)||0}));
   if(rows.length && !activity?.partnerSharesAuto) {
     const byPartner = new Map();
     rows.forEach(x => byPartner.set(String(x.partnerId), (byPartner.get(String(x.partnerId)) || 0) + Math.max(0, Number(x.pct) || 0)));
@@ -399,6 +476,8 @@ function afmPartnerShareRows(activity, state) {
   if(totalPct <= 0 || !partners.length) return [];
   let selectedIds = Array.isArray(activity?.partnerIds) ? activity.partnerIds.map(String) : [];
   if(activity?.partnerId) selectedIds = [String(activity.partnerId)];
+  const explicitPartnerSelection=selectedIds.length>0;
+  if(!explicitPartnerSelection&&afmHasAmbiguousPartnerAssignmentForActivity(activity,state)) return [];
   if(!selectedIds.length && Array.isArray(activity?.fieldIds) && activity.fieldIds.length) {
     selectedIds = partners.filter(p => (p.assignedFields || []).some(id => activity.fieldIds.includes(id))).map(p => String(p.id));
   }
@@ -416,22 +495,31 @@ function afmPartnerShareRows(activity, state) {
 }
 
 function afmNormalizePartnerShares(state) {
-  if(!state?.partners?.length) return;
+  if(!state) return;
+  if(!Array.isArray(state.partners)) state.partners=[];
   (state.activities || []).forEach(a => {
     if(!a || !afmIsMoneyActivity(a)) return;
     const valid = (a.partnerShares || []).filter(x => x && state.partners.some(p => String(p.id) === String(x.partnerId)) && Number(x.pct) > 0);
-    if(valid.length && !a.partnerSharesAuto) a.partnerShares = afmPartnerShareRows(a, state);
-    else {
-      a.partnerShares = afmPartnerShareRows({...a,partnerShares:[],partnerSharesAuto:false}, state);
-      a.partnerSharesAuto = true;
+    if(a.partnerSharesSnapshotV1) { a.partnerShares=valid; a.partnerSharesAuto=false; return; }
+    if((!valid.length||a.partnerSharesAuto)&&afmHasAmbiguousPartnerAssignmentForActivity(a,state)) {
+      a.partnerShares=[]; a.partnerSharesAuto=false;
+      afmAddMigrationWarning(state,{recordId:a.id||'',collection:'activities',entity:'partnerShares',reason:'Partner field assignment is ambiguous for this activity. Its partner share was left unallocated for review instead of guessed from the partner list.'});
+      return;
     }
+    const wasPreviouslyAuto=!!a.partnerSharesAuto;
+    a.partnerShares = valid.length && !wasPreviouslyAuto
+      ? afmPartnerShareRows(a, state)
+      : afmPartnerShareRows({...a,partnerShares:[],partnerSharesAuto:false}, state);
+    a.partnerSharesAuto = false;
+    a.partnerSharesSnapshotV1 = true;
+    if(wasPreviouslyAuto) afmAddMigrationWarning(state,{recordId:a.id||'',collection:'activities',entity:'partnerShares',reason:'Historical automatic partner shares were frozen using the partner settings available on this device. Compare against an older backup if the historical split may have changed.'});
   });
 }
 
 function afmPartnerShareAmount(activity, partnerId, state) {
   if(!partnerId) return shareAmount(activity, 'partner');
   const row = afmPartnerShareRows(activity, state).find(x => String(x.partnerId) === String(partnerId));
-  return row ? Math.round((Number(activity?.amount) || 0) * Number(row.pct) / 100) : 0;
+  return row ? afmRoundMoney((Number(activity?.amount) || 0) * Number(row.pct) / 100) : 0;
 }
 
 function afmPrimaryPartnerId(state) { return (state?.partners || (typeof S !== 'undefined' ? S.partners : []) || [])[0]?.id || ''; }
@@ -685,6 +773,7 @@ async function initStateStorage() {
     const identityChanged = afmApplyIdentityMigration(S);
     const beforeCanonicalize = JSON.stringify(S);
     S = afmPrepareFarmState(S);
+    if(typeof afmNormalizeSupportedCrops === 'function') afmNormalizeSupportedCrops(S);
     const canonicalChanged = JSON.stringify(S) !== beforeCanonicalize;
     _afmStorageReady = true;
     if(canonicalChanged && !identityChanged && !await afmSavePreCanonicalRepairCopy(beforeCanonicalization)) {
@@ -1956,10 +2045,20 @@ function afmCurrencyLabel() {
   try { const c = (typeof FARM_SETTINGS !== 'undefined' && FARM_SETTINGS.get('currency')) || 'PKR'; return String(c).trim().slice(0,6) || 'PKR'; }
   catch(_) { return 'PKR'; }
 }
+function afmCurrencyFractionDigits() {
+  try { return new Intl.NumberFormat('en-US',{style:'currency',currency:afmCurrencyLabel().toUpperCase()}).resolvedOptions().maximumFractionDigits; }
+  catch(_) { return 2; }
+}
+function afmRoundMoney(value) {
+  const number=Number(value);
+  if(!Number.isFinite(number)) return 0;
+  const factor=10**afmCurrencyFractionDigits();
+  return Math.round((number+Math.sign(number)*Number.EPSILON)*factor)/factor;
+}
 function afmIsMoneyActivity(a) { return !!(a && (a.isMoney === true || a.unit === 'money')); }
 function afmActivityUnitLabel(a) { return afmIsMoneyActivity(a) ? afmCurrencyLabel() : String(a?.unit || ''); }
 // Money classification is stored separately from the selected display currency.
-function fmtRs(n) { return afmCurrencyLabel()+' '+(Math.round(Number(n)||0)).toLocaleString('en-US'); }
+function fmtRs(n) { return afmCurrencyLabel()+' '+afmRoundMoney(n).toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:afmCurrencyFractionDigits()}); }
 let _uidSeq = 0;
 function uid() {
   // Date.now() alone repeats inside tight loops (imports, migrations); the counter makes IDs unique within a session
@@ -2001,11 +2100,11 @@ function shareAmount(a, side) {
   }
   const op = pctVal(a?.ownerPct, 50);
   const pp = pctVal(a?.partnerPct, 100 - op);
-  const ownerPart = Math.round(amount * op / 100);
+  const ownerPart = afmRoundMoney(amount * op / 100);
   if(side === 'owner') return ownerPart;
   // When the two percentages cover 100%, partner takes the remainder so owner + partner always equals the total
-  if(Math.abs(op + pp - 100) < 0.0001) return Math.round(amount) - ownerPart;
-  return Math.round(amount * pp / 100);
+  if(Math.abs(op + pp - 100) < 0.0001) return afmRoundMoney(amount) - ownerPart;
+  return afmRoundMoney(amount * pp / 100);
 }
 
 function farmFinancialSummary(activities) {
@@ -2072,8 +2171,9 @@ function dateValue(s) {
 function activityHasFieldOverlap(a, cycle) {
   const aIds = afmFieldIdsFor(a);
   const cIds = afmFieldIdsFor(cycle);
-  if(aIds.length && cIds.length) return aIds.some(id => cIds.includes(id));
-  return !!(a?.fields||[]).some(fn => (cycle.fields||[]).includes(fn));
+  // Names are display snapshots. If either side cannot resolve to a unique
+  // master-data ID, do not attach the activity to a cycle by matching labels.
+  return aIds.length > 0 && cIds.length > 0 && aIds.some(id => cIds.includes(id));
 }
 
 function activityMatchesCycleDate(a, cycle) {
@@ -2092,8 +2192,12 @@ function cycleMatchesActivity(cycle, a, requireDate) {
   if(!activityHasFieldOverlap(a, cycle)) return false;
   const activityCropId = afmCropIdFor(a);
   const cycleCropId = afmCropIdFor(cycle);
-  if(activityCropId && cycleCropId ? activityCropId !== cycleCropId
-    : a.crop && cycle.crop && a.crop.toLowerCase() !== cycle.crop.toLowerCase()) return false;
+  if(activityCropId && cycleCropId) {
+    if(activityCropId !== cycleCropId) return false;
+  } else {
+    if(a.cropReferenceUnresolved || cycle.cropReferenceUnresolved) return false;
+    if(a.crop && cycle.crop && a.crop.toLowerCase() !== cycle.crop.toLowerCase()) return false;
+  }
   if(requireDate && !activityMatchesCycleDate(a, cycle)) return false;
   return true;
 }
@@ -2259,8 +2363,8 @@ function refreshCycleHarvestState() {
 }
 
 // Owner share % agreed for a cycle (defaults to 50/50)
-function arrangementOwnerPct(cycleId, fields, crop, date) {
-  const cyc = cycleId ? (S.cycles || []).find(c => c.id === cycleId) : findCycleForActivity({fields, crop, date});
+function arrangementOwnerPct(cycleId, fields, crop, date, fieldIds) {
+  const cyc = cycleId ? (S.cycles || []).find(c => c.id === cycleId) : findCycleForActivity({fieldIds:fieldIds||[],fields, crop, date});
   const v = Number(cyc?.ownerPct);
   return Number.isFinite(v) && v >= 0 && v <= 100 ? v : 50;
 }
@@ -2432,11 +2536,11 @@ function renderDash() {
 
     // Last irrigation per field
     S.fields.forEach(f => {
-      const irrActs = S.activities.filter(a => a.type==='Irrigation' && a.fields.includes(f.name)).sort((a,b)=>b.date.localeCompare(a.date));
+      const irrActs = S.activities.filter(a => a.type==='Irrigation' && afmFieldIdsFor(a).includes(String(f.id))).sort((a,b)=>b.date.localeCompare(a.date));
       if(irrActs.length) {
         const last = new Date(irrActs[0].date+'T00:00:00');
         const days = Math.round((today-last)/(1000*60*60*24));
-        if(days>=8) alerts.push({type:days>=10?'danger':'', text:`No irrigation in ${days} days`, sub:`${esc(f.name)} · ${f.saline?'Saline — critical':'check soil moisture'}`, page:'ledger', filter:'irrigation'});
+        if(days>=8) alerts.push({type:'', text:`No irrigation logged in ${days} days`, sub:`${esc(f.name)} · Review crop stage, root-zone moisture, rainfall and water quality before deciding.`, page:'ledger', filter:'irrigation'});
       }
     });
 
@@ -2445,7 +2549,7 @@ function renderDash() {
     if(sprayActs.length) {
       const last = new Date(sprayActs[0].date+'T00:00:00');
       const days = Math.round((today-last)/(1000*60*60*24));
-      if(days>=10) alerts.push({type:'', text:`Spray overdue — ${days} days since last`, sub:`${esc(sprayActs[0].fields.join(', '))} · ${esc(sprayActs[0].note||'check pest plan')}`, page:'plans', filter:''});
+      if(days>=10) alerts.push({type:'', text:`Last spray logged ${days} days ago`, sub:`${esc(sprayActs[0].fields.join(', '))} · Re-scout and check a region-valid threshold before considering any action.`, page:'ledger', filter:'Spray'});
     }
 
     // Harvest-ready cycles
@@ -2564,9 +2668,12 @@ function grainStockRows() {
   const map = {};
   (S.activities || []).filter(a => a.type === 'Harvest' && a.unit === 'Maund' && Number(a.amount) > 0).forEach(a => {
     const cyc = findCycleForActivity(a);
-    const key = cyc ? 'c:' + cyc.id : 'k:' + (a.crop || 'Unknown');
+    const cropId=afmCropIdFor(a);
+    const cropKey=cropId?`id:${cropId}`:a.cropReferenceUnresolved?`unresolved:${a.id||a.sourceId||'unknown'}`:`label:${a.crop||'Unknown'}`;
+    const key = cyc ? 'c:' + cyc.id : 'k:' + cropKey;
     if(!map[key]) map[key] = {
       key, cycle: cyc || null, crop: cyc ? cyc.crop : (a.crop || 'Unknown'),
+      cropId:cyc?afmCropIdFor(cyc):cropId,
       label: cyc ? `${cyc.emoji || ''} ${cyc.crop} - ${(cyc.fields || []).join('+')}`.trim() : (a.crop || 'Unknown'),
       total:0, sold:0, ownerHeld:0, partnerHeld:0, stored:0, unassigned:0,
       ownerPct: cyc ? arrangementOwnerPct(cyc.id) : 50,
@@ -2578,7 +2685,12 @@ function grainStockRows() {
 }
 
 function grainRateFor(row) {
-  const manual = Number(S.grainRates && S.grainRates[row.key]);
+  let manual = Number(S.grainRates && S.grainRates[row.key]);
+  // Retain old crop-name rates only when that crop name is unique in Master Data.
+  if(!(manual>0)&&row.cropId&&S.grainRates) {
+    const matches=(S.crops||[]).filter(c=>String(c.id)===String(row.cropId)||afmRefKey(c.name)===afmRefKey(row.crop));
+    if(matches.length===1) manual=Number(S.grainRates['k:'+(row.crop||'Unknown')]);
+  }
   if(manual > 0) return {rate: manual, src: 'set by you'};
   if(row.cycle && row.sold > 0) {
     const rev = getCycleProfitability(row.cycle).rev;
@@ -2595,7 +2707,15 @@ function registerCustodyItems() {
     const partnerEnt = distributed * (100 - r.ownerPct) / 100;
     const excess = r.partnerHeld - partnerEnt;
     const rr = grainRateFor(r);
-    const covered = dists.some(d => d.crop === r.crop && (!r.cycle || !(d.fields || []).length || (d.fields || []).some(f => (r.cycle.fields || []).includes(f))));
+    const rowCropId=r.cropId||afmCropIdFor(r.cycle||r);
+    const rowFieldIds=r.cycle?afmFieldIdsFor(r.cycle): (S.activities||[]).filter(a=>a.type==='Harvest'&&a.unit==='Maund'&&Number(a.amount)>0&&afmCropIdFor(a)===rowCropId).flatMap(a=>afmFieldIdsFor(a));
+    const covered = dists.some(d => {
+      if(!rowCropId||afmCropIdFor(d)!==rowCropId) return false;
+      const hasFieldScope=!!((d.fieldIds||[]).length||(d.fields||[]).length||d.fieldId||d.field);
+      if(!hasFieldScope) return !d.fieldReferenceUnresolved&&!(d.unresolvedFieldRefs||[]).length;
+      const distFieldIds=afmFieldIdsFor(d);
+      return rowFieldIds.length>0&&distFieldIds.length>0&&rowFieldIds.every(id=>distFieldIds.includes(id));
+    });
     const rawValue = Math.round(excess * rr.rate);
     return {...r, distributed, partnerEnt, excess, rate: rr.rate, rateSrc: rr.src, covered, rawValue, value: (covered || !rr.rate) ? 0 : rawValue};
   }).filter(r => r.distributed > 0);
@@ -2627,7 +2747,7 @@ function renderSettlementGrain() {
       <div style="font-weight:600;font-size:13px">🌾 ${esc(r.label)}</div>
       <div style="font-size:11px;color:var(--g4);margin-top:2px">Harvested ${round1(r.total)} Mnd - Sold ${round1(r.sold)} - Stored ${round1(r.stored)} - Unassigned ${round1(r.unassigned)}</div>
       <div style="font-size:12px;margin-top:4px">You hold <b>${round1(r.ownerHeld)}</b> Mnd - ${pn} holds <b>${round1(r.partnerHeld)}</b> Mnd - ${pn} is entitled to ${round1(r.partnerEnt)} of the ${round1(r.distributed)} handed out (${100 - r.ownerPct}%)</div>
-      <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:11px;color:var(--g4)">Rate Rs/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${r.rate || ''}" placeholder="0" onchange="setGrainRate('${argEnc(r.key)}', this.value)"><span style="font-size:10px;color:var(--g4)">${r.rate ? r.rateSrc : ''}</span></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:11px;color:var(--g4)">Rate ${esc(afmCurrencyLabel())}/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${r.rate || ''}" placeholder="0" onchange="setGrainRate('${argEnc(r.key)}', this.value)"><span style="font-size:10px;color:var(--g4)">${r.rate ? r.rateSrc : ''}</span></div>
       ${note}
     </div>`;
   }).join('');
@@ -3466,13 +3586,13 @@ function renderHarvestAnalytics() {
     const mnd = Number(a.amount) || 0;
     const crop = a.crop || 'Unknown';
     byCrop[crop] = (byCrop[crop]||0) + mnd;
-    const fns = a.fields || [];
-    const acresList = fns.map(fn => (S.fields.find(x => x.name === fn) || {}).acres || 0);
+    const fieldIds = afmFieldIdsFor(a);
+    const acresList = fieldIds.map(id => Number(S.fields.find(x => String(x.id) === String(id))?.acres) || 0);
     const totAcres = acresList.reduce((t, v) => t + v, 0);
-    fns.forEach((fn, i) => {
-      const w = totAcres > 0 ? acresList[i] / totAcres : 1 / fns.length;   // multi-field entries are split by acreage
-      if(!byField[fn]) byField[fn] = {};
-      byField[fn][crop] = (byField[fn][crop]||0) + mnd * w;
+    fieldIds.forEach((fieldId, i) => {
+      const w = totAcres > 0 ? acresList[i] / totAcres : 1 / fieldIds.length;   // multi-field entries are split by acreage
+      if(!byField[fieldId]) byField[fieldId] = {};
+      byField[fieldId][crop] = (byField[fieldId][crop]||0) + mnd * w;
     });
   });
 
@@ -3481,16 +3601,16 @@ function renderHarvestAnalytics() {
     const target = parseFloat(c.targetYield)||0;
     const actual = Math.round(yieldActs.filter(a => activityBelongsToCycle(a, c)).reduce((t, a) => t + (Number(a.amount)||0), 0) * 10) / 10;
     const pct = target>0 && actual>0 ? Math.round((actual-target)/target*100) : null;
-    const acres = (c.fields||[]).reduce((t,fn)=>{const f=S.fields.find(x=>x.name===fn);return t+(f?f.acres:0);},0);
+    const acres = afmFieldIdsFor(c).reduce((t,id)=>{const f=S.fields.find(x=>String(x.id)===String(id));return t+(Number(f?.acres)||0);},0);
     return { c, target, actual, pct, acres, yieldPerAcre: acres>0?Math.round(actual/acres*10)/10:0 };
   }).filter(r => r.target>0 || r.actual>0);
 
-  const fieldRows = Object.entries(byField).map(([fn, crops]) => {
-    const f = S.fields.find(x=>x.name===fn);
+  const fieldRows = Object.entries(byField).map(([fieldId, crops]) => {
+    const f = S.fields.find(x=>String(x.id)===String(fieldId));
     const acres = f?.acres || 0;
     const totalMnd = Object.values(crops).reduce((t,v)=>t+v,0);
     const mndPerAcre = acres>0 ? Math.round(totalMnd/acres*10)/10 : 0;
-    return { fn, crops, totalMnd: Math.round(totalMnd*10)/10, acres, mndPerAcre };
+    return { fn:f?.name||'Unlinked field', fieldId, crops, totalMnd: Math.round(totalMnd*10)/10, acres, mndPerAcre };
   }).sort((x,y)=>y.totalMnd-x.totalMnd);
 
   const cropEntries = Object.entries(byCrop).sort((a,b)=>b[1]-a[1]);
@@ -3680,7 +3800,7 @@ function updateHarvestFilters() {
     cropSel.value = [...cropSel.options].some(o => o.value === prevCrop) ? prevCrop : 'all';
   }
   if(fieldSel) {
-    fieldSel.innerHTML = '<option value="all">All fields</option>' + (S.fields || []).map(f => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join('');
+    fieldSel.innerHTML = '<option value="all">All fields</option>' + (S.fields || []).map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
     fieldSel.value = [...fieldSel.options].some(o => o.value === prevField) ? prevField : 'all';
   }
 }
@@ -3689,7 +3809,7 @@ function filterByHarvestSelectors(rows) {
   const {crop, field} = harvestFilterValues();
   return (rows || []).filter(r => {
     if(crop !== 'all' && r.crop !== crop) return false;
-    if(field !== 'all' && !(r.fields || []).includes(field)) return false;
+    if(field !== 'all' && !afmFieldIdsFor(r).includes(String(field))) return false;
     return true;
   });
 }
@@ -3869,9 +3989,17 @@ function openHarvestLedgerEntry(id) {
 }
 
 // Kg already captured in the sac / cotton registers for the same crop, date and fields
-function yieldRegisterOverlapKg(fields, crop, date) {
-  const f = new Set(fields || []);
-  const same = l => (l.date === date) && (!crop || !l.crop || l.crop === crop) && (!f.size || (l.fields || []).some(x => f.has(x)));
+function yieldRegisterOverlapKg(fields, crop, date, fieldIds, cropId) {
+  const target={fields:fields||[],fieldIds:fieldIds||[],crop,cropId};
+  const targetCropId=cropId||afmCropIdFor(target);
+  const same = l => {
+    if(l.date!==date) return false;
+    if(crop) {
+      const linkedCropId=afmCropIdFor(l);
+      if(!targetCropId||!linkedCropId||targetCropId!==linkedCropId) return false;
+    }
+    return activityHasFieldOverlap(l,target);
+  };
   return [...(S.harvestSacLogs || []), ...(S.cottonPickings || [])].filter(same).reduce((t, l) => t + (Number(l.weightKg) || 0), 0);
 }
 
@@ -3889,22 +4017,24 @@ function allocationSplit(allocation) {
   return {ownerPct:50, partnerPct:50};
 }
 
-function inferCycleId(fields, crop, date, explicitId) {
+function inferCycleId(fields, crop, date, explicitId, fieldIds) {
   if(explicitId) return explicitId;
-  const probe = {type:'Harvest', fields, crop, date, amount:1, unit:'Maund'};
+  const probe = {type:'Harvest', fieldIds:fieldIds || [], fields, crop, date, amount:1, unit:'Maund'};
   return findCycleForActivity(probe)?.id || '';
 }
 
 function upsertHarvestActivityForSac(log) {
   const amount = roundMaund(log.weightKg);
   const explicitCycle = log.cycleAuto ? '' : (log.cycleId || '');
-  const cycleId = inferCycleId(log.fields, log.crop, log.date, explicitCycle);
-  const op = arrangementOwnerPct(cycleId, log.fields, log.crop, log.date);
+  const cycleId = inferCycleId(log.fields, log.crop, log.date, explicitCycle, afmFieldIdsFor(log));
+  const op = arrangementOwnerPct(cycleId, log.fields, log.crop, log.date, afmFieldIdsFor(log));
   const ledgerId = log.ledgerActivityId || uid();
   const act = {
     id: ledgerId,
     type: 'Harvest',
+    fieldIds: afmFieldIdsFor(log),
     fields: log.fields || [],
+    cropId: afmCropIdFor(log),
     crop: log.crop || '',
     cycleId,
     amount,
@@ -3931,13 +4061,15 @@ function upsertHarvestActivityForSac(log) {
 function upsertHarvestActivityForCotton(log) {
   const ledgerId = log.ledgerActivityId || uid();
   const explicitCycle = log.cycleAuto ? '' : (log.cycleId || '');
-  const cycleId = inferCycleId(log.fields, log.crop, log.date, explicitCycle);
-  const cOp = arrangementOwnerPct(cycleId, log.fields, log.crop, log.date);
+  const cycleId = inferCycleId(log.fields, log.crop, log.date, explicitCycle, afmFieldIdsFor(log));
+  const cOp = arrangementOwnerPct(cycleId, log.fields, log.crop, log.date, afmFieldIdsFor(log));
   log.cycleAuto = !explicitCycle;
   const act = {
     id: ledgerId,
     type: 'Harvest',
+    fieldIds: afmFieldIdsFor(log),
     fields: log.fields || [],
+    cropId: afmCropIdFor(log),
     crop: log.crop || defaultCottonCrop(),
     cycleId,
     amount: roundMaund(log.weightKg),
@@ -3973,7 +4105,7 @@ function upsertCottonPaymentActivity(payment) {
     fields,
     crop: defaultCottonCrop(),
     cycleId,
-    amount: Math.round(payment.amount || 0),
+    amount: afmRoundMoney(payment.amount || 0),
     unit: 'money', isMoney: true,
     date: payment.date || todayStr(),
     note: `Cotton picker payment - ${payment.picker} - ${round1(payment.totalKg)} kg${payment.rateKg ? ' @ ' + afmCurrencyLabel() + ' ' + payment.rateKg + '/kg' : ''}`,
@@ -4469,7 +4601,7 @@ function saveCottonPickerPayment() {
     date: document.getElementById('cpp-date')?.value || todayStr(),
     rateKg: rate,
     totalKg,
-    amount: Math.round(amount),
+    amount: afmRoundMoney(amount),
     records: rows.map(r => r.id),
     paidBy: document.getElementById('cpp-paid-by')?.value || 'owner',
     note: document.getElementById('cpp-note')?.value.trim() || '',
@@ -5223,9 +5355,9 @@ function selectActType(t) {
 function rebuildFieldChips() {
   const list = document.getElementById('field-select-list');
   list.innerHTML = S.fields.map(f => {
-    const tags = [f.saline?'<span class="tag tag-red">Saline</span>':'', f.thaika?'<span class="fcht">Thaika</span>':''].filter(Boolean).join('');
+    const tags = [f.saline?'<span class="tag tag-red">Salinity recorded</span>':'', f.thaika?'<span class="fcht">Thaika</span>':''].filter(Boolean).join('');
     return `<div class="fchip" data-fid="${f.id}" onclick="toggleField(this,'${f.id}',${f.acres})">
-      <div><div class="fchn">${f.saline?'⚠️ ':''}${esc(f.name)}</div><div class="fchm">${f.acres}ac · ${esc(f.location)} · ${esc(f.soil)}</div></div>
+      <div><div class="fchn">${f.saline?'⚠️ ':''}${esc(f.name)}</div><div class="fchm">${f.acres}ac · ${esc(f.location)} · ${esc(afmFieldSoilLabel(f.soil))}${f.saline?' · Salinity recorded':''}</div></div>
       <div style="display:flex;align-items:center;gap:4px">${tags}</div></div>`;
   }).join('');
 }
@@ -5316,6 +5448,7 @@ function saveActivity() {
   const note = (document.getElementById('act-note')?.value||'').trim();
   const newAct = {
     id: uid(), type: actType,
+    fieldIds: fields.map(String),
     fields: fieldNames,
     crop: document.getElementById('act-crop-select')?.value||'',
     cycleId: document.getElementById('act-cycle-select')?.value || '',
@@ -5334,6 +5467,7 @@ function saveActivity() {
     weatherOutcome: wxEnabled ? (document.getElementById('act-wx-outcome')?.value.trim() || '') : '',
     attachments: activityAttachmentDraft.slice(),
   };
+  newAct.cropId=afmCropIdFor(newAct);
   if(!newAct.cycleId) {
     const inferred = findCycleForActivity(newAct);
     if(inferred) newAct.cycleId = inferred.id;
@@ -5354,7 +5488,7 @@ function saveActivity() {
     newAct.allocation = _disp === 'Sale' ? 'Sale' : 'Store';
     newAct.soldQty = _disp === 'Sale' ? amount : 0;
     if(_hp > 0 && _disp === 'Sale') newAct.saleRate = _hp;
-    const regKg = yieldRegisterOverlapKg(fieldNames, newAct.crop, newAct.date);
+    const regKg = yieldRegisterOverlapKg(fieldNames, newAct.crop, newAct.date, newAct.fieldIds, newAct.cropId);
     if(regKg > 0 && !confirm(`The Harvest Register already holds ${round1(regKg)} kg (${round1(kgToMaund(regKg))} Mnd) of ${newAct.crop || 'this crop'} on ${fmtDate(newAct.date)} for these fields.\n\nAdding it here as well will count the same yield twice. Add anyway?`)) return;
   }
   syncCycleFromActivity(newAct);
@@ -5370,7 +5504,7 @@ function saveActivity() {
         fields: fieldNames,
         crop: document.getElementById('act-crop-select')?.value||'',
         cycleId: newAct.cycleId || '',
-        amount: Math.round(amount * harvestPrice),
+        amount: afmRoundMoney(amount * harvestPrice),
         unit: 'money', isMoney: true,
         date: document.getElementById('act-date')?.value || todayStr(),
         note: `${amount} Mnd @ ${fmtRs(harvestPrice)}/Mnd`,
@@ -5674,76 +5808,23 @@ function renderFieldBenchmarkChart() {
   document.getElementById('field-bench-chart').innerHTML = html;
 }
 
-const MANDI_DEFAULT = {'Mung Bean':{price:7500,market:'Multan'},'Wheat':{price:3900,market:'Layyah'},'Cotton':{price:2800,market:'Multan'},'Rice':{price:3200,market:'DG Khan'},'Sunflower':{price:1800,market:'Multan'},'Canola':{price:5500,market:'Multan'}};
-
-function afmMandiProfileKey() {
-  const settings = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
-  return [settings.marketCountry || 'Pakistan', settings.marketRegion || settings.locationName || '', settings.currency || 'PKR', settings.agronomyRegion || 'south-punjab'].join('|').toLowerCase();
-}
-
-function afmMandiOverridesForProfile() {
-  if(!S.mandiOverrides || typeof S.mandiOverrides !== 'object' || Array.isArray(S.mandiOverrides)) S.mandiOverrides = {};
-  if(!S.mandiOverridesByProfile || typeof S.mandiOverridesByProfile !== 'object' || Array.isArray(S.mandiOverridesByProfile)) S.mandiOverridesByProfile = {};
-  S.dataMeta = S.dataMeta || {};
-  const key = afmMandiProfileKey();
-  const previousKey = S.dataMeta.mandiOverrideProfileKey || '';
-  let changed = false;
-  if(previousKey && previousKey !== key && Object.keys(S.mandiOverrides).length) {
-    S.mandiOverridesByProfile[previousKey] = {...S.mandiOverrides};
-    changed = true;
-  } else if(!previousKey && Object.keys(S.mandiOverrides).length && !S.mandiOverridesByProfile[key]) {
-    S.mandiOverridesByProfile[key] = {...S.mandiOverrides};
-    changed = true;
-  }
-  const current = S.mandiOverridesByProfile[key] || {};
-  if(previousKey !== key || JSON.stringify(S.mandiOverrides) !== JSON.stringify(current)) changed = true;
-  S.mandiOverrides = {...current};
-  S.mandiOverridesByProfile[key] = {...current};
-  S.dataMeta.mandiOverrideProfileKey = key;
-  if(changed && typeof save === 'function') save();
-  return S.mandiOverrides;
-}
-
-function afmSetMandiOverride(crop, price) {
-  const value = Number(price);
-  if(!String(crop || '').trim() || !Number.isFinite(value) || value <= 0) return false;
-  const overrides = afmMandiOverridesForProfile();
-  overrides[String(crop)] = value;
-  S.mandiOverridesByProfile[afmMandiProfileKey()] = {...overrides};
-  save();
-  return true;
-}
-
-function afmHasBuiltInMandiPrices() {
-  return afmCurrencyLabel() === 'PKR' && typeof MARKET_INTEL !== 'undefined' && !!MARKET_INTEL.isSouthPunjabMarket?.();
-}
-
+// The analytics mandi panel is a view of the same farmer-maintained Local Market price book.
 function renderMandiPrices() {
-  const el = document.getElementById('mandi-list');
-  if(!el) return;
-  const overrides = afmMandiOverridesForProfile();
-  const showDefaults = afmHasBuiltInMandiPrices();
-  const crops = [...new Set([...(showDefaults ? Object.keys(MANDI_DEFAULT) : []), ...Object.keys(overrides)])];
-  if(!crops.length) {
-    const settings = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
-    const area = settings.marketRegion || settings.locationName || settings.marketCountry || 'your market';
-    el.innerHTML = `<div style="padding:12px;font-size:12px;color:var(--g4);line-height:1.5">No built-in estimates are configured for ${esc(area)}. Add local prices in Settings or use the Market Intelligence page when a regional source is available.</div>`;
-    return;
-  }
-  const settings = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
-  const localMarket = settings.marketRegion || settings.locationName || 'Local market';
-  el.innerHTML = crops.map(crop => {
-    const data = MANDI_DEFAULT[crop] || {};
-    const hasOverride = Object.prototype.hasOwnProperty.call(overrides, crop);
-    const price = hasOverride ? Number(overrides[crop]) : Number(data.price);
-    const market = hasOverride && !showDefaults ? localMarket : (data.market || localMarket);
-    return `<div class="mandi-row"><div><div style="font-size:14px;font-weight:500">${esc(crop)}</div><div style="font-size:11px;color:var(--g4)">${esc(market)}</div></div><div style="display:flex;align-items:center;gap:8px"><div style="text-align:right"><div style="font-size:15px;font-weight:700;color:var(--gm)">${Number.isFinite(price)?fmtRs(price):'—'}</div><div style="font-size:10px;color:var(--g4)">per Maund</div></div><button class="mandi-edit" onclick="editMandi(decodeURIComponent('${argEnc(crop)}'),${Number.isFinite(price)?price:0})">Edit</button></div></div>`;
+  const el=document.getElementById('mandi-list'); if(!el) return;
+  const rows=FARM_KB.cropCatalog().map(c=>({crop:c,key:FARM_KB.getPriceKey(`output.crop.${c.knowledgeId}`)})).filter(x=>x.key);
+  if(!rows.length) { el.innerHTML='<div style="padding:12px;font-size:12px;color:var(--g4)">No crop output price keys are configured yet.</div>'; return; }
+  el.innerHTML=rows.map(({crop,key})=>{
+    const q=typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.getKnowledgeQuote?MARKET_INTEL.getKnowledgeQuote(key.id):null;
+    const value=q?.price?`${esc(afmCurrencyLabel())} ${Number(q.price).toLocaleString()}`:'No local quote';
+    const market=q?.note||q?.date?`${q.note?esc(q.note)+' · ':''}${q.date?esc(q.date):''}${q.stale?' · update needed':''}`:'Price is entered in Local Market';
+    return `<div class="mandi-row"><div><div style="font-size:14px;font-weight:500">${esc(crop.emoji)} ${esc(crop.name)}</div><div style="font-size:11px;color:var(--g4)">${market}</div></div><div style="display:flex;align-items:center;gap:8px"><div style="text-align:right"><div style="font-size:15px;font-weight:700;color:var(--gm)">${value}</div><div style="font-size:10px;color:var(--g4)">${esc(q?.unit||'unit not set')}</div></div><button class="mandi-edit" onclick="editMandi(decodeURIComponent('${argEnc(crop.name)}'))">${q?.price?'Edit price':'Add price'}</button></div></div>`;
   }).join('');
 }
 
-function editMandi(crop, cur) {
-  const v = prompt(`Price for ${crop} (${afmCurrencyLabel()}/Maund):\nCurrent: ${fmtRs(cur)}`, cur);
-  if(v && afmSetMandiOverride(crop, v)) { renderMandiPrices(); toast(`${crop} updated`); }
+function renderMandiPricesLive() { renderMandiPrices(); }
+function editMandi(crop) {
+  const id=FARM_KB.cropId(crop); if(!id) return;
+  MARKET_INTEL.openKnowledgePrice(`output.crop.${id}`);
 }
 
 // ================================================================
@@ -5800,6 +5881,13 @@ function filterFieldsPage(el, loc) {
   renderMgmtFields(loc);
 }
 
+function afmFieldSoilLabel(value) {
+  const soil = String(value || '').trim().toLowerCase();
+  if(/clay/.test(soil)) return 'Clay';
+  if(/loam/.test(soil)) return 'Good loamy';
+  return 'Texture not tested';
+}
+
 function renderMgmtFields(locFilter) {
   if(locFilter !== undefined) _fieldLocFilter = locFilter;
   const content = document.getElementById('mgmt-content');
@@ -5813,9 +5901,7 @@ function renderMgmtFields(locFilter) {
     const value = loc || '__unassigned__';
     return `<div class="lp ${_fieldLocFilter===value?'active':''}" onclick="renderMgmtFields(decodeURIComponent('${locationArgs(loc)}'))">${esc(loc || 'Unassigned')}</div>`;
   }).join('')}</div>`;
-  const soilBadge = soil => soil === 'saline' ? '<span class="bsl">⚠ Saline</span>'
-    : soil === 'fertile' ? '<span class="bfe">Fertile</span>'
-    : soil ? `<span class="bso">${esc(String(soil).charAt(0).toUpperCase()+String(soil).slice(1))}</span>` : '';
+  const soilBadge = soil => `<span class="bso">${esc(afmFieldSoilLabel(soil))}</span>`;
   const byLocation = {};
   filtered.forEach(field => { const key = String(field.location || 'Unassigned location'); (byLocation[key] ||= []).push(field); });
   let cards = '';
@@ -5827,16 +5913,16 @@ function renderMgmtFields(locFilter) {
       cards += `<div class="card">
         <div class="field-card-head">
           <div><div class="fcn">${esc(f.name)}</div><div class="fcl">${esc(f.location || 'Unassigned location')}</div></div>
-          <div style="text-align:right"><div class="fcs">${Number(f.acres)||0} Acres</div><div class="fbadges">${f.thaika?'<span class="bth">Thaika</span>':''}${soilBadge(f.soil)}${f.saline?'<span class="bsl">Saline water</span>':''}</div><div style="display:flex;gap:5px;justify-content:flex-end;margin-top:7px"><button class="edit-btn" onclick="openFieldModal('${esc(f.id)}')">Edit</button><button class="del-btn" onclick="deleteField('${esc(f.id)}')">Del</button></div></div>
+          <div style="text-align:right"><div class="fcs">${Number(f.acres)||0} Acres</div><div class="fbadges">${f.thaika?'<span class="bth">Thaika</span>':''}${soilBadge(f.soil)}${f.saline?'<span class="bsl">Salinity recorded</span>':''}</div><div style="display:flex;gap:5px;justify-content:flex-end;margin-top:7px"><button class="edit-btn" onclick="openFieldModal('${esc(f.id)}')">Edit</button><button class="del-btn" onclick="deleteField('${esc(f.id)}')">Del</button></div></div>
         </div>
         <div class="field-stats-row">
           <div class="fst"><div class="fsv">${afmFmtK(f.costPerAcre, afmCurrencyLabel()+' ')}</div><div class="fsl">Cost/Acre</div></div>
           <div class="fst"><div class="fsv" style="${yieldColor}">${Number.isFinite(f.yieldPerAcre) ? f.yieldPerAcre+' Mnd' : '—'}</div><div class="fsl">Yield/Acre</div></div>
           <div class="fst"><div class="fsv" style="${profitColor}">${Number.isFinite(f.profitPerAcre) ? '+'+afmFmtK(f.profitPerAcre, afmCurrencyLabel()+' ') : '—'}</div><div class="fsl">Profit/Acre</div></div>
         </div>
-        ${f.saline?`<div class="fw fw-saline">⚠️ Saline — ${esc(f.notes||'Apply gypsum 2 bags/acre before next crop.')}</div>`:''}
+        ${f.saline?'<div class="fw fw-saline">⚠ Salinity concern recorded. Check soil and irrigation-water tests before choosing leaching or amendments; no universal gypsum rate is assumed.</div>':''}
         ${f.thaika?`<div class="fw fw-thaika">🏡 Thaika — Rent ${fmtRs(f.rent||0)}/season (50/50 shared expense)</div>`:''}
-        ${!f.saline&&!f.thaika&&f.notes?`<div class="fw" style="background:var(--g1);color:var(--g4)">${esc(f.notes)}</div>`:''}
+        ${f.notes?`<div class="fw" style="background:var(--g1);color:var(--g4)">${esc(f.notes)}</div>`:''}
       </div>`;
     });
   });
@@ -5860,17 +5946,28 @@ function renderMgmtPartners() {
 }
 
 function renderMgmtCrops() {
+  if(typeof FARM_ADVISOR!=='undefined') FARM_ADVISOR.seedCrops();
   document.getElementById('mgmt-content').innerHTML = `
     <div class="mgmt-list" id="mgmt-crops-list"></div>
     <div style="padding:8px 12px"><button class="btn-add" onclick="openCropModal()">+ Add Crop</button></div>`;
   const el = document.getElementById('mgmt-crops-list');
-  el.innerHTML = S.crops.map(c => `<div class="mgmt-item"><div class="mgmt-icon">${esc(c.emoji)}</div><div class="mgmt-info"><div class="mgmt-name">${esc(c.name)}</div><div class="mgmt-sub">${esc(c.season)} · ${c.days} days · ${esc(c.notes||'')}</div></div><div class="mgmt-actions"><button class="edit-btn" onclick="openCropModal('${c.id}')">Edit</button><button class="del-btn" onclick="deleteCrop('${c.id}')">Del</button></div></div>`).join('');
+  if(!S.crops.length) {
+    el.innerHTML='<div class="empty-state" style="padding:18px;text-align:center;color:var(--g4)">Choose the crops you grow from the in-house catalog. Guidance and calendars are managed once in Farm Knowledge.</div>';
+    return;
+  }
+  el.innerHTML = S.crops.map(c => {
+    const kb=c.knowledgeId?FARM_KB.getCropRecord(c.knowledgeId):null;
+    const schedule=kb?FARM_KB.scheduleFor(kb.id):null;
+    const sub=kb?`${schedule?.season||'Region-aware'} · linked to sourced crop guidance`:'Custom crop · no in-house guidance linked';
+    return `<div class="mgmt-item"><div class="mgmt-icon">${esc(c.emoji||'🌱')}</div><div class="mgmt-info"><div class="mgmt-name">${esc(c.name)}</div><div class="mgmt-sub">${esc(sub)}</div></div><div class="mgmt-actions"><button class="edit-btn" onclick="openCropModal('${c.id}')">Edit</button><button class="del-btn" onclick="deleteCrop('${c.id}')">Del</button></div></div>`;
+  }).join('');
 }
 
 // FIELD MODAL
 function openFieldModal(id) {
   editingId = id||null;
   const f = id ? S.fields.find(x=>x.id===id) : null;
+  const soilValue = ['clay','loamy'].includes(String(f?.soil||'').toLowerCase()) ? String(f.soil).toLowerCase() : 'unknown';
   const locs = [...new Set(S.fields.map(x=>x.location))].filter(Boolean);
   document.getElementById('generic-modal-title').textContent = id ? 'Edit Field' : 'Add Field';
   document.getElementById('generic-modal-body').innerHTML = `
@@ -5883,10 +5980,10 @@ function openFieldModal(id) {
         <button onclick="openMapMeasure()" style="white-space:nowrap;padding:9px 12px;background:var(--bll);color:var(--bl);border:1.5px solid var(--bl);border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">🗺️ Measure</button>
       </div>
     </div>
-      <div class="fg"><label class="fl">Soil Type</label><select class="fsel" id="gm-soil"><option ${f?.soil==='clay'?'selected':''}>clay</option><option ${f?.soil==='fertile'?'selected':''}>fertile</option><option ${f?.soil==='saline'?'selected':''}>saline</option><option ${f?.soil==='normal'?'selected':''}>normal</option></select></div>
+      <div class="fg"><label class="fl">Soil texture</label><select class="fsel" id="gm-soil"><option value="unknown" ${soilValue==='unknown'?'selected':''}>Not tested / unknown</option><option value="loamy" ${soilValue==='loamy'?'selected':''}>Good loamy</option><option value="clay" ${soilValue==='clay'?'selected':''}>Clay</option></select></div>
     </div>
     <div class="frow">
-      <div class="fg"><label class="fl">Saline?</label><select class="fsel" id="gm-saline"><option value="0" ${!f?.saline?'selected':''}>No</option><option value="1" ${f?.saline?'selected':''}>Yes ⚠️</option></select></div>
+      <div class="fg"><label class="fl">Salinity concern recorded?</label><select class="fsel" id="gm-saline"><option value="0" ${!f?.saline?'selected':''}>No / not known</option><option value="1" ${f?.saline?'selected':''}>Yes</option></select></div>
       <div class="fg"><label class="fl">Thaika (Rented)?</label><select class="fsel" id="gm-thaika"><option value="0" ${!f?.thaika?'selected':''}>No</option><option value="1" ${f?.thaika?'selected':''}>Yes</option></select></div>
     </div>
     <div id="gm-rent-row" class="${f?.thaika?'':'hidden'} fg"><label class="fl">Annual Rent (Rs)</label><input class="fi" id="gm-rent" type="number" value="${f?.rent||0}"></div>
@@ -6158,25 +6255,40 @@ function deletePartner(id) {
 function openCropModal(id) {
   editingId = id||null;
   const c = id ? S.crops.find(x=>x.id===id) : null;
+  const linkedId=String(c?.knowledgeId||FARM_KB.cropId(c?.name)||'');
+  const linkedName=linkedId?FARM_KB.canonical(linkedId):'';
+  const cropCatalog=FARM_KB.cropCatalog();
   document.getElementById('generic-modal-title').textContent = id ? 'Edit Crop' : 'Add Crop';
   document.getElementById('generic-modal-body').innerHTML = `
-    <div class="fg"><label class="fl">Crop Name</label><input class="fi" id="gm-cname" value="${c?.name||''}" placeholder="e.g. Mung Bean"></div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Emoji</label><input class="fi" id="gm-cemoji" value="${c?.emoji||'🌱'}" style="font-size:22px;padding:8px 12px;text-align:center"></div>
-      <div class="fg"><label class="fl">Season</label><select class="fsel" id="gm-cseason"><option ${c?.season==='Kharif'?'selected':''}>Kharif</option><option ${c?.season==='Rabi'?'selected':''}>Rabi</option></select></div>
-    </div>
-    <div class="fg"><label class="fl">Duration (days)</label><input class="fi" id="gm-cdays" type="number" value="${c?.days||90}" placeholder="90"></div>
-    <div class="fg"><label class="fl">Notes</label><input class="fi" id="gm-cnotes" value="${c?.notes||''}" placeholder="optional"></div>
+    <div class="fg"><label class="fl">In-house crop catalog</label><select class="fsel" id="gm-crop-knowledge" ${c?.knowledgeId?'disabled':''} onchange="cropKnowledgeChoiceChanged()"><option value="">Custom crop · no sourced guide</option>${cropCatalog.map(x=>`<option value="${esc(x.knowledgeId)}" ${x.knowledgeId===linkedId?'selected':''}>${esc(x.emoji)} ${esc(x.name)}</option>`).join('')}</select></div>
+    <div class="fg"><label class="fl">Farm crop name</label><input class="fi" id="gm-cname" value="${esc(linkedName||c?.name||'')}" ${linkedId?'readonly':''} placeholder="e.g. Mung Bean"></div>
+    <div class="fg"><label class="fl">Icon</label><input class="fi" id="gm-cemoji" value="${esc(c?.emoji||cropCatalog.find(x=>x.knowledgeId===linkedId)?.emoji||'🌱')}" style="font-size:22px;padding:8px 12px;text-align:center"></div>
+    <div id="gm-crop-link-note" style="font-size:11px;color:var(--g4);line-height:1.5;margin:4px 0 10px">Sourced crop advice, season windows, durations, soil fit, thresholds and price keys are managed in the shared Farm Knowledge database.</div>
     <button class="btn-p mt8" onclick="saveCropModal()">💾 Save Crop</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
 }
 
+function cropKnowledgeChoiceChanged() {
+  const id=document.getElementById('gm-crop-knowledge')?.value||'';
+  const crop=FARM_KB.cropCatalog().find(c=>c.knowledgeId===id);
+  const name=document.getElementById('gm-cname'), emoji=document.getElementById('gm-cemoji');
+  if(name) { name.value=crop?.name||''; name.readOnly=!!crop; }
+  if(emoji&&crop) emoji.value=crop.emoji||'🌱';
+  const note=document.getElementById('gm-crop-link-note');
+  if(note) note.textContent=crop?'This crop links to its sourced Farm Knowledge record. Advice and calendars are not copied into farm setup.':'Custom crop only: it will not have an in-house calendar or sourced agronomy guide until the knowledge database is extended.';
+}
+
 function saveCropModal() {
-  const name=document.getElementById('gm-cname').value.trim();
+  const knowledgeId=document.getElementById('gm-crop-knowledge')?.value||'';
+  const catalog=knowledgeId?FARM_KB.cropCatalog().find(c=>c.knowledgeId===knowledgeId):null;
+  const name=(catalog?.name||document.getElementById('gm-cname').value).trim();
   if(!name) { toast('⚠️ Enter crop name'); return; }
   if(S.crops.some(c => c.id !== editingId && c.name.trim().toLowerCase() === name.toLowerCase())) { toast('⚠️ A crop named "'+name+'" already exists'); return; }
-  const crop={id:editingId||uid(),name,emoji:document.getElementById('gm-cemoji').value||'🌱',season:document.getElementById('gm-cseason').value,days:parseInt(document.getElementById('gm-cdays').value)||90,notes:document.getElementById('gm-cnotes')?.value||''};
+  if(knowledgeId&&S.crops.some(c=>c.id!==editingId&&c.knowledgeId===knowledgeId)) { toast('This crop is already enabled for this farm'); return; }
+  const old=editingId?S.crops.find(c=>c.id===editingId):null;
+  const crop={...(old||{}),id:editingId||uid(),knowledgeId:knowledgeId||old?.knowledgeId||'',name,emoji:document.getElementById('gm-cemoji').value||catalog?.emoji||'🌱'};
+  if(!crop.knowledgeId) delete crop.knowledgeId;
   if(editingId) S.crops=S.crops.map(c=>c.id===editingId?crop:c);
   else S.crops.push(crop);
   save(); closeGenericModal(); renderMgmtCrops(); toast(editingId?'Crop updated':'Crop added'); editingId=null;
@@ -6201,46 +6313,36 @@ function closeGenericModal() { document.getElementById('generic-modal').classLis
 // ================================================================
 // CROP SUGGESTIONS
 // ================================================================
-const KHARIF_CROPS = [
-  {name:'Mung Bean',emoji:'🌿',fit:'excellent',sow:'Mar 15–May 15',days:'65–70',yield:'6–10 Mnd/Ac',water:'3–4 irr',price:'Rs 7,500/Mnd',roi:'Rs 35–55k',note:'✅ Clay soil supports mung well. Excellent for Gamowala. Avoid Dhori (saline).'},
-  {name:'Cotton (Narma)',emoji:'🪴',fit:'excellent',sow:'Apr 20–May 30',days:'150–180',yield:'15–25 Mnd/Ac',water:'6–8 irr',price:'Rs 2,800/Mnd',roi:'Rs 25–45k',note:'✅ Clay-loam ideal. Hazari fertile fields preferred. High whitefly risk — budget Rs 8k/ac spray.'},
-  {name:'Rice (Basmati 1121)',emoji:'🍚',fit:'good',sow:'Jun 1–Jun 30',days:'120–130',yield:'18–25 Mnd/Ac',water:'Flood',price:'Rs 3,200/Mnd',roi:'Rs 30–50k',note:'⚠️ Clay retains water — good for rice but drainage risk. Avoid Dhori. Best: Hazari fields.'},
-  {name:'Sunflower',emoji:'🌻',fit:'good',sow:'Feb–Mar / Jul–Aug',days:'90–110',yield:'12–18 Mnd/Ac',water:'4–5 irr',price:'Rs 1,800/Mnd',roi:'Rs 10–25k',note:'✅ Moderate salinity tolerance — consider for Dhori. CCRI Multan salt-tolerant variety available.'},
-];
-const RABI_CROPS = [
-  {name:'Wheat (Akbar-2019)',emoji:'🌾',fit:'excellent',sow:'Nov 1–Nov 30',days:'120–140',yield:'25–35 Mnd/Ac',water:'4–5 irr',price:'Rs 3,900/Mnd',roi:'Rs 28–45k',note:'✅ Clay retains winter moisture — reduces irrigation cost. DAP 1 bag/ac at sowing + urea at tillering.'},
-  {name:'Canola / Rapeseed',emoji:'🛢️',fit:'good',sow:'Oct 1–Oct 31',days:'110–130',yield:'8–14 Mnd/Ac',water:'3–4 irr',price:'Rs 5,500/Mnd',roi:'Rs 20–35k',note:'✅ Moderate salinity tolerance. Good rotation after mung. Suitable for Dhori as reclamation crop.'},
-  {name:'Chickpea (Desi)',emoji:'🫘',fit:'good',sow:'Oct 15–Nov 15',days:'100–120',yield:'8–12 Mnd/Ac',water:'2–3 irr',price:'Rs 9,000/Mnd',roi:'Rs 35–60k',note:'✅ Low water requirement. Nitrogen fixing. Good for Gamowala. Avoid waterlogged areas.'},
-  {name:'Onion / Garlic',emoji:'🧅',fit:'caution',sow:'Oct–Nov',days:'120–150',yield:'60–100 Mnd/Ac',water:'6–8 irr',price:'Rs 400–1,200/Mnd',roi:'Variable',note:'⚠️ High labour cost — discuss split with partner first. Only Hazari fertile fields. Price volatile.'},
-];
+const KHARIF_CROPS = [];
+const RABI_CROPS = [];
 
 function renderCropSuggestions(season) {
   document.querySelectorAll('.stab').forEach(t=>t.classList.remove('active'));
   const tab=document.getElementById('season-tab-'+season); if(tab) tab.classList.add('active');
-  const target = document.getElementById('crop-list');
-  const southPunjabProfile = typeof MARKET_INTEL !== 'undefined' && !!MARKET_INTEL.isSouthPunjabMarket?.();
-  if(!southPunjabProfile || afmCurrencyLabel() !== 'PKR') {
-    const entries = (S.crops || []).filter(c => !c.season || String(c.season).toLowerCase().includes(season));
-    target.innerHTML = `<div class="card" style="border-left:4px solid #1570a6"><div style="font-weight:700;color:#145b84">Local agronomy profile selected</div><div style="font-size:12px;color:var(--g4);margin-top:5px;line-height:1.5">The built-in crop dates, yield estimates, pest thresholds, prices, and input plans are specific to South Punjab and PKR. Add and maintain your local crop list; no regional recommendation is shown here.</div></div>` +
-      (entries.length ? entries.map(c=>`<div class="card"><div class="crop-card-head"><div class="crop-name">${esc(c.emoji||'🌱')} ${esc(c.name)}</div><span class="cfb cg">Farm crop</span></div><div class="crop-details"><div><div class="cdl">Season</div><div class="cdv">${esc(c.season||'Set locally')}</div></div><div><div class="cdl">Duration</div><div class="cdv">${c.days ? esc(c.days)+' days' : 'Set locally'}</div></div></div><div class="crop-soil-note">${esc(c.notes||'Add local sowing, water, pest, and harvest guidance.')}</div></div>`).join('') : `<div class="card" style="font-size:12px;color:var(--g4)">No crops configured yet. Add your crops under Manage → Crops.</div>`);
-    return;
-  }
-  const crops = season==='kharif'?KHARIF_CROPS:RABI_CROPS;
-  const fitCls = {excellent:'ce',good:'cg',caution:'cc'};
-  const fitLbl = {excellent:'Excellent Fit',good:'Good Fit',caution:'Caution'};
-  document.getElementById('crop-list').innerHTML = crops.map(c => `<div class="card">
-    <div class="crop-card-head"><div class="crop-name">${c.emoji} ${c.name}</div><span class="cfb ${fitCls[c.fit]}">${fitLbl[c.fit]}</span></div>
-    <div class="crop-details"><div><div class="cdl">Sow Window</div><div class="cdv">${c.sow}</div></div><div><div class="cdl">Days</div><div class="cdv">${c.days}</div></div><div><div class="cdl">Est. Yield</div><div class="cdv">${c.yield}</div></div><div><div class="cdl">Water</div><div class="cdv">${c.water}</div></div><div><div class="cdl">Mandi Price</div><div class="cdv">${c.price}</div></div><div><div class="cdl">ROI/Acre</div><div class="cdv" style="color:var(--gm)">${c.roi}</div></div></div>
-    <div class="crop-soil-note">${c.note}</div></div>`).join('');
+  const target=document.getElementById('crop-list'); if(!target) return;
+  const context=FARM_KB.regionContext();
+  const rows=FARM_KB.cropCatalog().filter(c=>{
+    const local=FARM_KB.scheduleFor(c.knowledgeId);
+    const seasonName=String(local?.season || c.season || '').toLowerCase();
+    return !seasonName || seasonName.includes(String(season||'').toLowerCase());
+  });
+  if(!rows.length) { target.innerHTML='<div class="card">No crop records match this season filter. Open Farm Intelligence to browse the full catalog.</div>'; return; }
+  target.innerHTML=`<div class="card" style="border-left:4px solid #1570a6;font-size:12px;line-height:1.55">Crop records and advice come from the in-house knowledge catalog. Calendar dates are shown only when their region matches <b>${esc(context.label)}</b>; old imported schedules are marked as reference material. Harvest prices and costs come from your Local Market price book.</div>`+
+    rows.map(c=>{
+      const record=FARM_KB.getCropRecord(c.knowledgeId), schedule=FARM_KB.scheduleFor(c.knowledgeId), guide=FARM_KB.getGuide(c.knowledgeId);
+      const windows=schedule?.locallyApplicable?Object.values(schedule.sowing||{}).flat():[];
+      const sow=windows.length?windows.map(w=>`${w.from}–${w.to}`).join(' · '):'No locally validated window';
+      const duration=schedule?.locallyApplicable&&schedule.duration?`${schedule.duration.min}–${schedule.duration.max} days`:'Not established for this region';
+      const quote=typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.getKnowledgeQuote?MARKET_INTEL.getKnowledgeQuote(`output.crop.${c.knowledgeId}`):null;
+      const price=quote?.price?`${esc(afmCurrencyLabel())} ${Number(quote.price).toLocaleString()} ${esc(quote.unit||'')}${quote.stale?' · update needed':''}`:'No matching local sale price';
+      return `<div class="card"><div class="crop-card-head"><div class="crop-name">${esc(c.emoji)} ${esc(c.name)}</div><span class="cfb cg">${esc(c.season||'Region-aware')}</span></div><div class="crop-details"><div><div class="cdl">Sow window</div><div class="cdv">${esc(sow)}</div></div><div><div class="cdl">Duration</div><div class="cdv">${esc(duration)}</div></div><div><div class="cdl">Price book</div><div class="cdv">${price}</div></div></div><div class="crop-soil-note">${esc(guide?.decision_focus||record?.coverage||'No crop-specific guidance has been added yet.')}</div><button class="btn-s" onclick="showPage('engine');FARM_ADVISOR.showTab('guide');FARM_ADVISOR.guide('crop:${esc(c.knowledgeId)}')">Open sourced crop guide</button></div>`;
+    }).join('');
 }
 
 // ================================================================
 // CROP PROFIT PLANNER
 // ================================================================
-let plannerRows = [
-  {label:'Seed',total:4000},{label:'Fertilizer',total:8000},{label:'Spray',total:5000},
-  {label:'Labor',total:3000},{label:'Irrigation',total:2000},{label:'Harvest',total:3000},{label:'Transport',total:1500},
-];
+let plannerRows = [];
 
 function renderPlanner() {
   const cropOptions = S.crops.map(c=>`<option>${c.name}</option>`).join('');
@@ -6263,8 +6365,8 @@ function renderPlanner() {
     </table></div>
     <button class="btn-add" onclick="addPlannerRow()">+ Add Cost Row</button>
     <div class="frow" style="margin-top:10px">
-      <div class="fg"><label class="fl">Yield (Mnd/Ac)</label><input class="fi" type="number" id="pl-yield" value="8" oninput="calcPlanner()" style="padding:10px"></div>
-      <div class="fg"><label class="fl">Price (${esc(afmCurrencyLabel())}/Mnd)</label><input class="fi" type="number" id="pl-price" value="7500" oninput="calcPlanner()" style="padding:10px"></div>
+      <div class="fg"><label class="fl">Yield (Mnd/Ac)</label><input class="fi" type="number" id="pl-yield" value="" placeholder="Enter recorded yield" oninput="calcPlanner()" style="padding:10px"></div>
+      <div class="fg"><label class="fl">Price (${esc(afmCurrencyLabel())}/Mnd)</label><input class="fi" type="number" id="pl-price" value="" placeholder="Enter current local price" oninput="calcPlanner()" style="padding:10px"></div>
     </div>
     <div style="background:var(--gp);border-radius:10px;padding:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px;text-align:center;margin-top:4px">
       <div><div class="cdl">Revenue/Acre</div><div style="font-size:17px;font-weight:700;color:var(--gd)" id="pl-rev">—</div></div>
@@ -6303,7 +6405,7 @@ function calcPlanner() {
   if(oe)oe.textContent=fmtRs(total*ownerShare/100);
   if(pe)pe.textContent=fmtRs(total*partnerShare/100);
   const yield_=parseFloat(document.getElementById('pl-yield')?.value)||8;
-  const price=parseFloat(document.getElementById('pl-price')?.value)||7500;
+  const price=parseFloat(document.getElementById('pl-price')?.value)||0;
   const rev=yield_*price, net=rev-total;
   const re=document.getElementById('pl-rev'),ne=document.getElementById('pl-net'),own=document.getElementById('pl-own'),par=document.getElementById('pl-par');
   if(re)re.textContent=fmtRs(rev);
@@ -6324,7 +6426,7 @@ function sharePlannerWhatsApp() {
   const partnerName = afmPartnerLabel();
   const crop=document.getElementById('pl-crop')?.value||'Crop';
   const yield_=document.getElementById('pl-yield')?.value||8;
-  const price=document.getElementById('pl-price')?.value||7500;
+  const price=document.getElementById('pl-price')?.value||0;
   const total=plannerRows.reduce((s,r)=>s+(r.total||0),0);
   const rev=yield_*price, net=rev-total;
   const fsel=document.getElementById('pl-field'); const selNames=(fsel?[...fsel.selectedOptions].map(o=>o.text):S.fields.map(f=>f.name)).join(' + ');
@@ -6341,42 +6443,7 @@ function sharePlannerWhatsApp() {
 // ================================================================
 // PEST PLAN
 // ================================================================
-const PEST_DEFAULTS = {
-  'Mung Bean': [
-    {pest:'Whitefly',stage:'Vegetative (15–25d)',chemical:'Imidacloprid 200SL',dose:'200ml/ac',price:850},
-    {pest:'Aphids',stage:'Flowering (30–45d)',chemical:'Lambda-cyhalothrin 2.5EC',dose:'150ml/ac',price:600},
-    {pest:'Pod Borer',stage:'Pod Fill (50–60d)',chemical:'Chlorpyrifos 40EC',dose:'1L/ac',price:700},
-  ],
-  'Wheat': [
-    {pest:'Aphids',stage:'Tillering (30–45d)',chemical:'Imidacloprid 200SL',dose:'150ml/ac',price:600},
-    {pest:'Yellow Rust',stage:'Jointing (50–65d)',chemical:'Propiconazole 25EC',dose:'200ml/ac',price:950},
-    {pest:'Termite',stage:'Pre-sowing',chemical:'Chlorpyrifos 40EC',dose:'2L/ac soil drench',price:1200},
-    {pest:'Loose Smut',stage:'Seed treatment',chemical:'Thiram 75WP',dose:'2.5g/kg seed',price:400},
-  ],
-  'Cotton': [
-    {pest:'Whitefly',stage:'Vegetative (20–40d)',chemical:'Imidacloprid 70WG',dose:'50g/ac',price:1200},
-    {pest:'Jassid',stage:'Squaring (40–60d)',chemical:'Acetamiprid 20SP',dose:'100g/ac',price:750},
-    {pest:'Pink Bollworm',stage:'Boll Dev (60–90d)',chemical:'Emamectin Benzoate 19EC',dose:'150ml/ac',price:1100},
-    {pest:'Thrips',stage:'Early veg (10–30d)',chemical:'Spinosad 45SC',dose:'100ml/ac',price:1500},
-    {pest:'Mealy Bug',stage:'Late veg (50–80d)',chemical:'Buprofezin 25WP',dose:'400g/ac',price:900},
-  ],
-  'Rice': [
-    {pest:'Stem Borer',stage:'Tillering (20–40d)',chemical:'Chlorantraniliprole 18.5SC',dose:'100ml/ac',price:1800},
-    {pest:'BPH (Planthopper)',stage:'Panicle (50–70d)',chemical:'Buprofezin 25WP',dose:'400g/ac',price:900},
-    {pest:'Neck Blast',stage:'Heading (80–100d)',chemical:'Tricyclazole 75WP',dose:'200g/ac',price:750},
-    {pest:'Leaf Folder',stage:'Tillering (30–50d)',chemical:'Lambda-cyhalothrin',dose:'150ml/ac',price:600},
-  ],
-  'Sunflower': [
-    {pest:'Aphids',stage:'Vegetative',chemical:'Imidacloprid 200SL',dose:'150ml/ac',price:600},
-    {pest:'Alternaria Blight',stage:'Flowering',chemical:'Mancozeb 80WP',dose:'500g/ac',price:400},
-    {pest:'Head Moth',stage:'Head formation',chemical:'Lambda-cyhalothrin',dose:'200ml/ac',price:650},
-  ],
-  'Canola': [
-    {pest:'Aphids',stage:'Rosette stage',chemical:'Dimethoate 40EC',dose:'400ml/ac',price:450},
-    {pest:'Diamond Back Moth',stage:'Vegetative',chemical:'Spinosad 45SC',dose:'100ml/ac',price:1500},
-    {pest:'Alternaria',stage:'Flowering',chemical:'Mancozeb 80WP',dose:'500g/ac',price:400},
-  ],
-};
+const PEST_DEFAULTS = {};
 let pestRows = [];
 let pestSelFields = {};
 
@@ -6387,10 +6454,10 @@ function renderPestPage() {
     <div style="padding:0 12px">
       <div class="fg"><label class="fl">Crop</label><select class="fsel" id="pest-crop" onchange="loadPestDefaults()">${cropOpts}</select></div>
       <div class="fg"><label class="fl">Select Fields</label><div id="pest-field-chips">${fieldChips}</div></div>
-      <div style="font-size:11px;color:var(--g4);margin-bottom:8px;line-height:1.5">${afmHasSouthPunjabPricing()?'💡 South Punjab examples. Edit chemical, dose and price per acre. Add/remove rows as needed.':'Local mode: built-in South Punjab pest products and prices are paused. Add advice and prices verified for your region.'}</div>
+      <div style="font-size:11px;color:var(--g4);margin-bottom:8px;line-height:1.5">No product or dose is preselected. Scout first, compare observations with a region-valid threshold, and use only a currently registered product label. Any estimate here is manually entered; use the Season Planner for market-linked input costs.</div>
       <div style="overflow-x:auto">
       <table class="plan-table">
-        <thead><tr><th>Pest / Disease</th><th>Stage</th><th>Chemical</th><th>Dose</th><th>Rs/Ac</th><th></th></tr></thead>
+        <thead><tr><th>Pest / Disease</th><th>Stage</th><th>Chemical</th><th>Dose</th><th>${esc(afmCurrencyLabel())}/Ac</th><th></th></tr></thead>
         <tbody id="pest-tbody"></tbody>
       </table></div>
       <button class="btn-add" onclick="addPestRow()">+ Add Pest Row</button>
@@ -6407,9 +6474,8 @@ function togglePestField(el, fid) {
 }
 
 function loadPestDefaults() {
-  if(!afmHasSouthPunjabPricing()) { pestRows = []; renderPestRows(); return; }
-  const crop = document.getElementById('pest-crop')?.value||'Mung Bean';
-  pestRows = (PEST_DEFAULTS[crop]||PEST_DEFAULTS['Mung Bean']).map(r=>({...r}));
+  const crop = document.getElementById('pest-crop')?.value||'';
+  pestRows = (PEST_DEFAULTS[crop]||[]).map(r=>({...r}));
   renderPestRows();
 }
 
@@ -6427,7 +6493,7 @@ function renderPestRows() {
   calcPestTotal();
 }
 
-function addPestRow() { pestRows.push({pest:'New Pest',stage:'Vegetative',chemical:afmHasSouthPunjabPricing()?'Imidacloprid 200SL':'Local product',dose:'',price:afmHasSouthPunjabPricing()?800:0}); renderPestRows(); }
+function addPestRow() { pestRows.push({pest:'Pest to identify',stage:'Record crop stage',chemical:'No treatment selected',dose:'',price:0}); renderPestRows(); }
 
 function calcPestTotal() {
   const total = pestRows.reduce((s,r)=>s+(r.price||0),0);
@@ -6448,12 +6514,7 @@ function savePestPlan() {
 // ================================================================
 // FERTILIZER PLAN
 // ================================================================
-const FERT_DEFAULTS = {
-  'Mung Bean': [{stage:'Land Prep',fert:'DAP',qty:'1 bag/ac',price:6200},{stage:'Vegetative (15 days)',fert:'Urea',qty:'0.75 bag/ac',price:5500},{stage:'Flowering',fert:'Zinc Sulfate',qty:'500g/ac',price:800}],
-  'Wheat':     [{stage:'Sowing',fert:'DAP',qty:'1 bag/ac',price:6200},{stage:'Tillering (30d)',fert:'Urea',qty:'1 bag/ac',price:5500},{stage:'Jointing',fert:'Urea',qty:'0.5 bag/ac',price:2750},{stage:'Flag leaf',fert:'SOP (Potash)',qty:'0.5 bag/ac',price:3000}],
-  'Cotton':    [{stage:'Land Prep',fert:'DAP',qty:'1 bag/ac',price:6200},{stage:'Vegetative',fert:'Urea',qty:'1 bag/ac',price:5500},{stage:'Boll formation',fert:'SOP',qty:'0.5 bag/ac',price:3000},{stage:'Maturity',fert:'MOP',qty:'0.5 bag/ac',price:2800}],
-  'Rice':      [{stage:'Land Prep',fert:'DAP',qty:'1 bag/ac',price:6200},{stage:'Transplant +15d',fert:'Urea',qty:'1 bag/ac',price:5500},{stage:'Panicle init.',fert:'Urea',qty:'0.5 bag/ac',price:2750},{stage:'Heading',fert:'MOP',qty:'0.5 bag/ac',price:2800}],
-};
+const FERT_DEFAULTS = {};
 let fertRows = [];
 let fertSelFields = {};
 
@@ -6463,16 +6524,12 @@ function _fertTotalAcres() {
 
 function renderFertPage() {
   const cropOpts = S.crops.map(c=>`<option>${c.name}</option>`).join('');
-  const soilOpts = ['clay','fertile','saline','normal'].map(s=>`<option>${s}</option>`).join('');
   fertSelFields = {};
   document.getElementById('fert-page-content').innerHTML = `
     <div style="padding:0 12px 24px">
-      ${afmHasSouthPunjabPricing()?'':'<div class="card" style="border-left:4px solid #1570a6;font-size:12px;margin-bottom:10px">Local mode: South Punjab fertilizer rates and crop stages are paused. Add locally verified products and prices.</div>'}
+      <div class="card" style="border-left:4px solid #1570a6;font-size:12px;margin-bottom:10px">This worksheet does not set a fertilizer rate. Check crop, field and irrigation-water tests and local recommendations. Its manual cost estimate is separate; use the Season Planner for current Market-linked feasibility.</div>
       <div style="background:var(--g1);border-radius:12px;padding:12px;margin-bottom:10px">
-        <div class="frow" style="margin-bottom:0">
-          <div class="fg"><label class="fl">Crop</label><select class="fsel" id="fert-crop" onchange="loadFertDefaults()">${cropOpts}</select></div>
-          <div class="fg"><label class="fl">Soil Type</label><select class="fsel" id="fert-soil">${soilOpts}</select></div>
-        </div>
+        <div class="fg" style="margin-bottom:0"><label class="fl">Crop</label><select class="fsel" id="fert-crop" onchange="loadFertDefaults()">${cropOpts}</select></div>
       </div>
       <div style="background:var(--g1);border-radius:12px;padding:12px;margin-bottom:10px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
@@ -6481,7 +6538,8 @@ function renderFertPage() {
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px" id="fert-field-chips">${_buildFertChips()}</div>
       </div>
-      <div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Fertilizer Schedule</div>
+      <div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Input cost record</div>
+      <div style="font-size:11px;color:var(--g4);line-height:1.5;margin:0 0 8px">Prefilled stage names are legacy calendar references. Confirm the crop, field test and local advice before applying anything. Enter the quantity you actually intend to use and update its price from Local Market.</div>
       <div id="fert-cards"></div>
       <button class="btn-add" onclick="addFertRow()" style="margin-top:8px">+ Add Stage</button>
       <div style="margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px" id="fert-summary-grid">
@@ -6515,9 +6573,8 @@ function toggleFertField(el, fid) {
 }
 
 function loadFertDefaults() {
-  if(!afmHasSouthPunjabPricing()) { fertRows = []; renderFertRows(); return; }
   const crop = document.getElementById('fert-crop')?.value||'Mung Bean';
-  fertRows = (FERT_DEFAULTS[crop]||FERT_DEFAULTS['Mung Bean']).map(r=>({...r}));
+  fertRows = (FERT_DEFAULTS[crop]||[]).map(r=>({...r}));
   renderFertRows();
 }
 
@@ -6549,7 +6606,7 @@ function renderFertRows() {
         </div>
         <div class="csp-edit-sep">×</div>
         <div class="csp-edit-field">
-          <label class="csp-edit-label">Rate / Ac (Rs)</label>
+          <label class="csp-edit-label">Rate / Ac (${esc(afmCurrencyLabel())})</label>
           <div class="csp-edit-input-wrap">
             <input type="number" inputmode="decimal" class="csp-num-input" value="${r.price}" min="0" step="1"
               oninput="fertRows[${i}].price=parseFloat(this.value)||0;calcFertTotal()">
@@ -6571,7 +6628,7 @@ function renderFertRows() {
   calcFertTotal();
 }
 
-function addFertRow() { fertRows.push({stage:'New Stage',fert:'Local product',qty:'',price:afmHasSouthPunjabPricing()?5500:0}); renderFertRows(); }
+function addFertRow() { fertRows.push({stage:'Record crop stage',fert:'Input to price',qty:'',price:0}); renderFertRows(); }
 
 function calcFertTotal() {
   const costPerAc = fertRows.reduce((s,r)=>s+(r.price||0),0);
@@ -6595,10 +6652,14 @@ function calcFertTotal() {
 function saveFertPlan() {
   const fields = Object.keys(fertSelFields);
   if(!fields.length) { toast('⚠️ Select at least one field'); return; }
-  const fieldNames = fields.map(fid=>S.fields.find(f=>f.id===fid)?.name||fid);
-  const plan = {id:uid(), crop:document.getElementById('fert-crop').value, fields:fieldNames, soil:document.getElementById('fert-soil').value, rows:[...fertRows], date:todayStr()};
+  const plan = {id:uid(), crop:document.getElementById('fert-crop').value, fieldIds:fields, rows:[...fertRows], date:todayStr()};
   S.fertPlans.push(plan);
   save(); toast('✅ Fertilizer plan saved'); renderSavedFertPlans();
+}
+
+function afmFertPlanFieldNames(plan) {
+  if(Array.isArray(plan?.fieldIds) && plan.fieldIds.length) return plan.fieldIds.map(id=>S.fields.find(f=>String(f.id)===String(id))?.name).filter(Boolean);
+  return Array.isArray(plan?.fields) ? plan.fields : [];
 }
 
 function renderSavedFertPlans() {
@@ -6606,7 +6667,7 @@ function renderSavedFertPlans() {
   if(!el||!(S.fertPlans||[]).length) { if(el) el.innerHTML=''; return; }
   el.innerHTML = '<div class="st" style="padding:10px 12px 4px">Saved Plans</div>'
     +S.fertPlans.slice().reverse().map(p=>`<div class="card-sm" style="margin:0 12px 5px;display:flex;justify-content:space-between;align-items:center">
-      <div><div style="font-size:13px;font-weight:600">${esc(p.crop)} — ${esc((p.fields||[]).join(', '))}</div><div style="font-size:11px;color:var(--g4)">${fmtDate(p.date)} · ${(p.rows||[]).length} stages · Total ${fmtRs((p.rows||[]).reduce((s,r)=>s+r.price,0))}/ac</div></div>
+      <div><div style="font-size:13px;font-weight:600">${esc(p.crop)} — ${esc(afmFertPlanFieldNames(p).join(', ')||'Field removed')}</div><div style="font-size:11px;color:var(--g4)">${fmtDate(p.date)} · ${(p.rows||[]).length} stages · Total ${fmtRs((p.rows||[]).reduce((s,r)=>s+r.price,0))}/ac</div></div>
       <button onclick="deleteFertPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:11px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
     </div>`).join('');
 }
@@ -6619,12 +6680,7 @@ function deleteFertPlan(id) {
 // ================================================================
 // IRRIGATION PLAN
 // ================================================================
-const IRR_DEFAULTS = {
-  'Mung Bean': [{day:0,action:'Pre-sowing irrigation'},{day:7,action:'1st irrigation (germination)'},{day:20,action:'2nd irrigation (vegetative)'},{day:35,action:'3rd irrigation (flowering)'},{day:50,action:'4th irrigation (pod filling)'}],
-  'Wheat':     [{day:0,action:'Pre-sowing irrigation'},{day:21,action:'1st irrigation (crown root)'},{day:45,action:'2nd irrigation (tillering)'},{day:65,action:'3rd irrigation (jointing)'},{day:85,action:'4th irrigation (flag leaf)'},{day:105,action:'5th irrigation (grain filling)'}],
-  'Cotton':    [{day:0,action:'Pre-sowing irrigation'},{day:15,action:'1st irrigation (emergence)'},{day:30,action:'2nd irrigation (vegetative)'},{day:50,action:'3rd irrigation (squaring)'},{day:70,action:'4th irrigation (flowering)'},{day:90,action:'5th irrigation (boll development)'},{day:110,action:'6th irrigation (maturity)'}],
-  'Rice':      [{day:0,action:'Flood for puddling'},{day:7,action:'Maintain 5cm water level'},{day:21,action:'Drainage for N application'},{day:28,action:'Re-flood (tillering)'},{day:60,action:'Maintain water — panicle init'},{day:90,action:'Drainage 10 days before harvest'}],
-};
+const IRR_DEFAULTS = {};
 let irrRows = [];
 let irrSelFields = {};
 
@@ -6632,14 +6688,14 @@ function _irrTotalAcres() {
   return S.fields.filter(f=>irrSelFields[f.id]).reduce((s,f)=>s+(parseFloat(f.acres)||0),0);
 }
 
-const IRR_RATE_PER_AC = 350; // default cost per irrigation per acre
+const IRR_RATE_PER_AC = 0; // enter the farm's actual cost or link a local price
 
 function renderIrrPage() {
   const cropOpts = S.crops.map(c=>`<option>${c.name}</option>`).join('');
   irrSelFields = {};
   document.getElementById('irr-page-content').innerHTML = `
     <div style="padding:0 12px 24px">
-      ${afmHasSouthPunjabPricing()?'':'<div class="card" style="border-left:4px solid #1570a6;font-size:12px;margin-bottom:10px">Local mode: built-in South Punjab irrigation dates and rates are paused. Create a schedule using local crop guidance and supplier costs.</div>'}
+      <div class="card" style="border-left:4px solid #1570a6;font-size:12px;margin-bottom:10px">Imported irrigation dates are reference windows for review, not instructions. Confirm crop stage and field moisture before scheduling. This page uses only a manually entered per-acre event cost; use the Season Planner for Market-linked feasibility.</div>
       <div style="background:var(--g1);border-radius:12px;padding:12px;margin-bottom:10px">
         <div class="frow" style="margin-bottom:0">
           <div class="fg"><label class="fl">Crop</label><select class="fsel" id="irr-crop" onchange="loadIrrDefaults()">${cropOpts}</select></div>
@@ -6665,7 +6721,7 @@ function renderIrrPage() {
         <div style="background:var(--gll);border-radius:12px;padding:14px;border:1.5px solid var(--gm)">
           <div style="font-size:11px;color:var(--gm);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Est. Total Cost</div>
           <div style="font-size:24px;font-weight:800;color:var(--gm)" id="irr-total-cost">—</div>
-          <div style="font-size:11px;color:var(--gm);margin-top:2px" id="irr-total-acres-lbl">@ ${esc(afmCurrencyLabel())} ${afmHasSouthPunjabPricing()?IRR_RATE_PER_AC:0}/ac/event</div>
+          <div style="font-size:11px;color:var(--gm);margin-top:2px" id="irr-total-acres-lbl">Manual rate: ${esc(afmCurrencyLabel())} ${IRR_RATE_PER_AC}/acre/event</div>
         </div>
       </div>
       <button class="btn-p" style="margin-top:12px;width:100%" onclick="saveIrrPlan()">💾 Save Irrigation Plan</button>
@@ -6688,9 +6744,8 @@ function toggleIrrField(el, fid) {
 }
 
 function loadIrrDefaults() {
-  if(!afmHasSouthPunjabPricing()) { irrRows = []; renderIrrSchedule(); return; }
   const crop = document.getElementById('irr-crop')?.value||'Mung Bean';
-  irrRows = (IRR_DEFAULTS[crop]||IRR_DEFAULTS['Mung Bean']).map(r=>({...r, ratePerAc: IRR_RATE_PER_AC}));
+  irrRows = (IRR_DEFAULTS[crop]||[]).map(r=>({...r, ratePerAc: IRR_RATE_PER_AC}));
   renderIrrSchedule();
 }
 
@@ -6723,7 +6778,7 @@ function renderIrrSchedule() {
           </div>
           <div class="csp-edit-sep">→</div>
           <div class="csp-edit-field">
-            <label class="csp-edit-label">Rate / Acre (Rs)</label>
+            <label class="csp-edit-label">Rate / Acre (${esc(afmCurrencyLabel())})</label>
             <div class="csp-edit-input-wrap">
               <input type="number" inputmode="decimal" class="csp-num-input" value="${rate}" min="0" step="10"
                 oninput="irrRows[${i}].ratePerAc=parseFloat(this.value)||0;renderIrrSchedule()">
@@ -6760,12 +6815,12 @@ function renderIrrSchedule() {
   const elAcLbl = document.getElementById('irr-total-acres-lbl');
   if(elCount) elCount.textContent = irrRows.length;
   if(elCost) elCost.textContent = ac > 0 ? fmtRs(totalCostAll) : '—';
-  if(elAcLbl) elAcLbl.textContent = ac > 0 ? `${ac.toFixed(2)} acres total` : `@ ${afmCurrencyLabel()} ${afmHasSouthPunjabPricing()?IRR_RATE_PER_AC:0}/ac/event`;
+  if(elAcLbl) elAcLbl.textContent = ac > 0 ? `${ac.toFixed(2)} acres total · manual rate` : `Manual rate: ${afmCurrencyLabel()} ${IRR_RATE_PER_AC}/acre/event`;
 }
 
 function addIrrRow() {
   const lastDay = irrRows.length ? Math.max(...irrRows.map(r=>r.day||0)) : 0;
-  irrRows.push({day:lastDay+15, action:'Irrigation', ratePerAc:afmHasSouthPunjabPricing()?IRR_RATE_PER_AC:0});
+  irrRows.push({day:lastDay+15, action:'Review field moisture', ratePerAc:IRR_RATE_PER_AC});
   renderIrrSchedule();
 }
 
@@ -6998,99 +7053,7 @@ function saveReminder() {
 // ================================================================
 
 // ---- Crop stage task templates ----
-const CROP_STAGE_TASKS = {
-  'Mung Bean': [
-    {daysFromSow:0,  stage:'Land Prep',    title:'Land preparation & levelling', cat:'Machinery', assignTo:'Partner'},
-    {daysFromSow:0,  stage:'Land Prep',    title:'Apply gypsum (saline fields)', cat:'Input',     assignTo:'Owner'},
-    {daysFromSow:1,  stage:'Sowing',       title:'Seed treatment & sowing',      cat:'Seed',      assignTo:'Both'},
-    {daysFromSow:3,  stage:'Sowing',       title:'Pre-emergence herbicide spray', cat:'Spray',    assignTo:'Both'},
-    {daysFromSow:7,  stage:'Germination',  title:'1st irrigation (germination)', cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:15, stage:'Vegetative',   title:'DAP fertilizer application',   cat:'Fertilizer',assignTo:'Both'},
-    {daysFromSow:20, stage:'Vegetative',   title:'2nd irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:22, stage:'Vegetative',   title:'Whitefly spray check',         cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:30, stage:'Flowering',    title:'3rd irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:32, stage:'Flowering',    title:'Urea top-dressing',            cat:'Fertilizer',assignTo:'Both'},
-    {daysFromSow:38, stage:'Flowering',    title:'Aphid/Pod borer spray',        cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:45, stage:'Pod Fill',     title:'4th irrigation (pod filling)', cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:55, stage:'Pod Fill',     title:'Final spray if needed',        cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:65, stage:'Harvest',      title:'Harvest — record yield/field', cat:'Harvest',   assignTo:'Both'},
-    {daysFromSow:66, stage:'Harvest',      title:'Threshing & bagging',          cat:'Labor',     assignTo:'Both'},
-    {daysFromSow:68, stage:'Sale',         title:'Transport to mandi / sale',    cat:'Sale',      assignTo:'Owner'},
-  ],
-  'Wheat': [
-    {daysFromSow:0,  stage:'Land Prep',    title:'Deep ploughing',               cat:'Machinery', assignTo:'Partner'},
-    {daysFromSow:1,  stage:'Land Prep',    title:'DAP at sowing',                cat:'Fertilizer',assignTo:'Both'},
-    {daysFromSow:2,  stage:'Sowing',       title:'Seed drill sowing',            cat:'Seed',      assignTo:'Both'},
-    {daysFromSow:21, stage:'Crown Root',   title:'1st irrigation (crown root)',  cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:30, stage:'Tillering',    title:'Urea top-dressing (tillering)',cat:'Fertilizer',assignTo:'Both'},
-    {daysFromSow:45, stage:'Tillering',    title:'2nd irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:47, stage:'Tillering',    title:'Aphid spray check',            cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:65, stage:'Jointing',     title:'3rd irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:67, stage:'Jointing',     title:'Yellow rust spray if present', cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:85, stage:'Flag Leaf',    title:'4th irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:105,stage:'Grain Fill',   title:'5th irrigation (grain fill)',  cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:120,stage:'Maturity',     title:'Stop irrigation — drying',     cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:130,stage:'Harvest',      title:'Combine/manual harvest',       cat:'Harvest',   assignTo:'Both'},
-    {daysFromSow:131,stage:'Harvest',      title:'Threshing & bagging',          cat:'Labor',     assignTo:'Both'},
-    {daysFromSow:133,stage:'Sale',         title:'Transport to mandi / sale',    cat:'Sale',      assignTo:'Owner'},
-  ],
-  'Cotton': [
-    {daysFromSow:0,  stage:'Land Prep',    title:'Deep ploughing + ridging',     cat:'Machinery', assignTo:'Partner'},
-    {daysFromSow:1,  stage:'Sowing',       title:'Seed sowing on ridges',        cat:'Seed',      assignTo:'Both'},
-    {daysFromSow:15, stage:'Emergence',    title:'1st irrigation (emergence)',   cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:20, stage:'Vegetative',   title:'Thinning & gap filling',       cat:'Labor',     assignTo:'Both'},
-    {daysFromSow:25, stage:'Vegetative',   title:'Thrips/jassid early spray',    cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:30, stage:'Vegetative',   title:'2nd irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:35, stage:'Vegetative',   title:'Urea + DAP top-dress',         cat:'Fertilizer',assignTo:'Both'},
-    {daysFromSow:45, stage:'Squaring',     title:'Whitefly spray',               cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:50, stage:'Squaring',     title:'3rd irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:65, stage:'Flowering',    title:'4th irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:70, stage:'Flowering',    title:'Pink bollworm spray',          cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:85, stage:'Boll Dev',     title:'5th irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:90, stage:'Boll Dev',     title:'Mealy bug / BPH check',        cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:110,stage:'Boll Dev',     title:'6th irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:150,stage:'Harvest',      title:'1st picking — record yield',   cat:'Harvest',   assignTo:'Both'},
-    {daysFromSow:165,stage:'Harvest',      title:'2nd picking & final sale',     cat:'Sale',      assignTo:'Owner'},
-  ],
-  'Rice': [
-    {daysFromSow:0,  stage:'Land Prep',    title:'Puddling & flood irrigation',  cat:'Machinery', assignTo:'Partner'},
-    {daysFromSow:1,  stage:'Nursery',      title:'Nursery sowing',               cat:'Seed',      assignTo:'Both'},
-    {daysFromSow:25, stage:'Transplant',   title:'Transplanting (hired labor)',  cat:'Labor',     assignTo:'Both'},
-    {daysFromSow:28, stage:'Tillering',    title:'Maintain 5cm water level',     cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:30, stage:'Tillering',    title:'DAP + Urea basal dose',        cat:'Fertilizer',assignTo:'Both'},
-    {daysFromSow:45, stage:'Tillering',    title:'Stem borer spray',             cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:55, stage:'Tillering',    title:'2nd Urea application',         cat:'Fertilizer',assignTo:'Both'},
-    {daysFromSow:65, stage:'Panicle',      title:'BPH spray check',              cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:80, stage:'Heading',      title:'Neck blast spray',             cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:90, stage:'Grain Fill',   title:'Drain field — pre-harvest',    cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:120,stage:'Harvest',      title:'Combine harvest',              cat:'Harvest',   assignTo:'Both'},
-    {daysFromSow:122,stage:'Sale',         title:'Dry, bag and sell',            cat:'Sale',      assignTo:'Owner'},
-  ],
-  'Sunflower': [
-    {daysFromSow:0,  stage:'Land Prep',    title:'Land preparation',             cat:'Machinery', assignTo:'Partner'},
-    {daysFromSow:1,  stage:'Sowing',       title:'Seed sowing',                  cat:'Seed',      assignTo:'Both'},
-    {daysFromSow:10, stage:'Germination',  title:'1st irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:20, stage:'Vegetative',   title:'DAP + Urea application',       cat:'Fertilizer',assignTo:'Both'},
-    {daysFromSow:30, stage:'Vegetative',   title:'2nd irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:35, stage:'Vegetative',   title:'Aphid spray',                  cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:50, stage:'Flowering',    title:'3rd irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:70, stage:'Head Form',    title:'4th irrigation + head moth',   cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:95, stage:'Harvest',      title:'Harvest & threshing',          cat:'Harvest',   assignTo:'Both'},
-    {daysFromSow:97, stage:'Sale',         title:'Sale to oil mill',             cat:'Sale',      assignTo:'Owner'},
-  ],
-  'Canola': [
-    {daysFromSow:0,  stage:'Land Prep',    title:'Land preparation',             cat:'Machinery', assignTo:'Partner'},
-    {daysFromSow:1,  stage:'Sowing',       title:'Seed drill sowing',            cat:'Seed',      assignTo:'Both'},
-    {daysFromSow:10, stage:'Germination',  title:'1st irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:20, stage:'Rosette',      title:'DAP top-dress',                cat:'Fertilizer',assignTo:'Both'},
-    {daysFromSow:25, stage:'Rosette',      title:'Aphid spray check',            cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:40, stage:'Bolting',      title:'2nd irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:55, stage:'Flowering',    title:'Alternaria spray',             cat:'Spray',     assignTo:'Both'},
-    {daysFromSow:70, stage:'Pod Fill',     title:'3rd irrigation',               cat:'Irrigation',assignTo:'Partner'},
-    {daysFromSow:115,stage:'Harvest',      title:'Harvest — swathing or direct', cat:'Harvest',   assignTo:'Both'},
-    {daysFromSow:118,stage:'Sale',         title:'Sale to oil mill',             cat:'Sale',      assignTo:'Owner'},
-  ],
-};
+const CROP_STAGE_TASKS = {};
 
 const TASK_CAT_BADGE = {
   Machinery:'background:#e8eaf6;color:#3949ab',
@@ -7174,7 +7137,7 @@ function renderTasksPage() {
 function computeTaskCost(t) {
   if(!t.cost) return 0;
   if(t.costType==='per_acre') {
-    const totalAcres = (t.fields||[]).reduce((s,fn)=>{const f=S.fields.find(x=>x.name===fn);return s+(f?f.acres:0);},0);
+    const totalAcres = afmFieldIdsFor(t).reduce((s,id)=>{const f=S.fields.find(x=>String(x.id)===String(id));return s+(Number(f?.acres)||0);},0);
     return Math.round(t.cost * (totalAcres||1));
   }
   if(t.costType==='per_day') return Math.round(t.cost * (t.days||1));
@@ -7358,7 +7321,8 @@ function openTaskModal(id) {
   const t=id?(S.tasks||[]).find(x=>x.id===id):null;
   const cycleOpts=S.cycles.map(c=>`<option value="${c.id}" ${t?.cycleId===c.id?'selected':''}>${c.emoji} ${c.crop} — ${c.fields.join('+')}</option>`).join('');
   const catOpts=Object.keys(TASK_CAT_BADGE).map(c=>`<option ${(t?.cat||'Labor')===c?'selected':''}>${c}</option>`).join('');
-  const fieldChecks=S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer"><input type="checkbox" class="tk-fchk" value="${esc(f.name)}" ${(t?.fields||[]).includes(f.name)?'checked':''} style="width:16px;height:16px;accent-color:var(--gm)"><span style="font-size:13px">${esc(f.name)} <span style="color:var(--g4);font-size:10px">${f.acres}ac</span></span></label>`).join('');
+  const taskFieldIds=new Set(afmFieldIdsFor(t||{}));
+  const fieldChecks=S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer"><input type="checkbox" class="tk-fchk" value="${esc(f.id)}" ${taskFieldIds.has(String(f.id))?'checked':''} style="width:16px;height:16px;accent-color:var(--gm)"><span style="font-size:13px">${esc(f.name)} <span style="color:var(--g4);font-size:10px">${f.acres}ac</span></span></label>`).join('');
   const bodyHTML =
     '<div class="fg"><label class="fl">Title</label><input class="fi" id="tk-title" value="'+(t?.title||'')+'" placeholder="e.g. Apply DAP fertilizer"></div>'
     +'<div class="frow"><div class="fg"><label class="fl">Category</label><select class="fsel" id="tk-cat">'+catOpts+'</select></div>'
@@ -7415,7 +7379,7 @@ function updateTaskCostPreview() {
   const rate=parseFloat(document.getElementById('tk-cost')?.value)||0;
   const days=parseInt(document.getElementById('tk-days')?.value)||1;
   const selFields=[...document.querySelectorAll('.tk-fchk:checked')].map(x=>x.value);
-  const totalAcres=selFields.reduce((s,fn)=>{const f=S.fields.find(x=>x.name===fn);return s+(f?f.acres:0);},0);
+  const totalAcres=selFields.reduce((s,id)=>{const f=S.fields.find(x=>String(x.id)===String(id));return s+(Number(f?.acres)||0);},0);
   let total=0;
   if(ctype==='flat') total=rate;
   else if(ctype==='per_acre') total=Math.round(rate*(totalAcres||1));
@@ -7428,12 +7392,14 @@ function updateTaskCostPreview() {
 function saveTaskModal() {
   const title=document.getElementById('tk-title').value.trim();
   if(!title){toast('⚠️ Enter task title');return;}
-  const fields=[...document.querySelectorAll('.tk-fchk:checked')].map(x=>x.value);
+  const fieldIds=[...document.querySelectorAll('.tk-fchk:checked')].map(x=>String(x.value));
+  const fields=fieldIds.map(id=>S.fields.find(f=>String(f.id)===id)?.name).filter(Boolean);
   const ctype=document.getElementById('tk-ctype').value;
   const task={
     id:_editTaskId||uid(),
     cycleId:document.getElementById('tk-cycle').value||null,
     crop:S.cycles.find(c=>c.id===document.getElementById('tk-cycle').value)?.crop||'',
+    fieldIds,
     fields,
     stage:document.getElementById('tk-stage').value.trim(),
     title,
@@ -7497,8 +7463,8 @@ function generateCycleTasks(cycleId) {
 // LIVE PROFITABILITY — from actual ledger data
 // ================================================================
 function getCycleProfitability(cycle) {
-  const fields = cycle.fields;
-  const totalAcres = fields.reduce((s,fn)=>{const f=getField(fn);return s+(f?f.acres:0);},0);
+  const fieldIds = afmFieldIdsFor(cycle);
+  const totalAcres = fieldIds.reduce((s,id)=>{const f=S.fields.find(x=>String(x.id)===String(id));return s+(Number(f?.acres)||0);},0);
 
   let harvestMnd = 0, soldMnd = 0, ownerHeldMnd = 0, partnerHeldMnd = 0, storedMnd = 0, openMnd = 0;
   const cycleActs = [];
@@ -7754,17 +7720,18 @@ function renderFieldPL() {
   if(!(S.fields||[]).length) { el.innerHTML='<div style="font-size:12px;color:var(--g4);padding:8px 0">No fields configured.</div>'; return; }
 
   const rows = S.fields.map(f => {
-    const acts = (S.activities||[]).filter(a => (a.fields||[]).includes(f.name) && afmIsMoneyActivity(a));
+      const acts = (S.activities||[]).filter(a => afmFieldIdsFor(a).includes(String(f.id)) && afmIsMoneyActivity(a));
     // Prorate costs for multi-field activities by this field's acre share
     let rev=0, exp=0;
     acts.forEach(a => {
-      const actAcres = (a.fields||[]).reduce((t,fn) => { const x=S.fields.find(x=>x.name===fn); return t+(x?x.acres:0); }, 0);
-      const share = actAcres>0 ? (f.acres||0)/actAcres : 1/((a.fields||[]).length||1);
-      if(a.type==='Sale') rev += a.amount*share;
-      else exp += a.amount*share;
+      const activityFieldIds=afmFieldIdsFor(a);
+      const actAcres = activityFieldIds.reduce((t,id) => { const x=S.fields.find(x=>String(x.id)===id); return t+(x?Number(x.acres)||0:0); }, 0);
+      const share = actAcres>0 ? (Number(f.acres)||0)/actAcres : 1/(activityFieldIds.length||1);
+      if(a.type==='Sale') rev += (Number(a.amount)||0)*share;
+      else exp += (Number(a.amount)||0)*share;
     });
     // Yield from harvest logs linked to this field
-    const hLogs = (S.harvestLogs||[]).filter(l => (l.fields||[]).includes(f.name));
+    const hLogs = (S.harvestLogs||[]).filter(l => afmFieldIdsFor(l).includes(String(f.id)));
     const yieldKg = hLogs.reduce((s,l) => s + harvestTotalKg(l), 0);
     const yieldMnd = Math.round(yieldKg/40*10)/10;
     const net = rev - exp;
@@ -7796,7 +7763,7 @@ function renderFieldPL() {
         <tbody>
           ${rows.map((r,i) => `
             <tr style="border-bottom:1px solid var(--g1);background:${i%2===0?'transparent':'var(--g0,#fafafa)'}">
-              <td style="padding:7px 8px;font-weight:700;color:var(--g7)">${esc(r.f.name)}<div style="font-size:9px;color:var(--g4);font-weight:400">${r.f.soil||''}</div></td>
+              <td style="padding:7px 8px;font-weight:700;color:var(--g7)">${esc(r.f.name)}<div style="font-size:9px;color:var(--g4);font-weight:400">${esc(afmFieldSoilLabel(r.f.soil))}${r.f.saline?' · Salinity recorded':''}</div></td>
               <td style="padding:7px 4px;text-align:right;color:var(--g4)">${r.acres}</td>
               <td style="padding:7px 4px;text-align:right;color:var(--gd);font-weight:600">${fmtRs(Math.round(r.rev))}</td>
               <td style="padding:7px 4px;text-align:right;color:var(--rd)">${fmtRs(Math.round(r.exp))}</td>
@@ -7842,11 +7809,11 @@ function renderSeasonYieldComparison() {
     const seasonLabel = seasonTag ? `${seasonTag} ${yr}` : yr;
 
     // Actual yield from harvestLogs linked to this cycle's fields (filter by cycle date range)
-    const cycleFields = c.fields || [];
+    const cycleFieldIds = afmFieldIdsFor(c);
     const startDate = c.start || '1900-01-01';
     const endDate   = c.harvest || todayStr();
     const hLogs = (S.harvestLogs||[]).filter(l =>
-      (l.fields||[]).some(fn => cycleFields.includes(fn)) &&
+      afmFieldIdsFor(l).some(id => cycleFieldIds.includes(id)) &&
       l.date >= startDate && l.date <= endDate
     );
     const actualYieldMnd = Math.round(hLogs.reduce((s,l) => s + harvestTotalKg(l)/40, 0)*10)/10;
@@ -8002,25 +7969,28 @@ function renderCycleAnalytics() {
   show('ca-field-card');
   const fieldEl = document.getElementById('ca-field-list');
   if(fieldEl) {
-    const rows = cycle.fields.map(fn=>{
-      const f = S.fields.find(x=>x.name===fn);
-      const acres = f ? f.acres : 0;
-      const fieldActs = S.activities.filter(a=>a.fields.includes(fn)&&activityBelongsToCycle(a, cycle));
+    const rows = afmFieldIdsFor(cycle).map(fieldId=>{
+      const f = S.fields.find(x=>String(x.id)===String(fieldId));
+      if(!f) return '';
+      const fn=f.name;
+      const acres = Number(f.acres)||0;
+      const fieldActs = S.activities.filter(a=>afmFieldIdsFor(a).includes(String(fieldId))&&activityBelongsToCycle(a, cycle));
+      const actAcres = a => afmFieldIdsFor(a).reduce((total,id)=>{const x=S.fields.find(field=>String(field.id)===String(id));return total+(Number(x?.acres)||0);},0);
       // Prorate costs by this field's share of the total acres covered by each activity
       // to avoid double-counting when an activity spans multiple fields
       const rev = fieldActs.filter(a=>a.type==='Sale'&&afmIsMoneyActivity(a)).reduce((s,a)=>{
-        const actTotalAcres = (a.fields||[]).reduce((t,fn2)=>{const f2=S.fields.find(x=>x.name===fn2);return t+(f2?f2.acres:0);},0);
-        const share = actTotalAcres>0 ? acres/actTotalAcres : 1/(a.fields||[]).length||1;
+        const ids=afmFieldIdsFor(a), actTotalAcres=actAcres(a);
+        const share = actTotalAcres>0 ? acres/actTotalAcres : 1/(ids.length||1);
         return s + a.amount*share;
       },0);
       const exp = fieldActs.filter(a=>afmIsMoneyActivity(a)&&a.type!=='Sale').reduce((s,a)=>{
-        const actTotalAcres = (a.fields||[]).reduce((t,fn2)=>{const f2=S.fields.find(x=>x.name===fn2);return t+(f2?f2.acres:0);},0);
-        const share = actTotalAcres>0 ? acres/actTotalAcres : 1/((a.fields||[]).length||1);
+        const ids=afmFieldIdsFor(a), actTotalAcres=actAcres(a);
+        const share = actTotalAcres>0 ? acres/actTotalAcres : 1/(ids.length||1);
         return s + a.amount*share;
       },0);
       const mnd = fieldActs.filter(a=>a.type==='Harvest'&&a.unit==='Maund').reduce((s,a)=>{
-        const actTotalAcres = (a.fields||[]).reduce((t,fn2)=>{const f2=S.fields.find(x=>x.name===fn2);return t+(f2?f2.acres:0);},0);
-        const share = actTotalAcres>0 ? acres/actTotalAcres : 1/((a.fields||[]).length||1);
+        const ids=afmFieldIdsFor(a), actTotalAcres=actAcres(a);
+        const share = actTotalAcres>0 ? acres/actTotalAcres : 1/(ids.length||1);
         return s + a.amount*share;
       },0);
       return `<div class="ca-field-row"><span style="font-weight:600;min-width:100px">${fn}</span><span style="color:var(--g4)">${acres}ac</span><span style="color:var(--gm)">${fmtRs(Math.round(rev))}</span><span style="color:var(--rd)">${fmtRs(Math.round(exp))}</span><span style="color:var(--bl)">${Math.round(mnd*10)/10} Mnd</span></div>`;
@@ -8174,7 +8144,7 @@ function openInventoryModal(id) {
       </div>
     </div>
     <div class="fg"><label class="fl">Who paid for this purchase</label><select class="fsel" id="iv-paidby">${[['owner','You'],['partner','Partner'],['split','Split']].map(([v,l])=>`<option value="${v}" ${(item?.paidBy||'owner')===v?'selected':''}>${l}</option>`).join('')}</select><div style="font-size:10px;color:var(--g4);margin-top:3px">Cost is charged to the crop when you use this stock in an activity, and uses this payer.</div></div>
-    <div class="fg"><label class="fl">Supplier / Shop</label><input class="fi" id="iv-supplier" list="iv-supplier-dl" onfocus="khFillPartyDatalist('iv-supplier-dl')" value="${item?.supplier||''}" placeholder="e.g. Ahmed Agri Store, Taunsa"><datalist id="iv-supplier-dl"></datalist></div>
+    <div class="fg"><label class="fl">Supplier / Shop</label><input class="fi" id="iv-supplier" list="iv-supplier-dl" onfocus="khFillPartyDatalist('iv-supplier-dl')" value="${item?.supplier||''}" placeholder="e.g. local supplier or cooperative"><datalist id="iv-supplier-dl"></datalist></div>
     ${!id && typeof khPurchaseBlockHtml === 'function' ? khPurchaseBlockHtml('iv') : ''}
     <div class="fg"><label class="fl">Notes</label><input class="fi" id="iv-notes" value="${item?.notes||''}" placeholder="Application rate, storage notes..."></div>
     <button class="btn-p mt8" onclick="saveInventoryItem()">💾 ${id?'Update':'Save'} Item</button>
@@ -8842,13 +8812,7 @@ function installApp() {
 // WX_URL is now dynamic — built at fetch time from FARM_SETTINGS
 function getWxURL() {
   if (typeof FARM_SETTINGS !== 'undefined') return FARM_SETTINGS.buildWeatherURL();
-  // Fallback: no-op default coordinates if settings module not loaded
-  return `https://api.open-meteo.com/v1/forecast?latitude=30.7&longitude=70.65` +
-    `&current=temperature_2m,relative_humidity_2m,apparent_temperature,` +
-    `precipitation,weather_code,wind_speed_10m,wind_direction_10m,uv_index` +
-    `&daily=weather_code,temperature_2m_max,temperature_2m_min,` +
-    `precipitation_sum,wind_speed_10m_max,uv_index_max,precipitation_probability_max` +
-    `&timezone=auto&forecast_days=7`;
+  return '';
 }
 
 function wxDecode(code) {
@@ -8882,14 +8846,16 @@ async function fetchWeather(forceRefresh) {
   if(body)    body.style.display    = 'none';
   if(errEl)   errEl.style.display   = 'none';
   try {
-    const res  = await fetch(getWxURL());
+    const weatherUrl=getWxURL();
+    if(!weatherUrl) throw new Error('Add valid farm coordinates in System Settings to load local weather.');
+    const res  = await fetch(weatherUrl);
     if(!res.ok) throw new Error('HTTP '+res.status);
     const data = await res.json();
     _wxCache = data; _wxCacheTime = now;
     renderWeatherUI(data);
   } catch(e) {
     if(loading) loading.style.display = 'none';
-    if(errEl)   errEl.style.display   = '';
+    if(errEl) { errEl.style.display = ''; errEl.textContent = e.message || 'Weather is unavailable. Check the farm location and internet connection.'; }
     if(_wxCache) { renderWeatherUI(_wxCache); toast('⚠️ Using cached weather — internet may be offline'); }
   }
 }
@@ -8958,26 +8924,20 @@ function renderWeatherUI(data) {
 }
 
 function wxFarmAdvisory(c, d) {
-  const temp=c.temperature_2m,humid=c.relative_humidity_2m,wind=c.wind_speed_10m,rain=c.precipitation;
-  const rain7d=d?d.precipitation_sum.reduce((s,v)=>s+v,0):0;
-  const rainNext3=d?d.precipitation_sum.slice(0,3).reduce((s,v)=>s+v,0):0;
-  const sprayOk=humid<70&&wind<20&&rain===0&&temp<40;
-  const irrigNow=rainNext3<5&&temp>32;
-  const heatStress=temp>=40;
-  const rainComing=rainNext3>10;
-  if(heatStress) return {bg:'var(--rl)',col:'var(--rd)',border:'#f8bbd0',title:'🔥 Heat Stress Alert — '+Math.round(temp)+'°C',body:`Extreme heat. Avoid all field operations between 10am–4pm. Increase irrigation frequency. Do not spray — chemical burn risk high. Water crops early morning (5–7am) and evening (6–8pm).`,dashLine:'🔥 Heat stress — no spray'};
-  if(rainComing) return {bg:'var(--bll)',col:'var(--bl)',border:'#90caf9',title:'🌧️ Rain Expected — Hold Spray Operations',body:`${Math.round(rainNext3)}mm rain forecast in next 3 days. Do not spray. Delay fertilizer broadcast until after rain. Check drainage on low/saline fields. Post-rain is good time for urea top-dressing once soil drains.`,dashLine:'🌧️ Rain coming — hold spray'};
-  if(sprayOk) return {bg:'var(--gp)',col:'var(--gm)',border:'var(--gl)',title:'✅ Good Spray Window',body:`Humidity ${humid}% · Wind ${Math.round(wind)} km/h · No rain. Ideal conditions for pesticide application. Spray window: 6–9am or after 5pm. Avoid midday application.${rain7d<5?' No rain in 7 days — check soil moisture.':''}`,dashLine:'✅ Good spray window'};
-  if(irrigNow) return {bg:'var(--al)',col:'#856404',border:'#fde68a',title:'💧 Irrigation Recommended',body:`${Math.round(temp)}°C with no significant rain in next 3 days. Prioritise irrigation on saline and clay fields. Irrigate in early morning. Tubewell runtime: 3–4 hours per acre for clay soil.`,dashLine:'💧 Irrigate — dry spell'};
-  return {bg:'var(--g1)',col:'var(--g7)',border:'var(--g2)',title:'🌤️ Moderate Conditions',body:`${Math.round(temp)}°C · Humidity ${humid}% · Wind ${Math.round(wind)} km/h. Acceptable for most field operations. Monitor crops for pest activity.`,dashLine:'🌤️ Moderate — check fields'};
+  const temp=Number(c?.temperature_2m), humid=Number(c?.relative_humidity_2m), wind=Number(c?.wind_speed_10m);
+  const rainNext3=d?.precipitation_sum ? d.precipitation_sum.slice(0,3).reduce((s,v)=>s+(Number(v)||0),0) : 0;
+  const weather=`${Number.isFinite(temp)?Math.round(temp):'—'}°C · humidity ${Number.isFinite(humid)?Math.round(humid):'—'}% · wind ${Number.isFinite(wind)?Math.round(wind):'—'} km/h`;
+  if(temp >= 40) return {bg:'var(--rl)',col:'var(--rd)',border:'#f8bbd0',title:'High air temperature',body:`${weather}. Check crop stage and measured root-zone moisture before changing irrigation. Heat guidance depends on crop and growth stage; this forecast alone does not set an irrigation or spray action.`,dashLine:'High air temperature — check crop and field'};
+  if(rainNext3 >= 10) return {bg:'var(--bll)',col:'var(--bl)',border:'#90caf9',title:'Rain in the forecast',body:`About ${Math.round(rainNext3)} mm is forecast over the next three days. Check drainage and field conditions. For any planned treatment, follow its product label and rainfast interval; this is not a blanket spray or fertilizer instruction.`,dashLine:'Rain forecast — check field conditions'};
+  if(wind >= 20) return {bg:'var(--al)',col:'#856404',border:'#fde68a',title:'Wind caution',body:`${weather}. Wind can increase spray drift. Check the product label, local rules and actual conditions before any application.`,dashLine:'Wind caution — check label and conditions'};
+  return {bg:'var(--g1)',col:'var(--g7)',border:'var(--g2)',title:'Weather snapshot',body:`${weather}. Use crop stage, field observations and current local guidance to decide on field work. Weather alone does not trigger irrigation, fertilizer or pesticide application.`,dashLine:'Weather snapshot — review fields'};
 }
 
 function wxDayBadge(d, i) {
   const rain=d.precipitation_sum[i],prob=d.precipitation_probability_max[i],tmax=d.temperature_2m_max[i];
-  if(tmax>=40) return {label:'🔥 Heat',style:'background:var(--rl);color:var(--rd)'};
-  if(rain>5||prob>60) return {label:'🌧️ Rain',style:'background:var(--bll);color:var(--bl)'};
-  if(rain>0||prob>30) return {label:'💧 Irrigate',style:'background:var(--al);color:#856404'};
-  return {label:'✅ Spray',style:'background:var(--gp);color:var(--gm)'};
+  if(tmax>=40) return {label:'🔥 High temp',style:'background:var(--rl);color:var(--rd)'};
+  if(rain>0||prob>30) return {label:'🌧️ Rain forecast',style:'background:var(--bll);color:var(--bl)'};
+  return {label:'Review field',style:'background:var(--g1);color:var(--g7)'};
 }
 
 // ================================================================
@@ -9055,1146 +9015,40 @@ document.addEventListener('DOMContentLoaded', async () => {
   rebuildFieldChips();
   fetchWeather(false);
 });
-const PEST_CALENDAR = {
-
-  // ============================================================
-  // MUNG BEAN — Kharif (Apr–Jul sow, Jul–Aug harvest)
-  // ============================================================
-  'Mung Bean': [
-    {
-      pest:'Whitefly + MYMV Vector', type:'insect',
-      stageDays:[10,70], stage:'Vegetative → Pod Fill',
-      weatherTrigger: c => c.temp > 32 && c.humid < 60,
-      weatherNote: 'Hot dry — T>32°C with humidity <60%. Classic South Punjab May–June dry spell. Also vectors Mung Yellow Mosaic Virus (MYMV).',
-      seasonal:'Peak May–July. Primary Kharif threat. Epidemic years correlate with prolonged dry spells before monsoon.',
-      symptom:'Yellowing leaves, sticky honeydew on undersides, black sooty mould, MYMV mosaic pattern (bright yellow patches) on young leaves.',
-      action:'Spiromesifen 22.9SC 250ml/ac OR Acetamiprid 20SP 100g/ac OR Imidacloprid 200SL 200ml/ac. Rotate MoA every spray. Spray 6–9am only. Repeat every 10 days.',
-      threshold:'3+ adults per leaf OR any MYMV symptoms on >5% plants.',
-      costAc:850,
-    },
-    {
-      pest:'Thrips', type:'insect',
-      stageDays:[5,35], stage:'Seedling → Early Vegetative',
-      weatherTrigger: c => c.temp > 30 && c.humid < 55 && c.wind < 15,
-      weatherNote: 'Hot still dry air. Risk peaks above 35°C with calm wind and low humidity.',
-      seasonal:'April–June. Worse in drought years and sandy-edged fields.',
-      symptom:'Silvery-white streaks on leaf surface, curled distorted young leaves, scarred pods.',
-      action:'Spinosad 45SC 100ml/ac OR Fipronil 5SC 400ml/ac. Do not tank-mix with fungicide. Apply at 10–15 days after emergence.',
-      threshold:'10+ thrips per leaf tip OR visible leaf curl on >15% plants.',
-      costAc:1500,
-    },
-    {
-      pest:'Aphids', type:'insect',
-      stageDays:[15,60], stage:'Vegetative → Flowering',
-      weatherTrigger: c => c.temp > 26 && c.humid < 65,
-      weatherNote: 'Warm-dry. Build rapidly in late April–May dry spells. Crash after monsoon.',
-      seasonal:'April–June. Heavy infestations in dry years. Also virus vectors.',
-      symptom:'Dense green/black colonies on growing tips, curled leaves, honeydew deposits, ants attending.',
-      action:'Lambda-cyhalothrin 2.5EC 150ml/ac OR Dimethoate 40EC 400ml/ac OR Pirimicarb 50WG 100g/ac (aphid-specific, spares beneficials).',
-      threshold:'20+ aphids per plant OR 10% leaf curl.',
-      costAc:600,
-    },
-    {
-      pest:'Pod Borer (Helicoverpa)', type:'insect',
-      stageDays:[40,75], stage:'Flowering → Pod Fill',
-      weatherTrigger: c => c.humid > 58 && c.temp > 27,
-      weatherNote: 'Warm humid nights increase moth flight and egg-laying on flowers.',
-      seasonal:'June–July at monsoon onset. Most damaging at pod set.',
-      symptom:'Holes bored into pods, frass at entry points, shrivelled seeds, half-eaten seeds inside.',
-      action:'Emamectin Benzoate 19EC 150ml/ac OR Chlorantraniliprole 18.5SC 100ml/ac OR Chlorpyrifos 40EC 1L/ac. Spray at first pod set and again after 10 days.',
-      threshold:'5% pod damage OR 1 larva per 5 plants.',
-      costAc:700,
-    },
-    {
-      pest:'Spodoptera (Army Worm)', type:'insect',
-      stageDays:[15,55], stage:'Vegetative',
-      weatherTrigger: c => c.temp > 28 && c.humid > 55 && c.rain7 > 5,
-      weatherNote: 'Warm humid post-rain. Moths migrate and lay on young leaves after rain events.',
-      seasonal:'July–August with monsoon. Sporadic but can strip fields within 2–3 days.',
-      symptom:'Ragged leaf feeding, skeletonised leaves, larvae feeding in groups at night, soil hiding during day.',
-      action:'Chlorpyrifos 40EC 1L/ac OR Lambda-cyhalothrin 2.5EC 200ml/ac. Spray late evening when larvae active.',
-      threshold:'2+ egg masses per 10 plants OR skeletonising on >10% plants.',
-      costAc:650,
-    },
-    {
-      pest:'Cercospora Leaf Spot', type:'fungal',
-      stageDays:[25,75], stage:'Vegetative → Maturity',
-      weatherTrigger: c => c.humid > 70 || c.rain7 > 12,
-      weatherNote: 'Humidity >70% for 3+ consecutive days. Spore germination needs free moisture.',
-      seasonal:'July–August post-monsoon. Risk rises sharply with each rain event.',
-      symptom:'Circular brown spots 1–10mm with grey-white centres and reddish-brown border. Premature yellowing and defoliation.',
-      action:'Mancozeb 80WP 500g/ac OR Carbendazim 50WP 300g/ac OR Tebuconazole 25WG 200g/ac. Preventive at first symptom. Repeat every 10–12 days.',
-      threshold:'5+ spots per leaf on 10% of crop.',
-      costAc:400,
-    },
-    {
-      pest:'Powdery Mildew', type:'fungal',
-      stageDays:[30,75], stage:'Flowering → Pod Fill',
-      weatherTrigger: c => c.temp > 22 && c.temp < 32 && c.humid > 60 && c.humid < 80,
-      weatherNote: 'Moderate warm with moderate humidity. Worse in dry warm conditions with morning dew — does NOT need rain.',
-      seasonal:'May–June and again Sept. Mild temperatures without heavy rain.',
-      symptom:'White powdery coating on upper leaf surface. Leaves distort and yellow. Severe cases cause pod shrivelling.',
-      action:'Sulfur 80WP 500g/ac (do not spray if T>35°C — phytotoxic) OR Hexaconazole 5SC 400ml/ac OR Trifloxystrobin 25WG 100g/ac.',
-      threshold:'10% leaf area affected on first plants observed.',
-      costAc:350,
-    },
-    {
-      pest:'Mung Yellow Mosaic Virus (MYMV)', type:'viral',
-      stageDays:[10,60], stage:'Seedling → Vegetative',
-      weatherTrigger: c => c.temp > 30 && c.humid < 65,
-      weatherNote: 'Transmitted by whitefly — hot dry conditions favouring whitefly = MYMV risk. No cure once infected.',
-      seasonal:'May–July. Destroying epidemics in high whitefly years.',
-      symptom:'Bright yellow mosaic patches on young leaves. Stunted plants. Pods few, small, distorted.',
-      action:'NO CURE — control whitefly vector strictly. Rogue and remove infected plants immediately. Plant resistant varieties (NM-2021, Ramzan). Avoid late sowing.',
-      threshold:'First infected plant = rogue immediately. >5% infection = economic loss unavoidable.',
-      costAc:0,
-    },
-    {
-      pest:'Root Rot (Rhizoctonia)', type:'fungal',
-      stageDays:[0,20], stage:'Germination → Seedling',
-      weatherTrigger: c => c.temp > 30 && c.rain7 > 15,
-      weatherNote: 'Waterlogged warm soil after heavy rain. Clay soils at highest risk — Taunsa clay fields prone.',
-      seasonal:'July–August monsoon. Heavy clay fields with poor drainage.',
-      symptom:'Damping off, brown-black rot at stem base, wilting seedlings, reddish lesions on roots.',
-      action:'Seed treatment: Thiram 75WP 2.5g/kg + Carbendazim 50WP 1g/kg. Soil drench: Copper oxychloride 50WP 500g/ac. Improve drainage urgently.',
-      threshold:'Preventive — treat seed. Any damping off = drainage intervention.',
-      costAc:300,
-    },
-    {
-      pest:'Termite', type:'insect',
-      stageDays:[0,25], stage:'Pre-sowing → Seedling',
-      weatherTrigger: c => c.temp > 28 && c.rain7 < 5,
-      weatherNote: 'Dry warm soil. Highest risk in clay fields with previous crop stubble left in ground.',
-      seasonal:'Perennial. Peak at sowing in April–May dry period.',
-      symptom:'Missing plants, hollow stems, roots completely consumed, brittle dead seedlings.',
-      action:'Chlorpyrifos 40EC 2L/ac soil drench at sowing OR Fipronil 5SC 500ml/ac in irrigation water at sowing.',
-      threshold:'Preventive application mandatory on affected fields.',
-      costAc:900,
-    },
-  ],
-
-  // ============================================================
-  // WHEAT — Rabi (Oct–Nov sow, Mar–Apr harvest)
-  // ============================================================
-  'Wheat': [
-    {
-      pest:'Yellow Rust (Stripe Rust)', type:'fungal',
-      stageDays:[50,110], stage:'Jointing → Heading',
-      weatherTrigger: c => c.temp < 20 && c.humid > 72,
-      weatherNote: 'Cool (<20°C) and humid (>72%). Rapid spread in foggy mornings. Most dangerous disease of wheat in Pakistan.',
-      seasonal:'Feb–March South Punjab. New races overcome resistance annually. Can spread 100km in days.',
-      symptom:'Bright yellow-orange pustule stripes along leaf length. Rapid yellowing. Leaves die prematurely.',
-      action:'Propiconazole 25EC 200ml/ac OR Tebuconazole 25WG 200g/ac OR Azoxystrobin 23SC 200ml/ac. Apply at FIRST stripe. Repeat after 14 days.',
-      threshold:'1% leaf area affected — act immediately. Do not wait for 5%.',
-      costAc:950,
-    },
-    {
-      pest:'Brown Rust (Leaf Rust)', type:'fungal',
-      stageDays:[60,110], stage:'Jointing → Grain Fill',
-      weatherTrigger: c => c.temp > 15 && c.temp < 25 && c.humid > 65,
-      weatherNote: 'Mild-warm 15–25°C with moderate humidity. More tolerant of warmth than yellow rust.',
-      seasonal:'March–April. Usually follows yellow rust season. Flag leaf infection most damaging.',
-      symptom:'Round orange-brown pustules on upper leaf surface, scattered not striped. Black teliospores late season.',
-      action:'Propiconazole 25EC 200ml/ac OR Tebuconazole 25WG 200g/ac. Prioritise flag leaf protection.',
-      threshold:'5% flag leaf area affected.',
-      costAc:900,
-    },
-    {
-      pest:'Powdery Mildew (Wheat)', type:'fungal',
-      stageDays:[30,80], stage:'Tillering → Jointing',
-      weatherTrigger: c => c.temp > 10 && c.temp < 22 && c.humid > 65,
-      weatherNote: 'Cool-mild with moderate humidity. Worse in dense canopy, high nitrogen fields.',
-      seasonal:'January–March. Self-limiting at temperatures >25°C.',
-      symptom:'White powdery fungal growth on upper leaf surface. Leaves yellow beneath. Stunted spikes.',
-      action:'Triadimefon 25WP 200g/ac OR Propiconazole 25EC 150ml/ac. Reduce nitrogen if canopy too dense.',
-      threshold:'10% tiller infection or visible on flag leaf.',
-      costAc:700,
-    },
-    {
-      pest:'Karnal Bunt', type:'fungal',
-      stageDays:[75,95], stage:'Heading → Grain Fill',
-      weatherTrigger: c => c.temp > 18 && c.temp < 25 && c.humid > 75 && c.rain7 > 5,
-      weatherNote: 'Cool-mild with rain at heading. Very specific window — spores infect flowers.',
-      seasonal:'March. Quarantine-significant — affects export. Worse in cool wet March years.',
-      symptom:'Partial grain replacement with black smut mass — fishy smell. 1–3 grains per ear partially bunted.',
-      action:'Seed treatment: Thiram 75WP 2.5g/kg OR Carboxin+Thiram 75WP 2.5g/kg. Preventive heading spray: Propiconazole 25EC 200ml/ac at ear emergence.',
-      threshold:'Any bunted grain — quarantine issue.',
-      costAc:500,
-    },
-    {
-      pest:'Aphids (Wheat)', type:'insect',
-      stageDays:[30,100], stage:'Tillering → Grain Fill',
-      weatherTrigger: c => c.temp > 13 && c.temp < 28 && c.humid < 72,
-      weatherNote: 'Cool-mild dry. Populations build from Feb warming. Transmit Barley Yellow Dwarf Virus (BYDV).',
-      seasonal:'February–April South Punjab.',
-      symptom:'Green/black colonies on flag leaf, stem, and ear. Sticky honeydew. Shrivelled grain.',
-      action:'Imidacloprid 200SL 150ml/ac OR Acetamiprid 20SP 100g/ac OR Dimethoate 40EC 400ml/ac.',
-      threshold:'10+ aphids per tiller OR visible colony on 20% tillers.',
-      costAc:600,
-    },
-    {
-      pest:'Hessian Fly', type:'insect',
-      stageDays:[10,60], stage:'Seedling → Tillering',
-      weatherTrigger: c => c.temp > 10 && c.temp < 20 && c.humid > 60,
-      weatherNote: 'Cool mild at sowing. Adults active in Oct–Nov.',
-      seasonal:'October–December at sowing. Early sown wheat most vulnerable.',
-      symptom:'Stunted tillers, purple discolouration at base, no heading from affected tillers. Puparia at stem base.',
-      action:'Avoid early sowing before Oct 25. Seed treatment: Imidacloprid 70WS 7ml/kg. Delayed sowing is best control.',
-      threshold:'1+ larva per stem on >10% tillers.',
-      costAc:700,
-    },
-    {
-      pest:'Termite', type:'insect',
-      stageDays:[0,20], stage:'Pre-sowing → Germination',
-      weatherTrigger: c => c.temp > 22 && c.rain7 < 5,
-      weatherNote: 'Dry warm soil at sowing time. Stubble-rich fields highest risk.',
-      seasonal:'October–November. Perennial in South Punjab sandy-clay soils.',
-      symptom:'Missing plants, hollow stems, roots entirely consumed, brittle dead tillers.',
-      action:'Chlorpyrifos 40EC 2L/ac soil drench at sowing OR Imidacloprid 70WS seed treatment 7ml/kg seed.',
-      threshold:'Preventive — mandatory on fields with history.',
-      costAc:1200,
-    },
-    {
-      pest:'Loose Smut', type:'fungal',
-      stageDays:[0,5], stage:'Seed treatment window',
-      weatherTrigger: c => c.humid > 60,
-      weatherNote: 'Seed-borne primary infection.',
-      seasonal:'Seed-borne. Visible at heading when ear emerges as black spore mass.',
-      symptom:'Entire ear replaced by black-brown spore mass at heading.',
-      action:'Seed treatment: Carboxin 37.5% + Thiram 37.5% (Vitavax Power) 2.5g/kg seed. Apply 24hr before sowing.',
-      threshold:'Preventive seed treatment mandatory every season.',
-      costAc:400,
-    },
-    {
-      pest:'Root Rot / Crown Rot', type:'fungal',
-      stageDays:[0,40], stage:'Germination → Tillering',
-      weatherTrigger: c => c.temp > 20 && c.rain7 > 10,
-      weatherNote: 'Wet soil at germination. Waterlogging even briefly causes severe stand loss.',
-      seasonal:'November–December after unseasonable rain. Clay fields waterlogged >24hrs.',
-      symptom:'Brown-black discolouration at crown. Seedling death. Yellow tillers pulling out easily.',
-      action:'Improve drainage first. Seed treatment: Metalaxyl 35WS 2g/kg seed for pythium root rot.',
-      threshold:'Any visible crown rot or >5% seedling death.',
-      costAc:350,
-    },
-    {
-      pest:'Wheat Stem Sawfly', type:'insect',
-      stageDays:[40,90], stage:'Jointing → Heading',
-      weatherTrigger: c => c.temp > 18 && c.temp < 30 && c.humid < 70,
-      weatherNote: 'Mild dry conditions. Adults active in March–April at jointing.',
-      seasonal:'March–April. Larvae cut stem internally — lodging and white ear at harvest.',
-      symptom:'Stem lodging at harvest, white ears, sawdust-like frass inside hollow stem.',
-      action:'No effective chemical once larvae inside. Solid-stemmed wheat varieties. Early harvest before lodging.',
-      threshold:'Monitoring only — cultural control primary.',
-      costAc:0,
-    },
-  ],
-
-  // ============================================================
-  // COTTON — Kharif (Apr–May sow, Sep–Nov harvest)
-  // ============================================================
-  'Cotton': [
-    {
-      pest:'Whitefly + Cotton Leaf Curl Virus', type:'insect',
-      stageDays:[20,150], stage:'Vegetative → Boll Dev',
-      weatherTrigger: c => c.temp > 33 && c.humid < 55,
-      weatherNote: 'Hot dry — T>35°C and humidity <50% = outbreak risk. Classic South Punjab cotton conditions.',
-      seasonal:'June–September. Primary pest. Vectors CLCuV — no cure for infected plants.',
-      symptom:'Yellowing, CLCuV leaf curl and thickening, sooty mould, sticky lint. Adults under leaves.',
-      action:'Spiromesifen 22.9SC 250ml/ac OR Buprofezin 25WP 400g/ac OR Pyriproxyfen 10EC 400ml/ac. Rotate MoA every spray. NEVER repeat neonicotinoids — resistance confirmed.',
-      threshold:'2+ adults per leaf (upper surface). Scout twice weekly.',
-      costAc:1200,
-    },
-    {
-      pest:'Jassid (Leafhopper)', type:'insect',
-      stageDays:[10,90], stage:'Seedling → Squaring',
-      weatherTrigger: c => c.temp > 30 && c.wind < 12,
-      weatherNote: 'Hot calm conditions. Worse in sheltered areas. Nymph stage most damaging.',
-      seasonal:'May–August. Early severe infestation stunts plant permanently.',
-      symptom:'Leaf margin yellowing progressing inward (hopper burn). Leaf curl upward. Stippling on upper surface.',
-      action:'Acetamiprid 20SP 100g/ac OR Flonicamid 50WG 80g/ac OR Sulfoxaflor 24SC 80ml/ac. Early morning application.',
-      threshold:'1 nymph per leaf (lower surface). Do not wait for adults.',
-      costAc:750,
-    },
-    {
-      pest:'Thrips', type:'insect',
-      stageDays:[5,45], stage:'Seedling → Early Squaring',
-      weatherTrigger: c => c.temp > 32 && c.humid < 50,
-      weatherNote: 'Very hot dry conditions at seedling stage. Wind carries adults from weeds to crop.',
-      seasonal:'May–June. Can cause 20–30% stand loss if severe at seedling.',
-      symptom:'Silvery-white scarring on leaves, distorted/cupped young leaves, flower drop, scarred bolls.',
-      action:'Spinosad 45SC 100ml/ac OR Fipronil 5SC 400ml/ac OR Abamectin 1.8EC 400ml/ac. Apply within 10 days of emergence.',
-      threshold:'10+ thrips per leaf at seedling. 5+ thrips per flower at squaring.',
-      costAc:1500,
-    },
-    {
-      pest:'Mealy Bug', type:'insect',
-      stageDays:[45,140], stage:'Late Vegetative → Boll',
-      weatherTrigger: c => c.temp > 30 && c.humid < 60,
-      weatherNote: 'Hot dry June–July. Ant symbiosis accelerates spread through field rapidly.',
-      seasonal:'June–August. Can devastate entire field if ants active. Spreads field to field.',
-      symptom:'White waxy cottony masses on stems, leaves, growing tips. Yellowing, wilting. Ant trails on plants.',
-      action:'Buprofezin 25WP 400g/ac + Chlorpyrifos 40EC 500ml/ac. Destroy ant colonies with soil drench. Remove and burn severely infested plants.',
-      threshold:'1 colony per 10 plants — act immediately.',
-      costAc:900,
-    },
-    {
-      pest:'Pink Bollworm', type:'insect',
-      stageDays:[55,160], stage:'Boll Development → Maturity',
-      weatherTrigger: c => c.humid > 58 && c.temp > 27,
-      weatherNote: 'Warm humid nights increase moth flight. Night T>28°C accelerates larval development.',
-      seasonal:'August–October. Major economic pest. Bt trait offers partial protection only.',
-      symptom:'Rosette flowers (petals fused, sterile), internal boll damage with frass, seeds webbed together.',
-      action:'Emamectin Benzoate 19EC 150ml/ac OR Chlorantraniliprole 18.5SC 100ml/ac. Pheromone traps 1/ac for monitoring.',
-      threshold:'5% rosette flowers OR 1 larva per 5 bolls OR 5+ moths/trap/week.',
-      costAc:1100,
-    },
-    {
-      pest:'American Bollworm (Helicoverpa)', type:'insect',
-      stageDays:[40,130], stage:'Squaring → Boll',
-      weatherTrigger: c => c.temp > 28 && c.humid > 55,
-      weatherNote: 'Warm humid nights promote adult emergence. Two generations in Kharif.',
-      seasonal:'July–September. First generation on squares, second on bolls.',
-      symptom:'Entry holes in squares and bolls with frass, feeding on seed inside boll, striped caterpillars.',
-      action:'Emamectin Benzoate 19EC 150ml/ac OR Indoxacarb 15.8SC 200ml/ac. Bt cotton provides significant reduction.',
-      threshold:'5% square damage OR 5+ larvae per 100 plants.',
-      costAc:1000,
-    },
-    {
-      pest:'Spotted Bollworm (Earias)', type:'insect',
-      stageDays:[30,120], stage:'Squaring → Boll',
-      weatherTrigger: c => c.temp > 27 && c.humid > 55,
-      weatherNote: 'Warm humid. Multiple overlapping generations — continuous pressure through Kharif.',
-      seasonal:'June–October. Often overlooked. Attacks young shoots at early season.',
-      symptom:'Dead heart of main shoot or branch. Small holes in young bolls. Frass at entry. Larvae inside.',
-      action:'Lambda-cyhalothrin 2.5EC 200ml/ac OR Chlorpyrifos 40EC 1L/ac. Target early-season shoot damage.',
-      threshold:'2% dead hearts early OR 5% boll damage mid-season.',
-      costAc:700,
-    },
-    {
-      pest:'Bacterial Blight (Angular Leaf Spot)', type:'bacterial',
-      stageDays:[20,100], stage:'Vegetative → Boll',
-      weatherTrigger: c => (c.humid > 75 && c.wind > 15) || c.rain7 > 20,
-      weatherNote: 'Windblown rain spreads bacteria. Post-storm infection risk very high.',
-      seasonal:'July–August monsoon storms. Also spreads via infected seed.',
-      symptom:'Angular water-soaked spots bounded by veins. Brown with yellow halo. Bolls develop sunken black spots.',
-      action:'Copper oxychloride 50WP 500g/ac preventive OR Streptomycin+Tetracycline 300g/ac curative. Use certified seed.',
-      threshold:'10% leaf infection OR any boll infection.',
-      costAc:500,
-    },
-    {
-      pest:'Cotton Leaf Curl Virus (CLCuV)', type:'viral',
-      stageDays:[15,90], stage:'Vegetative',
-      weatherTrigger: c => c.temp > 30 && c.humid < 60,
-      weatherNote: 'Whitefly-transmitted — high whitefly pressure = CLCuV epidemic risk.',
-      seasonal:'June–August. Epidemic years coincide with high whitefly populations.',
-      symptom:'Leaf curl upward, lamina thickening, dark green, vein swelling (enations). Severely stunted.',
-      action:'NO CURE — manage whitefly strictly. Remove and destroy infected plants. Plant CLCuV-tolerant varieties (MNH-886, CIM-598). Avoid late planting.',
-      threshold:'Any confirmed CLCuV plant — destroy immediately.',
-      costAc:0,
-    },
-    {
-      pest:'Root Rot / Fusarium Wilt', type:'fungal',
-      stageDays:[0,40], stage:'Germination → Seedling',
-      weatherTrigger: c => c.temp > 28 && c.rain7 > 15,
-      weatherNote: 'Waterlogged warm soil. Clay fields drainage failure. Saline soils increase susceptibility.',
-      seasonal:'May–June. Worse in fields with wilt history.',
-      symptom:'Wilting not recovering at dawn, brown internal discolouration of stem cross-section, taproot rot.',
-      action:'Soil drench: Thiophanate-methyl 70WP 500g/ac OR Carbendazim 50WP 400g/ac. Improve drainage. Rotate with rice or wheat.',
-      threshold:'Any wilt symptoms — soil drench immediately on affected patch.',
-      costAc:450,
-    },
-  ],
-
-  // ============================================================
-  // RICE — Kharif (Jun–Jul transplant, Oct–Nov harvest)
-  // ============================================================
-  'Rice': [
-    {
-      pest:'Stem Borer (Yellow)', type:'insect',
-      stageDays:[10,90], stage:'Tillering → Panicle Init',
-      weatherTrigger: c => c.humid > 68 && c.temp > 26,
-      weatherNote: 'Optimal 28–32°C with >70% humidity. Two generations in Kharif. Largest yield loss pest in Punjab rice.',
-      seasonal:'July–September South Punjab. Second generation at panicle initiation most damaging.',
-      symptom:'Dead hearts at tillering (pull out without resistance). White ears at heading — no grain. Exit holes with frass on stems.',
-      action:'Chlorantraniliprole 18.5SC 100ml/ac OR Cartap HCl 4G 5kg/ac granular in standing water OR Flubendiamide 20WG 100g/ac. Apply at egg hatching (white scale masses on leaves).',
-      threshold:'5% dead hearts at tillering OR 1% white ear at heading.',
-      costAc:1800,
-    },
-    {
-      pest:'Brown Planthopper (BPH)', type:'insect',
-      stageDays:[35,110], stage:'Tillering → Grain Fill',
-      weatherTrigger: c => c.humid > 75 && c.temp > 25,
-      weatherNote: 'High humidity >75% with warm night temperature. Population explosion within 2 weeks.',
-      seasonal:'August–September. Most dangerous rice pest — hopper burn = total crop loss. Induced by pyrethroid sprays killing natural enemies.',
-      symptom:'Circular brown-scorched patches expanding outward. Insects clustered at stem base. Rapid spread.',
-      action:'Buprofezin 25WP 400g/ac OR Pymetrozine 50WG 80g/ac OR Triflumezopyrim 10SC 200ml/ac. NEVER use pyrethroids (Lambda, Cypermethrin) — resurgence guaranteed.',
-      threshold:'10+ BPH per hill OR any hopper burn patch — emergency spray.',
-      costAc:900,
-    },
-    {
-      pest:'Green Leafhopper (GLH) + Tungro', type:'insect',
-      stageDays:[10,70], stage:'Seedling → Tillering',
-      weatherTrigger: c => c.temp > 26 && c.humid > 65,
-      weatherNote: 'Warm humid. GLH is primary vector of Rice Tungro Virus — more important as vector than feeder.',
-      seasonal:'July–August at transplanting. Migrants from wild grasses enter crop.',
-      symptom:'Yellowing from leaf tip, wedge-shaped green insects on margins. Tungro: orange-yellow plants stunted.',
-      action:'Imidacloprid 200SL 150ml/ac at nursery (seed dipping) OR Thiamethoxam 25WG 100g/ac. Early spray critical to prevent virus spread.',
-      threshold:'5+ per hill OR any Tungro-symptomatic plant.',
-      costAc:700,
-    },
-    {
-      pest:'Leaf Folder', type:'insect',
-      stageDays:[20,75], stage:'Tillering → Booting',
-      weatherTrigger: c => c.humid > 68 && c.temp > 27,
-      weatherNote: 'Warm humid. Multiple generations overlap with monsoon.',
-      seasonal:'July–September. Rarely causes economic loss alone — important only in high density.',
-      symptom:'Leaves folded lengthwise and tied with silk, transparent white streaks, frass inside fold.',
-      action:'Lambda-cyhalothrin 2.5EC 150ml/ac OR Chlorpyrifos 40EC 500ml/ac. ONLY if >25% tillers affected — natural enemies control below this.',
-      threshold:'25% tillers with folded leaves. Do not spray below — unnecessary cost.',
-      costAc:600,
-    },
-    {
-      pest:'Gall Midge', type:'insect',
-      stageDays:[10,50], stage:'Seedling → Tillering',
-      weatherTrigger: c => c.humid > 75 && c.temp > 26 && c.rain7 > 15,
-      weatherNote: 'High humidity and rainfall at transplanting. Peak adult emergence during monsoon.',
-      seasonal:'July–August at transplanting. Sporadic but devastating in affected fields.',
-      symptom:'Silver shoot (onion leaf) — tiller converted to hollow silver-green tube. No panicle from affected tiller.',
-      action:'Carbofuran 3G 8kg/ac in standing water at 15–20 days after transplanting OR Chlorpyrifos 40EC 1L/ac.',
-      threshold:'5% silver shoots.',
-      costAc:800,
-    },
-    {
-      pest:'Neck Blast (Pyricularia)', type:'fungal',
-      stageDays:[70,115], stage:'Booting → Grain Fill',
-      weatherTrigger: c => c.humid > 78 || (c.humid > 70 && c.rain7 > 8),
-      weatherNote: 'Critical: humidity >78% at heading = high blast risk. Night temperature <24°C with high humidity is worst case.',
-      seasonal:'August–September. Can cause 80–100% yield loss. Most destructive rice disease in Pakistan.',
-      symptom:'Grey-brown lesion at neck of panicle just below ear. Panicle folds at lesion. Empty/partially filled grains.',
-      action:'Tricyclazole 75WP 200g/ac preventive at booting OR Isoprothiolane 40EC 400ml/ac OR Azoxystrobin 23SC 200ml/ac. PREVENTIVE ONLY — curative ineffective once neck infected.',
-      threshold:'Preventive spray mandatory at booting if humidity >70% for 3+ days.',
-      costAc:750,
-    },
-    {
-      pest:'Leaf Blast', type:'fungal',
-      stageDays:[20,70], stage:'Seedling → Tillering',
-      weatherTrigger: c => c.humid > 75 && c.temp > 24 && c.temp < 32,
-      weatherNote: 'Humid and mild 24–28°C with free moisture. Starts as leaf form, progresses to neck.',
-      seasonal:'August. Preceding neck blast. Early leaf blast = warning sign.',
-      symptom:'Spindle-shaped grey-white spots with brown border on leaves. Lesions coalesce, leaves die.',
-      action:'Tricyclazole 75WP 150g/ac OR Isoprothiolane 40EC 300ml/ac at first symptom.',
-      threshold:'5% leaf area affected OR first spots appearing during heading approach.',
-      costAc:650,
-    },
-    {
-      pest:'Sheath Blight (Rhizoctonia)', type:'fungal',
-      stageDays:[30,100], stage:'Tillering → Heading',
-      weatherTrigger: c => c.humid > 80 && c.temp > 28,
-      weatherNote: 'Very high humidity and high temperature. Dense planting worsens. Sclerotia float through irrigation water.',
-      seasonal:'August–September monsoon peak. Favoured by dense planting and excess nitrogen.',
-      symptom:'Oval or irregular pale green-grey lesions on leaf sheath with brown borders. Progresses up to flag leaf.',
-      action:'Hexaconazole 5SC 400ml/ac OR Propiconazole 25EC 200ml/ac OR Validamycin 3L 500ml/ac. Drain field and reduce nitrogen.',
-      threshold:'Lesions reaching above waterline on 20% of tillers.',
-      costAc:700,
-    },
-    {
-      pest:'Bacterial Leaf Blight (Xoo)', type:'bacterial',
-      stageDays:[25,95], stage:'Tillering → Heading',
-      weatherTrigger: c => (c.humid > 78 && c.wind > 18) || c.rain7 > 22,
-      weatherNote: 'Wind-driven rain spreads bacteria through leaf wounds. Worst after storm events.',
-      seasonal:'August after storms. Flooding dramatically increases spread.',
-      symptom:'Water-soaked leaf margins turning yellow then white from tip downward. Kresek (wilting) at tillering.',
-      action:'Copper oxychloride 50WP 500g/ac OR Bismerthiazol 20WP 300g/ac. Drain excess water immediately.',
-      threshold:'Any kresek — act immediately. >10% leaf area blight — spray.',
-      costAc:500,
-    },
-    {
-      pest:'False Smut (Ustilaginoidea)', type:'fungal',
-      stageDays:[85,115], stage:'Heading → Grain Fill',
-      weatherTrigger: c => c.humid > 80 && c.rain7 > 10,
-      weatherNote: 'High humidity at heading with rain. Increasing incidence with PB-07.',
-      seasonal:'September. Individual grains replaced.',
-      symptom:'Individual grains replaced by orange-green-black velvety balls. 1–5 per panicle.',
-      action:'Propiconazole 25EC 200ml/ac at booting OR Tebuconazole 25WG 200g/ac. Preventive only.',
-      threshold:'Preventive spray at booting if rain forecast during heading.',
-      costAc:600,
-    },
-  ],
-
-  // ============================================================
-  // SUNFLOWER — Kharif (Apr–May) or Rabi (Oct–Nov)
-  // ============================================================
-  'Sunflower': [
-    {
-      pest:'Aphids (Black Bean)', type:'insect',
-      stageDays:[8,55], stage:'Seedling → Vegetative',
-      weatherTrigger: c => c.temp > 24 && c.humid < 68,
-      weatherNote: 'Warm dry. Colonies build rapidly on undersides of leaves before natural enemy buildup.',
-      seasonal:'March–May Kharif / Feb Rabi.',
-      symptom:'Dense black colonies on undersides of leaves and stems, honeydew deposits, sooty mould, wilting.',
-      action:'Imidacloprid 200SL 150ml/ac OR Dimethoate 40EC 400ml/ac OR Pirimicarb 50WG (aphid-specific).',
-      threshold:'15+ aphids per leaf OR 20% plants colonised.',
-      costAc:600,
-    },
-    {
-      pest:'Jassid', type:'insect',
-      stageDays:[10,50], stage:'Early Vegetative',
-      weatherTrigger: c => c.temp > 28 && c.wind < 12,
-      weatherNote: 'Warm calm — adults settle on leaf margins.',
-      seasonal:'April–June Kharif.',
-      symptom:'Yellowing from leaf margins, leaf curl, stunted young plants.',
-      action:'Acetamiprid 20SP 100g/ac OR Imidacloprid 200SL 100ml/ac.',
-      threshold:'3+ per leaf.',
-      costAc:650,
-    },
-    {
-      pest:'Head Borer / Helicoverpa', type:'insect',
-      stageDays:[50,95], stage:'Head Formation → Seed Fill',
-      weatherTrigger: c => c.temp > 28 && c.humid > 50,
-      weatherNote: 'Warm conditions increase moth flight. Night T>24°C accelerates larval development.',
-      seasonal:'May–June Kharif. Major yield loss pest at seed fill.',
-      symptom:'Frass on head surface, eaten florets, seeds partially consumed, larvae visible.',
-      action:'Lambda-cyhalothrin 2.5EC 200ml/ac at first floret opening OR Emamectin Benzoate 19EC 150ml/ac. Repeat after 10 days.',
-      threshold:'Any larvae visible on head at flowering.',
-      costAc:650,
-    },
-    {
-      pest:'Thrips', type:'insect',
-      stageDays:[5,40], stage:'Seedling → Vegetative',
-      weatherTrigger: c => c.temp > 30 && c.humid < 55,
-      weatherNote: 'Very hot dry — thrips thrive and breed rapidly.',
-      seasonal:'April–June.',
-      symptom:'Silver-white scarring on leaves, distorted young leaves, bronzing of leaf surface.',
-      action:'Spinosad 45SC 100ml/ac OR Abamectin 1.8EC 400ml/ac.',
-      threshold:'10+ per leaf tip.',
-      costAc:1200,
-    },
-    {
-      pest:'Sunflower Moth (Homeosoma)', type:'insect',
-      stageDays:[55,95], stage:'Head Formation → Maturity',
-      weatherTrigger: c => c.temp > 26 && c.humid < 65,
-      weatherNote: 'Warm dry at flowering. Adults emerge from soil at sunflower flowering.',
-      seasonal:'May–June Kharif. Larvae tunnel into seeds from back of head.',
-      symptom:'Webbing on head surface, frass, seeds hollowed out from back, cream larvae inside.',
-      action:'Chlorpyrifos 40EC 500ml/ac on back of head at early flowering OR Lambda-cyhalothrin 2.5EC 200ml/ac.',
-      threshold:'5+ moths per 10 heads or any webbing.',
-      costAc:700,
-    },
-    {
-      pest:'Alternaria Leaf Blight', type:'fungal',
-      stageDays:[25,85], stage:'Vegetative → Maturity',
-      weatherTrigger: c => c.humid > 68 || c.rain7 > 10,
-      weatherNote: 'Humid or post-rain. Spores spread from infected leaf debris.',
-      seasonal:'April–June Kharif. Reduces head size and seed weight.',
-      symptom:'Circular brown spots with yellow halos on leaves. Brown-black lesions on stem and head. Defoliation.',
-      action:'Mancozeb 80WP 500g/ac OR Iprodione 50WP 500g/ac OR Difenoconazole 25EC 200ml/ac. Preventive at bud stage. Repeat 14 days.',
-      threshold:'5+ lesions per leaf on 15% of plants.',
-      costAc:400,
-    },
-    {
-      pest:'Downy Mildew', type:'fungal',
-      stageDays:[5,40], stage:'Seedling → Early Vegetative',
-      weatherTrigger: c => c.humid > 80 && c.temp < 25,
-      weatherNote: 'Cool moist conditions. Worse in Rabi sunflower Oct–Nov.',
-      seasonal:'October–December in Rabi. Seedling stage most vulnerable.',
-      symptom:'Yellow patches on upper leaf surface, white-grey downy growth on underside. Stunted plants.',
-      action:'Metalaxyl 35WS seed treatment 6g/kg OR Metalaxyl 8%+Mancozeb 64WP 500g/ac foliar.',
-      threshold:'First symptoms visible — act immediately.',
-      costAc:500,
-    },
-    {
-      pest:'Sclerotinia Stem Rot', type:'fungal',
-      stageDays:[30,80], stage:'Vegetative → Heading',
-      weatherTrigger: c => c.humid > 75 && c.temp < 28 && c.rain7 > 10,
-      weatherNote: 'Cool humid post-rain. Sclerotia in soil germinate and infect stem at soil level.',
-      seasonal:'March–April Rabi / August Kharif after monsoon.',
-      symptom:'White cottony mycelium on stem at soil level. Stem rots and topples. Black sclerotia inside.',
-      action:'Iprodione 50WP 500g/ac soil drench OR Carbendazim 50WP 400g/ac. Remove and burn infected stems.',
-      threshold:'Any infected plant — remove immediately before sclerotia form.',
-      costAc:600,
-    },
-    {
-      pest:'Rust (Puccinia)', type:'fungal',
-      stageDays:[40,90], stage:'Vegetative → Maturity',
-      weatherTrigger: c => c.humid > 70 && c.temp > 18 && c.temp < 28,
-      weatherNote: 'Moderate humid — classic rust conditions. Wind spreads spores rapidly.',
-      seasonal:'March–April Rabi / September Kharif.',
-      symptom:'Orange-brown powdery pustules on lower leaf surface. Yellow spots on upper. Premature leaf death.',
-      action:'Propiconazole 25EC 200ml/ac OR Tebuconazole 25WG 200g/ac at first pustule. Repeat 14 days.',
-      threshold:'5% leaf area affected.',
-      costAc:800,
-    },
-  ],
-
-  // ============================================================
-  // CANOLA / RAPESEED — Rabi (Oct–Nov sow, Feb–Mar harvest)
-  // ============================================================
-  'Canola': [
-    {
-      pest:'Aphids (Lipaphis)', type:'insect',
-      stageDays:[10,70], stage:'Rosette → Flowering',
-      weatherTrigger: c => c.temp > 12 && c.temp < 26 && c.humid < 72,
-      weatherNote: 'Cool-mild dry. Peak Feb–March at flowering. Transmit Turnip Mosaic Virus.',
-      seasonal:'December–March. Heavy infestations reduce seed yield significantly.',
-      symptom:'Dense grey-green colonies on growing points, leaves, pods. Yellowing, reduced branching.',
-      action:'Dimethoate 40EC 400ml/ac OR Acetamiprid 20SP 100g/ac. Spray before flower opening to protect pollinators.',
-      threshold:'10+ aphids per plant vegetative. Avoid spraying open flowers.',
-      costAc:450,
-    },
-    {
-      pest:'Diamond Back Moth (DBM)', type:'insect',
-      stageDays:[12,75], stage:'Vegetative → Pod',
-      weatherTrigger: c => c.temp > 16 && c.temp < 28 && c.humid < 68,
-      weatherNote: 'Mild dry. Larvae are highly resistant to pyrethroids — MoA rotation critical.',
-      seasonal:'November–March. Multi-generational — 6–8 generations/year.',
-      symptom:'Transparent window-pane feeding on leaves, larvae wriggle backward when disturbed.',
-      action:'Spinosad 45SC 100ml/ac OR Chlorfluazuron 5EC 500ml/ac OR Indoxacarb 15.8SC 200ml/ac. ROTATE MoA every spray. NEVER use pyrethroids — full resistance.',
-      threshold:'5+ larvae per plant OR >10% leaf area windowed.',
-      costAc:1500,
-    },
-    {
-      pest:'Painted Bug (Bagrada)', type:'insect',
-      stageDays:[0,30], stage:'Seedling',
-      weatherTrigger: c => c.temp > 18 && c.temp < 30 && c.humid < 65,
-      weatherNote: 'Mild dry warm. Adults and nymphs suck on seedlings. Severe infestations kill seedlings.',
-      seasonal:'October–December at emergence.',
-      symptom:'Seedling wilting, water-soaked spots on cotyledons, wilting growing point. Black-orange-white bug.',
-      action:'Imidacloprid 200SL 200ml/ac OR Chlorpyrifos 40EC 1L/ac. Spray at first sighting.',
-      threshold:'2+ bugs per plant at seedling stage.',
-      costAc:700,
-    },
-    {
-      pest:'Sawfly (Athalia)', type:'insect',
-      stageDays:[15,55], stage:'Early Vegetative',
-      weatherTrigger: c => c.temp > 15 && c.temp < 25 && c.humid > 60,
-      weatherNote: 'Mild humid. Can completely defoliate young plants in 2–3 days.',
-      seasonal:'November–January.',
-      symptom:'Irregular holes in leaves, complete defoliation severe cases, black slug-like larvae.',
-      action:'Chlorpyrifos 40EC 1L/ac OR Lambda-cyhalothrin 2.5EC 200ml/ac. Scout daily at seedling stage.',
-      threshold:'2+ larvae per plant OR >20% leaf area consumed.',
-      costAc:700,
-    },
-    {
-      pest:'Alternaria Blight', type:'fungal',
-      stageDays:[40,100], stage:'Flowering → Pod Fill',
-      weatherTrigger: c => c.humid > 68 || c.rain7 > 8,
-      weatherNote: 'Post-rain humid at flowering. Causes pod shattering — major quality loss.',
-      seasonal:'February–March rain periods.',
-      symptom:'Black-brown spots with concentric rings on leaves, stems, pods. Premature pod shatter.',
-      action:'Tebuconazole 25WG 200g/ac OR Mancozeb 80WP 500g/ac at early flowering. Repeat 14 days.',
-      threshold:'Preventive at early flowering if rain forecast in next 3 days.',
-      costAc:400,
-    },
-    {
-      pest:'Sclerotinia Stem Rot', type:'fungal',
-      stageDays:[35,90], stage:'Flowering → Pod',
-      weatherTrigger: c => c.humid > 75 && c.temp < 20 && c.rain7 > 8,
-      weatherNote: 'Cool humid post-rain. Airborne ascospores infect petals which drop and infect stem.',
-      seasonal:'February–March. Devastating where soil-borne sclerotia persist.',
-      symptom:'Water-soaked bleached white lesion on stem. White cottony mycelium. Plant collapses. Black sclerotia inside.',
-      action:'Iprodione 50WP 500g/ac at 20% flowering (petal fall critical) OR Boscalid 25WG 200g/ac.',
-      threshold:'Any infected plant — remove before sclerotia form.',
-      costAc:600,
-    },
-    {
-      pest:'Powdery Mildew (Canola)', type:'fungal',
-      stageDays:[30,80], stage:'Rosette → Flowering',
-      weatherTrigger: c => c.temp > 12 && c.temp < 24 && c.humid > 60 && c.humid < 80,
-      weatherNote: 'Moderate cool-mild with moderate humidity. Morning dew without rain.',
-      seasonal:'January–February.',
-      symptom:'White powdery growth on upper leaves. Yellowing below. Distorted pods.',
-      action:'Sulfur 80WP 500g/ac (if T<30°C) OR Hexaconazole 5SC 300ml/ac.',
-      threshold:'10% leaf area affected.',
-      costAc:350,
-    },
-    {
-      pest:'White Rust (Albugo)', type:'fungal',
-      stageDays:[10,60], stage:'Seedling → Vegetative',
-      weatherTrigger: c => c.humid > 78 && c.temp < 22,
-      weatherNote: 'Cool humid — same conditions as downy mildew. Often co-infects.',
-      seasonal:'November–January cool foggy period.',
-      symptom:'White pustules on lower leaf surface, yellow patches on upper. Distorted leaves and inflorescences.',
-      action:'Metalaxyl 8%+Mancozeb 64WP 500g/ac OR Mancozeb 80WP 500g/ac.',
-      threshold:'First symptoms visible.',
-      costAc:450,
-    },
-  ],
-
-  // ============================================================
-  // SESAME — Kharif (Jun–Jul sow, Sep–Oct harvest)
-  // ============================================================
-  'Sesame': [
-    {
-      pest:'Phytophthora Stem Blight', type:'fungal',
-      stageDays:[0,25], stage:'Germination → Seedling',
-      weatherTrigger: c => c.rain7 > 20 && c.temp > 28,
-      weatherNote: 'Waterlogged warm soil. Clay fields most vulnerable. Taunsa clay = high risk in July rains.',
-      seasonal:'July–August monsoon. Single heavy rain can kill entire stand in clay fields.',
-      symptom:'Damping off at soil level, stem turns brown-black, plant collapses, patches spread outward.',
-      action:'Seed treatment: Metalaxyl 35WS 3g/kg OR Thiram+Carbendazim 3g/kg. Raised bed sowing reduces risk. Improve drainage before sowing.',
-      threshold:'Preventive — treat seed. Any damping off = drainage intervention.',
-      costAc:350,
-    },
-    {
-      pest:'Gall Midge (Asphondylia)', type:'insect',
-      stageDays:[25,70], stage:'Flowering → Capsule',
-      weatherTrigger: c => c.humid > 65 && c.temp > 28,
-      weatherNote: 'Warm humid monsoon — larvae develop inside flower buds and capsules.',
-      seasonal:'August–September. Converts flowers to galls. Major yield reducer in South Punjab sesame.',
-      symptom:'Flowers fail to open, swollen green galls at flower position, single white larva inside gall.',
-      action:'Dimethoate 40EC 400ml/ac at bud initiation OR Chlorpyrifos 40EC 1L/ac. Spray before galls form.',
-      threshold:'5% flowers showing gall formation.',
-      costAc:700,
-    },
-    {
-      pest:'Whitefly', type:'insect',
-      stageDays:[15,65], stage:'Vegetative → Capsule',
-      weatherTrigger: c => c.temp > 32 && c.humid < 60,
-      weatherNote: 'Hot dry — same conditions as mung and cotton whitefly.',
-      seasonal:'July–August dry spells between monsoon rains.',
-      symptom:'Yellowing, honeydew, sooty mould on leaves. Virus vector.',
-      action:'Acetamiprid 20SP 100g/ac OR Spiromesifen 22.9SC 200ml/ac.',
-      threshold:'3+ per leaf.',
-      costAc:800,
-    },
-    {
-      pest:'Aphids', type:'insect',
-      stageDays:[10,45], stage:'Vegetative',
-      weatherTrigger: c => c.temp > 26 && c.humid < 65,
-      weatherNote: 'Warm dry — builds quickly on growing tips.',
-      seasonal:'July dry spells.',
-      symptom:'Dense colonies on growing tips, curled leaves, honeydew.',
-      action:'Lambda-cyhalothrin 2.5EC 150ml/ac OR Dimethoate 40EC 400ml/ac.',
-      threshold:'20+ per plant.',
-      costAc:500,
-    },
-    {
-      pest:'Cercospora Leaf Spot', type:'fungal',
-      stageDays:[25,75], stage:'Vegetative → Maturity',
-      weatherTrigger: c => c.humid > 70 || c.rain7 > 12,
-      weatherNote: 'Post-rain humid. Spore germination needs free moisture.',
-      seasonal:'August–September. Reduces leaf area and seed fill quality.',
-      symptom:'Small brown circular spots with grey centres on leaves. Coalescence causes leaf death.',
-      action:'Mancozeb 80WP 500g/ac OR Carbendazim 50WP 300g/ac at first symptom.',
-      threshold:'5+ spots per leaf on 10% plants.',
-      costAc:400,
-    },
-    {
-      pest:'Alternaria Leaf Spot', type:'fungal',
-      stageDays:[30,80], stage:'Vegetative → Maturity',
-      weatherTrigger: c => c.humid > 68 || c.rain7 > 10,
-      weatherNote: 'Humid post-rain. Co-infects with Cercospora in high humidity.',
-      seasonal:'August–September.',
-      symptom:'Irregular dark brown lesions with concentric rings. Stem lesions at advanced stage.',
-      action:'Mancozeb 80WP 500g/ac OR Iprodione 50WP 400g/ac.',
-      threshold:'10+ lesions per plant.',
-      costAc:400,
-    },
-    {
-      pest:'Capsule Borer', type:'insect',
-      stageDays:[50,90], stage:'Capsule Formation → Maturity',
-      weatherTrigger: c => c.humid > 60 && c.temp > 28,
-      weatherNote: 'Warm humid at capsule fill. Larvae bore into capsule.',
-      seasonal:'August–September. Premature capsule burst and seed loss.',
-      symptom:'Entry holes in capsules, frass at hole, seeds eaten inside capsule.',
-      action:'Chlorpyrifos 40EC 1L/ac OR Emamectin Benzoate 19EC 100ml/ac at early capsule.',
-      threshold:'5% capsules with entry holes.',
-      costAc:650,
-    },
-    {
-      pest:'Termite', type:'insect',
-      stageDays:[0,20], stage:'Pre-sowing → Seedling',
-      weatherTrigger: c => c.temp > 28 && c.rain7 < 5,
-      weatherNote: 'Dry warm soil at sowing. Perennial in South Punjab clay-loam.',
-      seasonal:'June–July at sowing.',
-      symptom:'Missing plants, hollow stems, roots consumed.',
-      action:'Chlorpyrifos 40EC 2L/ac soil drench at sowing.',
-      threshold:'Preventive.',
-      costAc:900,
-    },
-  ],
-
-  // ============================================================
-  // MAIZE — Kharif (Apr–Jun sow, Aug–Sep harvest)
-  // ============================================================
-  'Maize': [
-    {
-      pest:'Fall Army Worm (FAW)', type:'insect',
-      stageDays:[10,60], stage:'Seedling → Tasselling',
-      weatherTrigger: c => c.temp > 26 && c.humid > 55 && c.rain7 > 5,
-      weatherNote: 'Warm humid post-rain. Migrant pest — arrives with warm monsoon winds. Invasive — arrived Pakistan 2019.',
-      seasonal:'July–September monsoon. Annual threat in Punjab now. Rapid spread once established.',
-      symptom:'Window-pane feeding on young leaves, frass in whorl, ragged leaf feeding with row of holes, striped larvae with black head in whorl.',
-      action:'Emamectin Benzoate 19EC 200ml/ac OR Chlorantraniliprole 18.5SC 150ml/ac. Apply into whorl with directed spray. Repeat every 14 days at whorl stage.',
-      threshold:'10% plants with fresh frass in whorl OR 2+ larvae per plant.',
-      costAc:1800,
-    },
-    {
-      pest:'Stem Borer (Chilo)', type:'insect',
-      stageDays:[15,70], stage:'Vegetative → Cob Fill',
-      weatherTrigger: c => c.humid > 65 && c.temp > 26,
-      weatherNote: 'Warm humid. Two generations in Kharif.',
-      seasonal:'June–September. Pre-existing pest. Dead heart and broken stalks.',
-      symptom:'Dead heart at vegetative. Pin-hole feeding initially. Broken stalks at tasselling.',
-      action:'Chlorantraniliprole 18.5SC 150ml/ac OR Cartap HCl 4G 5kg/ac in whorl. At egg hatching.',
-      threshold:'5% dead hearts OR 10% plants with pin-hole feeding.',
-      costAc:1600,
-    },
-    {
-      pest:'Aphids (Maize)', type:'insect',
-      stageDays:[40,90], stage:'Tasselling → Grain Fill',
-      weatherTrigger: c => c.temp > 26 && c.humid < 65,
-      weatherNote: 'Warm dry conditions at tasselling. Colonies on tassels reduce pollen release.',
-      seasonal:'July–August. Colony on tassel reduces pollination.',
-      symptom:'Dense grey-green colonies on tassels and upper leaves, sooty mould on silk.',
-      action:'Dimethoate 40EC 400ml/ac OR Imidacloprid 200SL 150ml/ac. Spray before tasselling.',
-      threshold:'25% tassels colonised.',
-      costAc:600,
-    },
-    {
-      pest:'Northern Corn Leaf Blight', type:'fungal',
-      stageDays:[40,90], stage:'Vegetative → Tasselling',
-      weatherTrigger: c => c.humid > 75 && c.temp > 18 && c.temp < 30,
-      weatherNote: 'Mild humid — spores spread by wind. Most damaging at tasselling.',
-      seasonal:'August–September monsoon.',
-      symptom:'Large cigar-shaped grey-green lesions 5–15cm long. Lesions coalesce, leaves die.',
-      action:'Mancozeb 80WP 500g/ac OR Azoxystrobin 23SC 200ml/ac OR Propiconazole 25EC 200ml/ac.',
-      threshold:'10% leaf area affected on lower 50% of canopy.',
-      costAc:500,
-    },
-    {
-      pest:'Common Rust (Puccinia)', type:'fungal',
-      stageDays:[35,80], stage:'Vegetative → Grain Fill',
-      weatherTrigger: c => c.humid > 70 && c.temp > 16 && c.temp < 28,
-      weatherNote: 'Moderate-cool humid. Spores spread by wind rapidly.',
-      seasonal:'August–September. Usually sub-economic but severe in cool years.',
-      symptom:'Oval to elongated reddish-brown pustules on both leaf surfaces.',
-      action:'Propiconazole 25EC 200ml/ac OR Tebuconazole 25WG 200g/ac at first pustule.',
-      threshold:'5% leaf area — act before spread to upper leaves.',
-      costAc:700,
-    },
-    {
-      pest:'Grey Leaf Spot', type:'fungal',
-      stageDays:[45,100], stage:'Vegetative → Grain Fill',
-      weatherTrigger: c => c.humid > 78 && c.temp > 22,
-      weatherNote: 'High humidity warm. Worse with overhead irrigation or rain.',
-      seasonal:'August–September. Increasing incidence in South Punjab.',
-      symptom:'Rectangular grey-tan lesions with parallel edges bounded by veins. Lesions merge, leaf dies.',
-      action:'Azoxystrobin 23SC 200ml/ac OR Mancozeb 80WP 500g/ac. Resistant varieties where available.',
-      threshold:'5% leaf area on upper 3 leaves.',
-      costAc:550,
-    },
-    {
-      pest:'Termite', type:'insect',
-      stageDays:[0,20], stage:'Pre-sowing → Seedling',
-      weatherTrigger: c => c.temp > 28 && c.rain7 < 5,
-      weatherNote: 'Dry warm soil at sowing.',
-      seasonal:'May–June pre-monsoon. Perennial in South Punjab.',
-      symptom:'Missing plants, hollow stems, roots consumed.',
-      action:'Chlorpyrifos 40EC 2L/ac soil drench OR Fipronil seed treatment.',
-      threshold:'Preventive.',
-      costAc:900,
-    },
-  ],
-
-  // ============================================================
-  // POTATO — Rabi (Oct–Nov sow, Feb–Mar harvest)
-  // ============================================================
-  'Potato': [
-    {
-      pest:'Late Blight (Phytophthora)', type:'fungal',
-      stageDays:[30,90], stage:'Vegetative → Tuber Fill',
-      weatherTrigger: c => c.humid > 80 && c.temp > 10 && c.temp < 24,
-      weatherNote: 'Cool humid — "Dutch conditions". Humidity >90% at night. Spreads at 1 metre/hour under ideal conditions.',
-      seasonal:'December–February in Rabi. Can destroy entire crop in 7–10 days.',
-      symptom:'Water-soaked dark spots on leaves, white sporulating fringe on underside in humid mornings, brown rotting smell, tuber brown internal rot.',
-      action:'Mancozeb 80WP 500g/ac preventive every 7–10 days OR Metalaxyl 8%+Mancozeb 64WP (Ridomil) 500g/ac curative. Start PREVENTIVE before symptoms.',
-      threshold:'Preventive sprays mandatory in cool humid weather — do not wait.',
-      costAc:500,
-    },
-    {
-      pest:'Early Blight (Alternaria)', type:'fungal',
-      stageDays:[25,80], stage:'Vegetative → Maturity',
-      weatherTrigger: c => c.humid > 65 && c.temp > 20 && c.temp < 32,
-      weatherNote: 'Warm-mild humid. Older lower leaves first.',
-      seasonal:'November–February. Co-infects with late blight.',
-      symptom:'Dark brown circular lesions with concentric rings (target board pattern) on older leaves.',
-      action:'Mancozeb 80WP 500g/ac OR Difenoconazole 25EC 200ml/ac OR Azoxystrobin 23SC 200ml/ac.',
-      threshold:'5% leaf area affected on lower 25% of canopy.',
-      costAc:450,
-    },
-    {
-      pest:'Aphids + Virus (PLRV/PVY)', type:'insect',
-      stageDays:[10,70], stage:'Seedling → Vegetative',
-      weatherTrigger: c => c.temp > 12 && c.temp < 26 && c.humid < 72,
-      weatherNote: 'Cool-mild dry — aphid flight conditions. Landing aphids transmit PVY persistently or PLRV.',
-      seasonal:'November–January. Virus spread most damaging in seed potato production.',
-      symptom:'Rolling of leaves (PLRV), mosaic and leaf distortion (PVY), stunted plants.',
-      action:'Mineral oil spray 1% to reduce aphid probing OR Imidacloprid 200SL 150ml/ac. Do not save infected seed.',
-      threshold:'Any aphid colony OR any virus symptom in seed potato — rogue immediately.',
-      costAc:600,
-    },
-    {
-      pest:'Potato Tuber Moth', type:'insect',
-      stageDays:[40,100], stage:'Tuber Fill → Harvest',
-      weatherTrigger: c => c.temp > 22 && c.humid < 65,
-      weatherNote: 'Warm dry — larvae mine into tubers through soil cracks. Clay soils that crack expose tubers.',
-      seasonal:'January–March harvest period. Also storage pest.',
-      symptom:'Tunnels in tubers with frass, mines in leaves, silvery-white larvae inside tuber.',
-      action:'Chlorpyrifos 40EC 1L/ac in last irrigation before harvest OR Earthing-up to cover tubers.',
-      threshold:'5% tubers with mines OR any larvae on foliage.',
-      costAc:700,
-    },
-    {
-      pest:'Common Scab (Streptomyces)', type:'bacterial',
-      stageDays:[20,60], stage:'Tuber Initiation',
-      weatherTrigger: c => c.temp > 20 && c.humid < 60 && c.rain7 < 5,
-      weatherNote: 'Dry warm soil at tuber initiation — critical 3-week window. Dry soil pH >6 favours scab.',
-      seasonal:'November–December. Saline/alkaline soils at higher risk.',
-      symptom:'Corky rough scab lesions on tuber surface. Shallow or deep pits. Quality loss — not yield.',
-      action:'Maintain soil moisture during tuber initiation — do not let soil dry out. Avoid fresh manure. Sulfur lowers pH.',
-      threshold:'Cultural — no effective chemical post-sowing.',
-      costAc:200,
-    },
-    {
-      pest:'Blackleg (Pectobacterium)', type:'bacterial',
-      stageDays:[10,50], stage:'Emergence → Vegetative',
-      weatherTrigger: c => (c.humid > 80 && c.temp > 15) || c.rain7 > 20,
-      weatherNote: 'Wet cool soil — seed piece rots, bacteria spread upward.',
-      seasonal:'November–December. Worse with waterlogged soil after rain.',
-      symptom:'Black rot of stem base, yellowing, wilting, plant pulled from soil easily.',
-      action:'Use certified disease-free seed. Dried cut seed pieces before planting. Copper oxychloride 50WP 500g/ac drench.',
-      threshold:'Any blackleg plant — remove immediately.',
-      costAc:300,
-    },
-  ],
-
-  // ============================================================
-  // SORGHUM / JOWAR — Kharif (Jun–Jul sow, Sep–Oct harvest)
-  // ============================================================
-  'Sorghum': [
-    {
-      pest:'Shoot Fly (Atherigona)', type:'insect',
-      stageDays:[5,25], stage:'Seedling',
-      weatherTrigger: c => c.temp > 28 && c.humid > 55,
-      weatherNote: 'Warm humid at seedling — most critical pest window for sorghum.',
-      seasonal:'July–August. Single worst pest of Kharif sorghum in South Punjab.',
-      symptom:'Dead heart of central shoot — pulls out easily with rotting smell. Maggot at base.',
-      action:'Imidacloprid 70WS seed treatment 5ml/kg OR Carbofuran 3G 4kg/ac in rows at sowing.',
-      threshold:'5% dead hearts — act immediately.',
-      costAc:800,
-    },
-    {
-      pest:'Stem Borer (Chilo)', type:'insect',
-      stageDays:[20,70], stage:'Vegetative → Grain Fill',
-      weatherTrigger: c => c.humid > 65 && c.temp > 27,
-      weatherNote: 'Warm humid — same borer species as maize.',
-      seasonal:'July–September. Dead heart and broken stalks.',
-      symptom:'Dead heart, pin-hole rows in leaves, broken stalks, frass at entry.',
-      action:'Chlorantraniliprole 18.5SC 150ml/ac OR Cartap HCl 4G 4kg/ac in whorl.',
-      threshold:'10% plants with pin-hole feeding.',
-      costAc:1400,
-    },
-    {
-      pest:'Head Bug (Calocoris)', type:'insect',
-      stageDays:[55,90], stage:'Heading → Grain Fill',
-      weatherTrigger: c => c.temp > 28 && c.humid > 55,
-      weatherNote: 'Warm humid at heading. Bugs suck on developing grain.',
-      seasonal:'September–October at heading.',
-      symptom:'Shrivelled grains, dark discolouration, gummy exudate.',
-      action:'Lambda-cyhalothrin 2.5EC 200ml/ac at early heading.',
-      threshold:'5+ bugs per head.',
-      costAc:600,
-    },
-    {
-      pest:'Grain Mould', type:'fungal',
-      stageDays:[65,95], stage:'Grain Fill → Maturity',
-      weatherTrigger: c => c.humid > 75 && c.rain7 > 10,
-      weatherNote: 'Humid monsoon at grain fill. Multiple fungal species. Affects grain quality severely.',
-      seasonal:'September monsoon. Pink-red grain discolouration common in South Punjab.',
-      symptom:'Pink, red, grey, or black discolouration of grain. Shrivelled grain.',
-      action:'Propiconazole 25EC 200ml/ac at mid-grain fill OR Mancozeb 80WP 500g/ac. Early harvest if rains persist.',
-      threshold:'10% grains showing mould.',
-      costAc:600,
-    },
-    {
-      pest:'Covered Kernel Smut', type:'fungal',
-      stageDays:[0,5], stage:'Seed treatment window',
-      weatherTrigger: c => c.humid > 60,
-      weatherNote: 'Seed-borne.',
-      seasonal:'Seed-borne. Emerges at heading as covered smut masses.',
-      symptom:'Sori replace entire grain — covered by membrane. Smut mass inside.',
-      action:'Seed treatment: Thiram 75WP + Carbendazim 50WP 2.5g/kg seed.',
-      threshold:'Preventive seed treatment mandatory.',
-      costAc:300,
-    },
-    {
-      pest:'Downy Mildew (Crazy Top)', type:'fungal',
-      stageDays:[5,30], stage:'Seedling',
-      weatherTrigger: c => c.humid > 80 && c.temp > 22 && c.rain7 > 15,
-      weatherNote: 'Wet warm soil at seedling — systemic infection at germination.',
-      seasonal:'July monsoon. Affected plants show proliferated leafy head.',
-      symptom:'Proliferation of leaf-like structures replacing panicle (crazy top). Downy growth on leaves.',
-      action:'Metalaxyl 35WS seed treatment 3g/kg. No field control once infected.',
-      threshold:'Any infected plant — remove. Seed treatment preventive.',
-      costAc:350,
-    },
-  ],
-};
-
-// Compute risk level for a single pest entry against live weather + crop stage
-function computePestRisk(entry, c, daysSinceSow) {
-  const temp   = c.temperature_2m;
-  const humid  = c.relative_humidity_2m;
-  const wind   = c.wind_speed_10m;
-  const rain7  = (c._rain7d !== undefined) ? c._rain7d : 0;
-
-  // Stage relevance — is crop in the vulnerable window?
-  const inStage = daysSinceSow !== null
-    ? (daysSinceSow >= entry.stageDays[0] - 10 && daysSinceSow <= entry.stageDays[1] + 10)
-    : true; // unknown sow date — always consider
-
-  const weatherHit = entry.weatherTrigger({temp, humid, wind, rain7});
-
-  if(!inStage && !weatherHit) return 'LOW';
-  if(inStage && weatherHit)   return 'HIGH';
-  if(inStage || weatherHit)   return 'MEDIUM';
-  return 'LOW';
-}
-
-// Main enhanced pest render — per active crop
+// Weather is context only. Show source-bound threshold examples without scoring
+// live pest risk or treating a research threshold as a spray trigger.
 function renderWxPestRisk(c, d) {
-  const pestCard = document.getElementById('wx-pest-card');
-  const pestList = document.getElementById('wx-pest-list');
-  const condEl   = document.getElementById('wx-pest-conditions');
+  const pestCard=document.getElementById('wx-pest-card'), pestList=document.getElementById('wx-pest-list'), condEl=document.getElementById('wx-pest-conditions');
   if(!pestCard || !pestList) return;
-  if(typeof MARKET_INTEL === 'undefined' || !MARKET_INTEL.isSouthPunjabMarket?.()) {
-    pestCard.style.display = 'none';
-    if(condEl) condEl.textContent = 'Regional pest thresholds are not configured for this farm profile.';
+  if(typeof FARM_KB==='undefined') { pestCard.style.display='none'; return; }
+  pestCard.style.display='';
+  const region=FARM_KB.regionContext();
+  if(condEl) condEl.textContent=`Scouting references for ${region.label}. Weather is not a pest diagnosis or treatment trigger.`;
+  const active=(S.cycles||[]).filter(x=>!['completed','cancelled','planned'].includes(x.status));
+  if(!active.length) {
+    pestList.innerHTML='<div style="padding:10px 0;font-size:12px;color:var(--g4)">Add an active crop cycle to see its source-linked scouting thresholds.</div>';
     return;
   }
-  pestCard.style.display = '';
-
-  // Attach rain7d to current object for use in triggers
-  const rain7d = d ? d.precipitation_sum.reduce((s,v)=>s+v,0) : 0;
-  c._rain7d = rain7d;
-
-  const temp  = c.temperature_2m;
-  const humid = c.relative_humidity_2m;
-  const wind  = c.wind_speed_10m;
-
-  // Conditions summary line
-  if(condEl) {
-    const conds = [];
-    if(temp > 38)       conds.push('🔥 Extreme heat ('+Math.round(temp)+'°C) — chemical burn risk');
-    else if(temp > 32)  conds.push('☀️ Hot ('+Math.round(temp)+'°C) — insect activity high');
-    else                conds.push('🌡️ '+Math.round(temp)+'°C');
-    if(humid > 75)      conds.push('💧 High humidity ('+humid+'%) — fungal risk elevated');
-    else if(humid < 50) conds.push('🏜️ Low humidity ('+humid+'%) — sucking pest risk elevated');
-    else                conds.push('💧 Humidity '+humid+'%');
-    if(wind < 10)       conds.push('🍃 Calm wind — ideal for chemical spread, pest spread also easier');
-    else if(wind > 20)  conds.push('💨 Strong wind ('+Math.round(wind)+' km/h) — do not spray');
-    if(rain7d > 20)     conds.push('🌧️ '+rain7d.toFixed(0)+'mm rain last 7d — high fungal/bacterial risk');
-    else if(rain7d < 3) conds.push('☀️ Dry spell ('+rain7d.toFixed(0)+'mm/7d) — sucking pests building');
-    condEl.textContent = conds.join(' · ');
-  }
-
-  // Get active cycles
-  const activeCycles = S.cycles.filter(c2 => c2.status !== 'completed' && c2.status !== 'planned');
-
-  if(!activeCycles.length) {
-    pestList.innerHTML = '<div style="padding:10px 0;font-size:13px;color:var(--g4);text-align:center">No active crops. Add a crop cycle to see per-crop pest risk.</div>';
-    return;
-  }
-
-  const riskOrder  = {HIGH:0, MEDIUM:1, LOW:2};
-  const riskColor  = {
-    HIGH:   {bg:'var(--rl)',  col:'var(--rd)',  border:'#f8bbd0', dot:'var(--rd)'},
-    MEDIUM: {bg:'var(--al)', col:'#856404',    border:'#fde68a', dot:'#d4a017'},
-    LOW:    {bg:'var(--gp)', col:'var(--gm)',  border:'var(--gl)', dot:'var(--gl)'},
+  const showThreshold=t=>{
+    const criteria=(t.criteria||[]).map(x=>{
+      const metric=String(x.metric||'observation').replace(/[_-]+/g,' ');
+      const lo=x.minimum ?? x.value ?? null, hi=x.maximum ?? null;
+      const range=lo===null?'':hi!==null&&hi!==lo?`${lo}–${hi}`:String(lo);
+      const eil=x.economic_injury_level!==undefined?` (EIL ${x.economic_injury_level})`:'';
+      return `${metric}: ${range}${range?' ':''}${x.unit||''}${eil}`.trim();
+    }).filter(Boolean).join('; ')||'No numeric threshold supplied';
+    const status=String(t.status||'reference_only').replace(/[_-]+/g,' ');
+    const sources=FARM_KB.getSources(t.sources||[]).map(s=>s.url
+      ? `<a href="${esc(s.url)}" target="_blank" rel="noopener" style="color:var(--bl)">${esc(s.title||s.id||'Source')}</a>`
+      : esc(s.title||s.id||'Source')).join(' · ');
+    return `<div class="hf-card" style="border-left-color:#d4a017"><h4>🐛 ${esc(t.pest_name||'Pest threshold reference')}</h4><div class="sub"><b>Crop stage:</b> ${esc((t.crop_stage||[]).join(', ')||'Check source method')}<br><b>Study threshold:</b> ${esc(criteria)}<br><b>Evidence:</b> ${esc(t.source_region||t.region||'Region-bound')} · ${esc(status)}<br>${esc(t.transferability||'Validate crop stage, sampling unit and local economics before use.')}<br><b>Policy:</b> ${esc(t.action_policy||'Monitoring reference only; no treatment implied.')}${sources?`<br><b>Source:</b> ${sources}`:''}</div></div>`;
   };
-  const typeIcon = {insect:'🐛', fungal:'🍄', bacterial:'🦠'};
-
-  let html = '';
-
-  activeCycles.forEach(cycle => {
-    const entries = PEST_CALENDAR[cycle.crop];
-    if(!entries) return;
-
-    // Days since sow
-    const daysSinceSow = cycle.start
-      ? Math.round((Date.now() - new Date(cycle.start+'T00:00:00'))/(86400000))
-      : null;
-
-    // Compute risk for each pest
-    const risks = entries.map(e => ({
-      ...e,
-      risk: computePestRisk(e, c, daysSinceSow),
-    })).sort((a,b) => riskOrder[a.risk] - riskOrder[b.risk]);
-
-    const highCount   = risks.filter(r=>r.risk==='HIGH').length;
-    const medCount    = risks.filter(r=>r.risk==='MEDIUM').length;
-    const fieldNames  = cycle.fields.join(', ');
-    const sowInfo     = cycle.start
-      ? `Sown ${daysSinceSow}d ago · ${cycle.fields.join('+')} · Stage: ~Day ${daysSinceSow}`
-      : cycle.fields.join(', ');
-    const headerColor = highCount > 0 ? 'var(--rd)' : medCount > 0 ? '#856404' : 'var(--gm)';
-    const headerBg    = highCount > 0 ? 'var(--rl)' : medCount > 0 ? 'var(--al)' : 'var(--gp)';
-
-    html += `
-    <div style="border:1px solid var(--g2);border-radius:12px;overflow:hidden;margin-bottom:4px">
-      <!-- Crop header -->
-      <div style="background:${headerBg};padding:10px 13px;display:flex;align-items:center;justify-content:space-between">
-        <div>
-          <div style="font-size:14px;font-weight:700;color:${headerColor}">${cycle.emoji} ${esc(cycle.crop)}</div>
-          <div style="font-size:10px;color:var(--g4);margin-top:1px">${esc(sowInfo)}</div>
-        </div>
-        <div style="text-align:right">
-          ${highCount>0 ? `<div style="font-size:11px;font-weight:700;color:var(--rd)">${highCount} HIGH</div>` : ''}
-          ${medCount>0  ? `<div style="font-size:11px;font-weight:700;color:#856404">${medCount} MEDIUM</div>` : ''}
-          ${highCount===0&&medCount===0 ? `<div style="font-size:11px;font-weight:700;color:var(--gm)">LOW RISK</div>` : ''}
-        </div>
-      </div>
-
-      <!-- Per-pest rows -->
-      ${risks.map(r => {
-        const rc = riskColor[r.risk];
-        const inStage = daysSinceSow !== null
-          ? (daysSinceSow >= r.stageDays[0]-10 && daysSinceSow <= r.stageDays[1]+10)
-          : false;
-        const stageTag = inStage
-          ? `<span style="font-size:9px;background:var(--bll);color:var(--bl);padding:1px 6px;border-radius:8px;font-weight:700;margin-left:5px">IN WINDOW</span>`
-          : `<span style="font-size:9px;background:var(--g1);color:var(--g4);padding:1px 6px;border-radius:8px;margin-left:5px">STAGE: ${r.stage}</span>`;
-        return `
-        <div style="border-top:1px solid var(--g1);padding:10px 13px">
-          <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:6px">
-            <div style="flex:1">
-              <div style="font-size:13px;font-weight:700;display:flex;align-items:center;flex-wrap:wrap">
-                ${typeIcon[r.type]||'🐛'} ${esc(r.pest)}${stageTag}
-              </div>
-              <div style="font-size:10px;color:var(--g4);margin-top:2px">${esc(r.seasonal)}</div>
-            </div>
-            <div style="padding:4px 10px;border-radius:12px;font-size:11px;font-weight:700;margin-left:8px;flex-shrink:0;${`background:${rc.bg};color:${rc.col}`}">${r.risk}</div>
-          </div>
-          ${r.risk !== 'LOW' ? `
-          <div style="font-size:11px;background:${rc.bg};border-radius:8px;padding:8px 10px;margin-bottom:6px;color:${rc.col};line-height:1.6;border:1px solid ${rc.border}">
-            <b>Weather trigger:</b> ${esc(r.weatherNote)}<br>
-            <b>Symptoms:</b> ${esc(r.symptom)}<br>
-            <b>Threshold:</b> ${esc(r.threshold)}
-          </div>
-          <div style="font-size:11px;background:#fff;border:1px solid var(--g2);border-radius:8px;padding:8px 10px;line-height:1.6;color:var(--g7)">
-            <b>Action:</b> ${esc(r.action)}<br>
-            <span style="color:var(--g4)">${afmCurrencyLabel()==='PKR'?`Estimated cost: ${fmtRs(r.costAc)}/ac`:'Cost varies by local supplier'} · ${esc(fieldNames)}</span>
-          </div>
-          ` : `
-          <div style="font-size:11px;color:var(--g4);line-height:1.5">${esc(r.weatherNote)} — Monitor every 7 days.</div>
-          `}
-        </div>`;
-      }).join('')}
-    </div>`;
+  const groups=active.map(cycle=>{
+    const matches=FARM_KB.getThresholds(cycle.crop).filter(t=>FARM_KB.regionMatches(t.region,region));
+    const body=matches.length?matches.map(showThreshold).join(''):`<div style="font-size:11px;color:var(--g4)">No region-matched numeric threshold is loaded. Threshold examples from other regions remain separate; use the crop guide for scouting and local validation.</div>`;
+    return `<div style="margin-bottom:12px"><div style="font-size:13px;font-weight:700;margin-bottom:6px">${esc(cycle.emoji||'🌱')} ${esc(cycle.crop)} · ${esc((cycle.fields||[]).join(', '))}</div>${body}</div>`;
   });
-
-  pestList.innerHTML = html || '<div style="padding:10px 0;font-size:13px;color:var(--g4);text-align:center">No crop-specific pest data available.</div>';
+  pestList.innerHTML=groups.join('')||'<div style="font-size:12px;color:var(--g4)">No matching crop records.</div>';
 }
 
 
@@ -10506,36 +9360,7 @@ function deleteWxAction(id) {
 // Kharif / Rabi seasons, key climate events, and sowing windows
 // ================================================================
 
-const PMD_CALENDAR = [
-  // KHARIF SEASON
-  {month:'Apr', season:'Kharif', type:'climate', title:'Pre-Kharif Heat Onset', note:'Temperatures 35–42°C. Last Rabi harvest window. Prepare land for Kharif.', color:'#e65100'},
-  {month:'Apr', season:'Kharif', type:'sowing', title:'Mung Bean Sowing', note:'Optimal: 15 Apr–15 May. Clay fields: Gamowala suits well. Avoid Dhori.', color:'#2e7d32'},
-  {month:'Apr', season:'Kharif', type:'sowing', title:'Cotton (Narma) Sowing', note:'20 Apr–31 May. Hazari fertile fields preferred. Bt varieties recommended.', color:'#880e4f'},
-  {month:'May', season:'Kharif', type:'climate', title:'Dry Hot Period', note:'PMD forecast: No significant rain. Irrigation critical. Apply mulch if possible.', color:'#e65100'},
-  {month:'May', season:'Kharif', type:'sowing', title:'Rice Nursery Sowing', note:'Transplant in Jun–Jul. Prepare seedbed now. Hazari waterlogged fields.', color:'#1565c0'},
-  {month:'Jun', season:'Kharif', type:'climate', title:'Pre-Monsoon Showers', note:'PMD: Isolated thunder squalls from South. First 20–40mm rains possible.', color:'#1976d2'},
-  {month:'Jun', season:'Kharif', type:'sowing', title:'Rice Transplant Window', note:'1–30 Jun optimal for Kharif rice. 1121 Basmati: 15 Jun–5 Jul.', color:'#1565c0'},
-  {month:'Jul', season:'Kharif', type:'climate', title:'Monsoon Onset — South Punjab', note:'PMD: Monsoon reaches Taunsa Sharif typically 1st–15th July. Avg 40–80mm/month.', color:'#1976d2'},
-  {month:'Jul', season:'Kharif', type:'pest', title:'BPH & Stem Borer Peak', note:'Rice: Stem borer first generation. Cotton: CLCuV whitefly pressure. Scout weekly.', color:'#880e4f'},
-  {month:'Aug', season:'Kharif', type:'climate', title:'Peak Monsoon', note:'PMD: Heaviest rains Aug. Flood risk in low-lying Hazari fields. Drainage critical.', color:'#1976d2'},
-  {month:'Aug', season:'Kharif', type:'pest', title:'Cotton Bollworm Window', note:'Pink + American bollworm. 2nd gen rice stem borer. BPH surge in rice.', color:'#880e4f'},
-  {month:'Aug', season:'Kharif', type:'harvest', title:'Mung Bean Harvest', note:'70-day crop sown Apr harvested by mid-Aug. Price sensitive — monitor Multan mandi.', color:'#33691e'},
-  {month:'Sep', season:'Kharif', type:'climate', title:'Monsoon Withdrawal', note:'PMD: Monsoon withdraws from South Punjab mid-Sep. Humidity remains high.', color:'#1976d2'},
-  {month:'Sep', season:'Kharif', type:'harvest', title:'Cotton Picking Begins', note:'First pick of early-sown cotton. 2nd and 3rd picks: Oct–Nov.', color:'#33691e'},
-  {month:'Oct', season:'Rabi', type:'climate', title:'Rabi Season Onset', note:'Temperatures drop to 20–28°C. PMD: No monsoon rain. Ideal land prep window.', color:'#3949ab'},
-  {month:'Oct', season:'Rabi', type:'sowing', title:'Canola / Rapeseed Sowing', note:'1–31 Oct ideal. Moderate salinity tolerance. Good rotation after Kharif mung.', color:'#6a1b9a'},
-  {month:'Oct', season:'Rabi', type:'harvest', title:'Rice Harvest (1121 Basmati)', note:'Harvest Oct–Nov. Monitor golden discolouration. Avoid early harvest — price penalty.', color:'#33691e'},
-  {month:'Nov', season:'Rabi', type:'sowing', title:'Wheat Sowing Window', note:'Optimal: 1–30 Nov. Akbar-2019 or Borlaug-2016. DAP 1 bag/ac at sowing.', color:'#3949ab'},
-  {month:'Nov', season:'Rabi', type:'climate', title:'First Foggy Nights', note:'PMD: Fog settles in Nov. Yellow rust risk begins. Scout from Dec onward.', color:'#3949ab'},
-  {month:'Dec', season:'Rabi', type:'climate', title:'Cold Season — Peak Fog', note:'Min temperatures 2–8°C. Dense fog slows growth. Wheat tillering phase.', color:'#3949ab'},
-  {month:'Jan', season:'Rabi', type:'pest', title:'Yellow Rust Alert Window', note:'PMD: Cool humid fog = yellow rust optimal. Scout flag leaf weekly from Jan.', color:'#880e4f'},
-  {month:'Jan', season:'Rabi', type:'climate', title:'Peak Cold', note:'Min <5°C possible. Wheat in tillering-jointing transition. Delay urea if frost expected.', color:'#3949ab'},
-  {month:'Feb', season:'Rabi', type:'pest', title:'Aphid Pressure — Wheat', note:'Wheat aphids build from Feb. Also BYDV risk. Scout 10+ aphids/tiller threshold.', color:'#880e4f'},
-  {month:'Feb', season:'Rabi', type:'climate', title:'Warming Begins', note:'PMD: Temps rise to 18–25°C. Wheat enters jointing. Urea top-dress timing.', color:'#3949ab'},
-  {month:'Mar', season:'Rabi', type:'pest', title:'Rust & Karnal Bunt Risk', note:'March warm + humid = Karnal bunt risk. Heading spray with Propiconazole 25EC.', color:'#880e4f'},
-  {month:'Mar', season:'Rabi', type:'harvest', title:'Canola Harvest', note:'Mar–Apr. Canola swathing 2 weeks before full maturity. Sell to local oil mills.', color:'#33691e'},
-  {month:'Apr', season:'Rabi', type:'harvest', title:'Wheat Harvest', note:'10 Apr–10 May. Combine harvest. Sell immediately if storage limited.', color:'#33691e'},
-];
+const PMD_CALENDAR = []; // Calendar advisories are projected from the current, region-scoped knowledge entries.
 
 function renderCropCalendar() {
   if(!S.cropCalendarEvents) S.cropCalendarEvents=[];
@@ -10558,19 +9383,21 @@ function renderCropCalendar() {
     custom:'border-left:3px solid var(--bl);background:var(--bll)',
   };
 
-  const southPunjabProfile = typeof MARKET_INTEL !== 'undefined' && !!MARKET_INTEL.isSouthPunjabMarket?.();
+  const context=FARM_KB.regionContext();
   const profileNote = document.getElementById('cal-profile-note');
-  if(profileNote) profileNote.textContent = southPunjabProfile
-    ? 'PMD-aligned calendar for the South Punjab profile. Tap + Add Event to add custom field notes.'
-    : 'Regional calendar is paused for this farm profile. Add custom events based on your local crop calendar.';
+  if(profileNote) profileNote.textContent = `Current, region-matched advisory entries for ${context.label}; expired dated items are hidden. Tap + Add Event for a farm note.`;
 
-  // Merge only matching regional defaults with the farm's custom events.
+  const kbEvents=FARM_KB.getEntries({region:context},todayStr()).map(e=>{
+    const month=months[Math.max(0,Math.min(11,Number((e.valid_from||'').slice(5,7))-1))]||curMonth;
+    const actions=(e.actions||[]).map(x=>typeof x==='string'?x:x.action||'').filter(Boolean).join(' · ');
+    return {month,season:e.season||'',type:e.type==='dated_advisory'?'sowing':'climate',title:e.title,note:`${e.valid_from} to ${e.valid_until}. ${actions}${e.why?' · '+e.why:''}`,source:'knowledge'};
+  });
   const allEvents = [
-    ...(southPunjabProfile ? PMD_CALENDAR : []).filter(e => {
+    ...kbEvents.filter(e => {
       if(seasonFilter!=='all'&&e.season!==seasonFilter) return false;
       if(typeFilter!=='all'&&e.type!==typeFilter) return false;
       return true;
-    }).map(e=>({...e, source:'pmd'})),
+    }),
     ...S.cropCalendarEvents.filter(e=>{
       if(typeFilter!=='all'&&e.type!==typeFilter) return false;
       return true;
@@ -10658,179 +9485,118 @@ function deleteCalEvent(id) {
 }
 
 // ================================================================
-// FARM INTELLIGENCE V2 - SUPPORTED CROP LOCK + FIELD OBSERVATIONS
-// Additive migration layer. Keeps old records, but new planning and
-// intelligence are limited to the nine supported South Punjab crops.
 // ================================================================
-const AFM_SUPPORTED_CROPS = [
-  {id:'crop-cotton', name:'Cotton', emoji:'🪴', season:'Kharif', days:165, notes:'South Punjab cotton belt crop'},
-  {id:'crop-wheat', name:'Wheat', emoji:'🌾', season:'Rabi', days:130, notes:'Winter staple; terminal heat sensitive'},
-  {id:'crop-rice', name:'Rice', emoji:'🍚', season:'Kharif', days:125, notes:'Canal/tubewell irrigation; drainage critical'},
-  {id:'crop-maize', name:'Maize', emoji:'🌽', season:'Kharif', days:110, notes:'FAW and heat stress watch'},
-  {id:'crop-sesame', name:'Sesame', emoji:'🌿', season:'Kharif', days:90, notes:'Waterlogging sensitive oilseed'},
-  {id:'crop-mungbean', name:'Mung Bean', emoji:'🌿', season:'Kharif', days:70, notes:'Short-duration pulse; whitefly/MYMV watch'},
-  {id:'crop-sunflower', name:'Sunflower', emoji:'🌻', season:'Kharif/Rabi', days:105, notes:'Oilseed rotation option'},
-  {id:'crop-mustard-canola', name:'Mustard / Canola', emoji:'🌼', season:'Rabi', days:120, notes:'Oilseed rotation after mungbean'},
-  {id:'crop-onion', name:'Onion', emoji:'🧅', season:'Rabi', days:125, notes:'High-value crop; thrips and humidity watch'},
-];
-
-const AFM_CROP_ALIASES = {
-  'mungbean':'Mung Bean',
-  'mung bean':'Mung Bean',
-  'mung':'Mung Bean',
-  'cotton':'Cotton',
-  'cotton (narma)':'Cotton',
-  'narma':'Cotton',
-  'wheat':'Wheat',
-  'rice':'Rice',
-  'rice (basmati 1121)':'Rice',
-  'maize':'Maize',
-  'corn':'Maize',
-  'sesame':'Sesame',
-  'til':'Sesame',
-  'sunflower':'Sunflower',
-  'canola':'Mustard / Canola',
-  'canola / rapeseed':'Mustard / Canola',
-  'mustard':'Mustard / Canola',
-  'mustard / canola':'Mustard / Canola',
-  'rapeseed':'Mustard / Canola',
-  'onion':'Onion',
-  'onion / garlic':'Onion',
-};
+// FARM CATALOG INTEGRATION
+// Farm Knowledge is the single crop catalog; S.crops contains only this
+// farm's selected/master records and is never a second advice database.
+// ================================================================
+const AFM_SUPPORTED_CROPS = FARM_KB.cropCatalog();
 
 function afmCanonicalCrop(name) {
-  const raw = (name || '').toString().trim();
-  if(!raw) return '';
-  return AFM_CROP_ALIASES[raw.toLowerCase()] || raw;
+  return FARM_KB.canonical(name);
 }
-
 function afmIsSupportedCrop(name) {
-  const canonical = afmCanonicalCrop(name);
-  return AFM_SUPPORTED_CROPS.some(c => c.name === canonical);
+  return !!FARM_KB.cropId(name);
 }
-
 function afmSupportedCropCatalog() {
-  return AFM_SUPPORTED_CROPS.map(c => ({...c}));
+  return FARM_KB.cropCatalog();
 }
-
-function afmNormalizeSupportedCrops() {
-  if(typeof S === 'undefined') return false;
+function afmEnsureCropRecord(value) {
+  const knowledgeId = FARM_KB.cropId(value);
+  const name = FARM_KB.canonical(value);
+  if (!knowledgeId || !name || typeof S === 'undefined') return null;
+  if (!Array.isArray(S.crops)) S.crops = [];
+  const existing = S.crops.find(c => String(c.knowledgeId || '') === knowledgeId || afmCanonicalCrop(c.name) === name);
+  if (existing) return existing;
+  const catalog = AFM_SUPPORTED_CROPS.find(c => c.knowledgeId === knowledgeId);
+  if (!catalog) return null;
+  const preferredId = `crop-${knowledgeId}`;
+  const id = S.crops.some(c => String(c.id) === preferredId) ? uid() : preferredId;
+  const record = {id, knowledgeId, name, emoji:catalog.emoji || '🌱'};
+  S.crops.push(record);
+  return record;
+}
+function afmNormalizeSupportedCrops(state) {
+  state = state || (typeof S !== 'undefined' ? S : null);
+  if (!state) return false;
   let changed = false;
-  // Preserve every user crop and its ID. The intelligence catalog is a reference library,
-  // never a replacement for the farm's master crop records.
-  if(!Array.isArray(S.crops)) { S.crops = []; changed = true; }
-  if(!S.crops.length && (typeof FARM_SETTINGS === 'undefined' || FARM_SETTINGS.get('agronomyRegion') !== 'other')) {
-    AFM_SUPPORTED_CROPS.forEach(base => S.crops.push({...base, id:uid()}));
-    changed = true;
-  }
-  if(!S.fieldObservations) { S.fieldObservations = []; changed = true; }
-  if(changed) save();
+  if (!Array.isArray(state.crops)) { state.crops = []; changed = true; }
+  if (!Array.isArray(state.fieldObservations)) { state.fieldObservations = []; changed = true; }
+  state.crops.forEach(c => {
+    if(!c || typeof c!=='object') return;
+    const storedId=String(c.knowledgeId||'');
+    const knowledgeId=FARM_KB.getCropRecord(storedId)?storedId:FARM_KB.cropId(c.name);
+    if(storedId&&!FARM_KB.getCropRecord(storedId)) { delete c.knowledgeId; changed=true; }
+    if(knowledgeId && !c.knowledgeId) { c.knowledgeId=knowledgeId; changed=true; }
+    const canonical=knowledgeId?FARM_KB.canonical(knowledgeId):'';
+    if(canonical && c.name!==canonical) { c.name=canonical; changed=true; }
+    const catalog=knowledgeId?AFM_SUPPORTED_CROPS.find(x=>x.knowledgeId===knowledgeId):null;
+    if(catalog && !c.emoji) { c.emoji=catalog.emoji||'🌱'; changed=true; }
+    // Do not merge records with a shared name here: historical crop IDs may be referenced by farm records.
+  });
+  if (changed && state === S && typeof save === 'function') save();
   return changed;
 }
 
 function afmInstallCropDefaults() {
-  if(typeof KHARIF_CROPS !== 'undefined') {
-    KHARIF_CROPS.splice(0, KHARIF_CROPS.length,
-      {name:'Mung Bean',emoji:'🌿',fit:'excellent',sow:'Mar 15-May 15',days:'65-70',yield:'6-10 Mnd/Ac',water:'3-4 irr',price:'Rs 7,500/Mnd',roi:'Rs 35-55k',note:'Good fit for clay Gamowala fields. Scout whitefly before any spray.'},
-      {name:'Cotton',emoji:'🪴',fit:'excellent',sow:'Apr 20-May 31',days:'150-180',yield:'15-25 Mnd/Ac',water:'6-8 irr',price:'Rs 2,800/Mnd',roi:'Rs 25-45k',note:'Cotton belt crop. Whitefly, jassid and pink bollworm decisions must be scouting-led.'},
-      {name:'Rice',emoji:'🍚',fit:'good',sow:'Jun 1-Jul 15',days:'120-130',yield:'18-25 Mnd/Ac',water:'Flood/alternate wetting',price:'Rs 3,200/Mnd',roi:'Rs 30-50k',note:'Best on water-retentive fields. Avoid salinity and watch monsoon drainage.'},
-      {name:'Maize',emoji:'🌽',fit:'good',sow:'Feb-Mar / Jul-Aug',days:'100-115',yield:'45-65 Mnd/Ac',water:'5-7 irr',price:'Rs 1,900/Mnd',roi:'Rs 20-40k',note:'High heat demand but FAW scouting is mandatory from whorl stage.'},
-      {name:'Sesame',emoji:'🌿',fit:'good',sow:'Jun-Jul',days:'85-95',yield:'5-8 Mnd/Ac',water:'2-3 light irr',price:'Rs 10,000/Mnd',roi:'Rs 30-55k',note:'Profitable low-input oilseed. Do not allow waterlogging after monsoon rain.'},
-      {name:'Sunflower',emoji:'🌻',fit:'good',sow:'Feb-Mar / Jul-Aug',days:'95-110',yield:'12-18 Mnd/Ac',water:'4-5 irr',price:'Rs 1,800/Mnd',roi:'Rs 10-25k',note:'Useful rotation option; protect flowering and head fill moisture.'}
-    );
-  }
-  if(typeof RABI_CROPS !== 'undefined') {
-    RABI_CROPS.splice(0, RABI_CROPS.length,
-      {name:'Wheat',emoji:'🌾',fit:'excellent',sow:'Nov 1-Nov 30',days:'120-140',yield:'25-35 Mnd/Ac',water:'4-5 irr',price:'Rs 3,900/Mnd',roi:'Rs 28-45k',note:'Core Rabi crop. Protect CRI irrigation and avoid terminal heat delays.'},
-      {name:'Mustard / Canola',emoji:'🌼',fit:'good',sow:'Oct 1-Nov 10',days:'110-130',yield:'8-14 Mnd/Ac',water:'3-4 irr',price:'Rs 5,500/Mnd',roi:'Rs 20-35k',note:'Good oilseed rotation after mungbean. Aphid scouting at flowering is critical.'},
-      {name:'Onion',emoji:'🧅',fit:'caution',sow:'Oct-Nov transplant',days:'120-150',yield:'60-100 Mnd/Ac',water:'6-8 irr',price:'Rs 400-1,200/Mnd',roi:'Variable',note:'High labour and price risk. Thrips pressure and humidity disease risk need field tracking.'}
-    );
-  }
+  const catalog = FARM_KB.cropCatalog();
+  const rows = catalog.map(c => {
+    const crop = FARM_KB.getCropRecord(c.knowledgeId);
+    const tpl = FARM_KB.scheduleFor(c.knowledgeId);
+    const guide = FARM_KB.getGuide(c.knowledgeId);
+    const windows = tpl && tpl.locallyApplicable ? Object.values(tpl.sowing || {}).flat() : [];
+    const sow = windows.map(w => `${w.from}–${w.to}`).join(' · ') || 'No current regional window';
+    const days = c.days ? `${c.days} (legacy estimate)` : 'Not established';
+    return {
+      name:c.name, emoji:c.emoji, fit:'review', sow, days,
+      yield:'Use this farm\'s recorded yield', water:'Use field and irrigation records',
+      price:'Update in Local Market', roi:'Calculate from current farm data',
+      note:guide && guide.decision_focus || crop && crop.coverage || 'No crop-specific guidance for this region yet.'
+    };
+  });
+  if (typeof KHARIF_CROPS !== 'undefined') KHARIF_CROPS.splice(0, KHARIF_CROPS.length, ...rows.filter(c => /kharif/i.test(cropSeason(c.name))));
+  if (typeof RABI_CROPS !== 'undefined') RABI_CROPS.splice(0, RABI_CROPS.length, ...rows.filter(c => /rabi/i.test(cropSeason(c.name))));
 
-  if(typeof PEST_DEFAULTS !== 'undefined') {
-    PEST_DEFAULTS['Mungbean'] = PEST_DEFAULTS['Mung Bean'];
-    PEST_DEFAULTS['Mustard / Canola'] = PEST_DEFAULTS['Canola'] || [];
-    PEST_DEFAULTS['Maize'] = [
-      {pest:'Fall Army Worm',stage:'Whorl (10-45d)',chemical:'Emamectin / Chlorantraniliprole',dose:'Label dose',price:1800},
-      {pest:'Stem Borer',stage:'Vegetative',chemical:'Chlorantraniliprole',dose:'150ml/ac',price:1600},
-      {pest:'Leaf Blight',stage:'Tasseling',chemical:'Mancozeb / Azoxystrobin',dose:'Label dose',price:700},
-    ];
-    PEST_DEFAULTS['Sesame'] = [
-      {pest:'Phytophthora Stem Blight',stage:'Seedling',chemical:'Seed treatment + drainage',dose:'Preventive',price:350},
-      {pest:'Gall Midge',stage:'Flowering',chemical:'Dimethoate / Chlorpyrifos',dose:'Label dose',price:700},
-      {pest:'Whitefly',stage:'Vegetative',chemical:'Acetamiprid / Spiromesifen',dose:'Label dose',price:800},
-    ];
-    PEST_DEFAULTS['Onion'] = [
-      {pest:'Thrips',stage:'Vegetative-Bulbing',chemical:'Spinosad / Abamectin rotation',dose:'Label dose',price:1600},
-      {pest:'Purple Blotch',stage:'Bulbing',chemical:'Mancozeb / Tebuconazole',dose:'Label dose',price:800},
-      {pest:'Downy Mildew',stage:'Cool humid periods',chemical:'Mancozeb preventive',dose:'Label dose',price:600},
-    ];
-  }
+  function clearObject(obj) { if (!obj) return; Object.keys(obj).forEach(k => delete obj[k]); }
+  clearObject(PEST_DEFAULTS); clearObject(FERT_DEFAULTS); clearObject(IRR_DEFAULTS);
+  clearObject(CROP_STAGE_TASKS);
 
-  if(typeof FERT_DEFAULTS !== 'undefined') {
-    FERT_DEFAULTS['Mungbean'] = FERT_DEFAULTS['Mung Bean'];
-    FERT_DEFAULTS['Mustard / Canola'] = FERT_DEFAULTS['Canola'] || [];
-    FERT_DEFAULTS['Maize'] = [{stage:'Sowing',fert:'DAP',qty:'1 bag/ac',price:6200},{stage:'V5',fert:'Urea',qty:'1 bag/ac',price:5500},{stage:'Pre-tassel',fert:'Urea',qty:'0.75 bag/ac',price:4200}];
-    FERT_DEFAULTS['Sesame'] = [{stage:'Sowing',fert:'DAP',qty:'0.75 bag/ac',price:4650},{stage:'Vegetative',fert:'Urea',qty:'0.5 bag/ac',price:2750},{stage:'Pre-flowering',fert:'Borax foliar',qty:'250g/ac',price:600}];
-    FERT_DEFAULTS['Onion'] = [{stage:'Transplant',fert:'DAP',qty:'1 bag/ac',price:6200},{stage:'Establishment',fert:'Urea',qty:'0.5 bag/ac',price:2750},{stage:'Bulbing',fert:'SOP',qty:'0.5 bag/ac',price:3000}];
-  }
-
-  if(typeof IRR_DEFAULTS !== 'undefined') {
-    IRR_DEFAULTS['Mungbean'] = IRR_DEFAULTS['Mung Bean'];
-    IRR_DEFAULTS['Mustard / Canola'] = IRR_DEFAULTS['Canola'] || [{day:0,action:'Pre-sowing irrigation'},{day:25,action:'Rosette irrigation'},{day:55,action:'Flowering irrigation'},{day:80,action:'Pod fill irrigation'}];
-    IRR_DEFAULTS['Maize'] = [{day:0,action:'Pre-sowing irrigation'},{day:12,action:'Emergence irrigation'},{day:35,action:'Knee-high irrigation'},{day:55,action:'Tasseling irrigation'},{day:75,action:'Grain fill irrigation'}];
-    IRR_DEFAULTS['Sesame'] = [{day:0,action:'Light pre-sowing irrigation'},{day:18,action:'Establishment irrigation'},{day:40,action:'Flowering irrigation'},{day:62,action:'Capsule fill irrigation'}];
-    IRR_DEFAULTS['Onion'] = [{day:0,action:'Transplant irrigation'},{day:8,action:'Establishment irrigation'},{day:25,action:'Vegetative irrigation'},{day:55,action:'Bulbing irrigation'},{day:85,action:'Bulb sizing irrigation'}];
-  }
-
-  if(typeof CROP_STAGE_TASKS !== 'undefined') {
-    CROP_STAGE_TASKS['Mungbean'] = CROP_STAGE_TASKS['Mung Bean'];
-    CROP_STAGE_TASKS['Mustard / Canola'] = CROP_STAGE_TASKS['Canola'] || [];
-    CROP_STAGE_TASKS['Maize'] = [
-      {daysFromSow:0,stage:'Sowing',title:'Seed sowing and basal fertilizer',cat:'Seed',assignTo:'Both'},
-      {daysFromSow:12,stage:'Whorl',title:'Scout for fall army worm',cat:'Spray',assignTo:'Both'},
-      {daysFromSow:20,stage:'Vegetative',title:'Urea split 1',cat:'Fertilizer',assignTo:'Both'},
-      {daysFromSow:35,stage:'Vegetative',title:'Irrigation and weed check',cat:'Irrigation',assignTo:'Partner'},
-      {daysFromSow:55,stage:'Tasseling',title:'Critical irrigation at tasseling',cat:'Irrigation',assignTo:'Partner'},
-      {daysFromSow:105,stage:'Harvest',title:'Harvest and record yield',cat:'Harvest',assignTo:'Both'},
-    ];
-    CROP_STAGE_TASKS['Sesame'] = [
-      {daysFromSow:0,stage:'Sowing',title:'Raised-bed sowing and seed treatment',cat:'Seed',assignTo:'Both'},
-      {daysFromSow:15,stage:'Seedling',title:'Check drainage after rain',cat:'Irrigation',assignTo:'Partner'},
-      {daysFromSow:25,stage:'Vegetative',title:'Scout whitefly and aphid',cat:'Spray',assignTo:'Both'},
-      {daysFromSow:40,stage:'Flowering',title:'Boron foliar if needed',cat:'Fertilizer',assignTo:'Both'},
-      {daysFromSow:55,stage:'Capsule',title:'Scout gall midge and capsule borer',cat:'Spray',assignTo:'Both'},
-      {daysFromSow:90,stage:'Harvest',title:'Harvest before capsule shattering',cat:'Harvest',assignTo:'Both'},
-    ];
-    CROP_STAGE_TASKS['Onion'] = [
-      {daysFromSow:0,stage:'Transplant',title:'Transplant and irrigate',cat:'Labor',assignTo:'Both'},
-      {daysFromSow:15,stage:'Establishment',title:'Gap filling and first thrips scout',cat:'Labor',assignTo:'Both'},
-      {daysFromSow:25,stage:'Vegetative',title:'Urea split 1',cat:'Fertilizer',assignTo:'Both'},
-      {daysFromSow:45,stage:'Vegetative',title:'Scout thrips and purple blotch',cat:'Spray',assignTo:'Both'},
-      {daysFromSow:70,stage:'Bulbing',title:'SOP and moisture monitoring',cat:'Fertilizer',assignTo:'Both'},
-      {daysFromSow:110,stage:'Maturity',title:'Stop irrigation for curing',cat:'Irrigation',assignTo:'Partner'},
-      {daysFromSow:125,stage:'Harvest',title:'Harvest, cure and grade bulbs',cat:'Harvest',assignTo:'Both'},
-    ];
-  }
-
-  if(typeof PEST_CALENDAR !== 'undefined') {
-    PEST_CALENDAR['Mungbean'] = PEST_CALENDAR['Mung Bean'];
-    PEST_CALENDAR['Mustard / Canola'] = PEST_CALENDAR['Canola'];
-    PEST_CALENDAR['Onion'] = [
-      {pest:'Thrips',type:'insect',stageDays:[15,105],stage:'Vegetative -> Bulbing',weatherTrigger:c=>c.temp>24&&c.humid<70,weatherNote:'Warm dry wind and dusty leaves increase onion thrips pressure.',seasonal:'Nov-Apr, worst during dry warm spells.',symptom:'Silver streaks, curled tips, stunted bulbs.',action:'Scout first. If threshold exceeds, rotate Spinosad/Abamectin/Emamectin and avoid repeated MoA.',threshold:'5-10 thrips per leaf or visible silvering on 20% plants.',costAc:1600},
-      {pest:'Purple Blotch',type:'fungal',stageDays:[45,120],stage:'Vegetative -> Maturity',weatherTrigger:c=>c.humid>72||c.rain7>10,weatherNote:'Humid/foggy nights and leaf wetness trigger Alternaria purple blotch.',seasonal:'Jan-Mar humid windows.',symptom:'Purple oval leaf spots with yellow margins; tips die back.',action:'Improve air flow, avoid late irrigation on foliage, use Mancozeb/Tebuconazole only when symptoms/risk justify.',threshold:'First lesions on 5% plants.',costAc:800},
-      {pest:'Downy Mildew',type:'fungal',stageDays:[35,100],stage:'Vegetative -> Bulbing',weatherTrigger:c=>c.humid>82&&c.temp>10&&c.temp<24,weatherNote:'Cool humid fog creates downy mildew risk.',seasonal:'Dec-Feb fog periods.',symptom:'Pale patches, grey-violet growth, collapsing leaves.',action:'Preventive Mancozeb/Metalaxyl-mix during repeated fog only; avoid blind routine sprays.',threshold:'Symptoms on first patches plus continuing humidity.',costAc:900},
-      {pest:'Cutworm',type:'insect',stageDays:[0,25],stage:'Transplant -> Establishment',weatherTrigger:c=>c.temp>16&&c.humid>55,weatherNote:'Larvae cut new transplants at soil level, especially after weedy fallow.',seasonal:'Early Rabi establishment.',symptom:'Cut seedlings lying on soil, larvae hiding near base.',action:'Evening scouting. Spot treat only affected patches.',threshold:'3% cut plants or active larvae in rows.',costAc:600},
-    ];
-  }
+  catalog.forEach(c => {
+    const schedule = FARM_KB.scheduleFor(c.knowledgeId);
+    const local = !!(schedule && schedule.locallyApplicable);
+    if (local) {
+      const tasks = schedule.tasks || [];
+      CROP_STAGE_TASKS[c.name] = tasks.map(t => ({
+        daysFromSow:Number(t.from) || 0,
+        stage:t.stage || (schedule.stages || []).find(s => Number(t.from) >= Number(s.from) && Number(t.from) <= Number(s.to))?.label || 'Field work',
+        title:t.title || t.detail || 'Review planned field operation',
+        cat:t.kind === 'fertilizer' ? 'Fertilizer' : t.kind === 'irrigation' ? 'Irrigation' : t.kind === 'harvest' ? 'Harvest' : 'Other',
+        assignTo:'Both', sourceStatus:'reference_only'
+      }));
+      FERT_DEFAULTS[c.name] = tasks.filter(t => t.kind === 'fertilizer').map(t => ({stage:`Day ${t.from}${t.to !== t.from ? `–${t.to}` : ''}`,fert:t.title,qty:'Confirm from current soil test and local guidance',price:0}));
+      IRR_DEFAULTS[c.name] = tasks.filter(t => t.kind === 'irrigation').map(t => ({day:Number(t.from) || 0,action:t.title}));
+    }
+    const thresholds = FARM_KB.getThresholds(c.knowledgeId).filter(t => FARM_KB.regionMatches(t.region, FARM_KB.regionContext()));
+    if (thresholds.length) PEST_DEFAULTS[c.name] = thresholds.map(t => ({
+      pest:t.pest_name, stage:(t.crop_stage || []).join(', ') || 'Stage-specific sampling required',
+      chemical:'No treatment preselected. Scout and confirm the local threshold first.',
+      dose:'Use only a locally registered product label if action is justified.', price:0,
+      region:t.source_region, status:t.status, sourceIds:t.sources || []
+    }));
+  });
+}
+function cropSeason(name) {
+  const c = FARM_KB.getCropRecord(name);
+  return c && c.calendar_template && c.calendar_template.season || '';
 }
 
 afmInstallCropDefaults();
 afmNormalizeSupportedCrops();
-
 window.AFM_SUPPORTED_CROPS = AFM_SUPPORTED_CROPS;
 window.afmCanonicalCrop = afmCanonicalCrop;
 window.afmIsSupportedCrop = afmIsSupportedCrop;
+window.afmSupportedCropCatalog = afmSupportedCropCatalog;
+window.afmEnsureCropRecord = afmEnsureCropRecord;
 window.afmNormalizeSupportedCrops = afmNormalizeSupportedCrops;
 
 const _afmResetToDefault = resetToDefault;
@@ -10842,8 +9608,6 @@ resetToDefault = function() {
   renderCycles();
 };
 
-
-// ================================================================
 // AUDIT: record every delete on the farm-ledger side (Khata logs its own deletes)
 // Wraps each delete function: snapshot the record, run the original (it may be cancelled
 // at the confirm() prompt), and log only if the record is really gone afterwards.

@@ -13,15 +13,15 @@ function makeEnv({ mirrorJson } = {}) {
   const toasts = [];
   const ctx = vm.createContext({ console, Date, JSON, Math, Promise, Error, Object, Array, Number, String, Uint32Array, crypto, setTimeout, clearTimeout,
     indexedDB: new IDBFactory(), localStorage, window: {}, document: { getElementById: () => null, addEventListener() {}, visibilityState: 'visible' },
-    toast: m => toasts.push(m), updateStorageStatusUI() {}, renderBackupSettings() {}, _cycleMatchCache: new Map() });
+    toast: m => toasts.push(m), updateStorageStatusUI() {}, renderBackupSettings() {}, FARM_SETTINGS:{get:()=> 'PKR'}, _cycleMatchCache: new Map() });
   ctx.window.indexedDB = ctx.indexedDB;
   const code = [
     stmt(/const AFM_STORAGE_KEY = /), stmt(/const AFM_DB_NAME = /), stmt(/const AFM_DB_VERSION = /), stmt(/const AFM_STATE_STORE = /), stmt(/const AFM_STATE_ID = /),
     stmt(/const AFM_ARRAY_KEYS = \[/), 'let _uidSeq = 0;', stmt(/let _afmDbPromise = null;/), stmt(/let _afmStorageReady = false;/), stmt(/let _afmStorageProblem = '';/),
     stmt(/const AFM_MIRROR_MAX_CHARS = /), 'let _afmSavePending = false; let _afmSaveTimer = null;',
-    ...['afmDefaultSeason','defaultState','normalizeStateShape','uid','afmRefKey','afmCloneState','afmRepairDuplicateIds','afmAddMigrationWarning','afmRepairReferencesToDuplicateIds',
-      'afmEnsureFieldPlaceholder','afmEnsureCropPlaceholder','afmNormalizeRecordReferences','afmNormalizeReferences','afmNormalizePartnerFieldAssignments',
-      'afmRepairLinkedCycleIds','afmRepairInventedFieldDefaults','afmIsMoneyActivity','afmClampPct','afmPartnerShareRows','afmNormalizePartnerShares',
+    ...['afmDefaultSeason','defaultState','normalizeStateShape','uid','afmRefKey','afmCloneState','afmMigrateFieldSoilProfiles','afmRepairDuplicateIds','afmAddMigrationWarning','afmRepairReferencesToDuplicateIds',
+      'afmEnsureFieldPlaceholder','afmEnsureCropPlaceholder','afmNormalizeRecordReferences','afmNormalizeReferences','afmNormalizePartnerFieldAssignments','afmCurrencyLabel','afmCurrencyFractionDigits','afmRoundMoney',
+      'afmRepairLinkedCycleIds','afmRepairInventedFieldDefaults','afmIsMoneyActivity','afmClampPct','afmHasAmbiguousPartnerAssignmentForActivity','afmPartnerShareRows','afmNormalizePartnerShares',
       'afmFieldIdsFor','afmCropIdFor','afmSettlementPartnerId','afmAllocatedToActivity','afmSettlementItemsForPartner','afmPlanSettlementAllocations','afmMigrateSettlementAllocations',
       'afmPrepareFarmState','afmApplyIdentityMigration','afmSavePreIdentityMigrationCopy','afmSavePreCanonicalRepairCopy','readLegacyState','openAfmDb','afmDbGet','afmDbSet',
       '_afmStamp','initStateStorage','_afmWriteNow','saveIndexedDbBackedState','_afmFlushPendingSave','loadState'].map(n => extractFunction(src, n)),

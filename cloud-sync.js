@@ -99,8 +99,11 @@ const AFM_CLOUD = (() => {
       schema:'fasorix-farm-v1',
       farm:JSON.parse(JSON.stringify(S)),
       cropTracker,
-      settings:{farmName:s.farmName,farmSubtitle:s.farmSubtitle,ownerName:s.ownerName,locationName:s.locationName,latitude:s.latitude,longitude:s.longitude,currency:s.currency,yieldUnit:s.yieldUnit,season:s.season,agronomyRegion:s.agronomyRegion,marketCountry:s.marketCountry,marketRegion:s.marketRegion}
+      settings:syncableSettings(s)
     };
+  }
+  function syncableSettings(s) {
+    return {farmName:s.farmName,farmSubtitle:s.farmSubtitle,ownerName:s.ownerName,locationName:s.locationName,latitude:s.latitude,longitude:s.longitude,currency:s.currency,yieldUnit:s.yieldUnit,season:s.season,agronomyRegion:s.agronomyRegion,knowledgeRegionId:s.knowledgeRegionId,marketCountry:s.marketCountry,marketRegion:s.marketRegion};
   }
   function unpackSnapshot(value) {
     return ['fasorix-farm-v1','agrivanta-farm-v1'].includes(value?.schema) ? {farm:value.farm,settings:value.settings || {},cropTracker:value.cropTracker || null} : {farm:value,settings:{},cropTracker:null};
@@ -114,7 +117,8 @@ const AFM_CLOUD = (() => {
       || (typeof CROP_TRACKER !== 'undefined' && (CROP_TRACKER.getAllTrackers?.() || []).length > 0);
   }
   async function keepLocalCopy() {
-    const copy = {at:new Date().toISOString(),state:JSON.parse(JSON.stringify(S)),cropTracker:typeof CROP_TRACKER !== 'undefined' ? CROP_TRACKER.getStateSnapshot?.() || null : null};
+    const settings=typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get():{};
+    const copy = {at:new Date().toISOString(),state:JSON.parse(JSON.stringify(S)),settings:syncableSettings(settings),cropTracker:typeof CROP_TRACKER !== 'undefined' ? CROP_TRACKER.getStateSnapshot?.() || null : null};
     try { if(typeof afmDbSet === 'function') await afmDbSet('pre-cloud-download-' + Date.now(), copy); return; } catch(_) {}
     try { localStorage.setItem('agrivanta_pre_cloud_download_v1', JSON.stringify(copy)); } catch(_) {}
   }

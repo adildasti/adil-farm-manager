@@ -1,6 +1,6 @@
 // ================================================================
 // VILLICUS — settings.js
-// Farm identity, region, currency, location, weather coordinates, AI API key
+// Farm identity, region, currency, location, weather coordinates, and cloud sync
 // All stored in localStorage under 'afm_settings' for installed-user compatibility.
 // ================================================================
 
@@ -19,79 +19,48 @@ const FARM_SETTINGS = (() => {
     longitude:       null,
     currency:        'PKR',
     agronomyRegion:  'south-punjab',
+    knowledgeRegionId:'PK-PB-SP',
     marketCountry:   'Pakistan',
     marketRegion:    '',
     yieldUnit:       'Maund',
-    salineWaterMode: false,        // Enables saline blending alerts globally
+    salineWaterMode: false,        // Adds a water-quality review reminder; no blend rate is inferred
     season:          '',           // overrides S.season when set
     setupDone:       false,
-    // ── AI Provider (user-configurable) ─────────────────────────
-    aiProvider:      'gemini',     // gemini | anthropic | deepseek | groq | custom
-    aiApiKey:        '',           // API key for selected provider
-    aiApiUrl:        '',           // Custom endpoint URL (used when provider = custom)
-    aiModel:         '',           // Custom model name (optional override)
-    // Legacy — kept for backward compat, maps to aiApiKey on load
-    anthropicKey:    '',
   };
 
-  // Provider presets — URL, default model, key format hint, free tier note
-  const AI_PROVIDERS = [
-    {
-      id:       'gemini',
-      label:    'Google Gemini',
-      emoji:    '✨',
-      url:      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
-      model:    'gemini-2.0-flash',
-      keyHint:  'AIza…',
-      keyCheck: k => k.startsWith('AIza'),
-      freeNote: 'Free — 1,500 req/day · No card needed · aistudio.google.com → Get API Key',
-      webSearch: true,
-    },
-    {
-      id:       'groq',
-      label:    'Groq (Llama)',
-      emoji:    '⚡',
-      url:      'https://api.groq.com/openai/v1/chat/completions',
-      model:    'llama-3.3-70b-versatile',
-      keyHint:  'gsk_…',
-      keyCheck: k => k.startsWith('gsk_'),
-      freeNote: 'Free tier · Fast · console.groq.com → API Keys → Create',
-      webSearch: false,
-    },
-    {
-      id:       'deepseek',
-      label:    'DeepSeek',
-      emoji:    '🔍',
-      url:      'https://api.deepseek.com/v1/chat/completions',
-      model:    'deepseek-chat',
-      keyHint:  'sk-…',
-      keyCheck: k => k.length > 10,
-      freeNote: 'Free credits on signup · platform.deepseek.com → API Keys',
-      webSearch: false,
-    },
-    {
-      id:       'anthropic',
-      label:    'Anthropic Claude',
-      emoji:    '🤖',
-      url:      'https://api.anthropic.com/v1/messages',
-      model:    'claude-sonnet-4-20250514',
-      keyHint:  'sk-ant-…',
-      keyCheck: k => k.startsWith('sk-ant-'),
-      freeNote: 'Paid — $5 free credit on signup · console.anthropic.com → API Keys',
-      webSearch: true,
-    },
-    {
-      id:       'custom',
-      label:    'Custom / Other',
-      emoji:    '🔧',
-      url:      '',
-      model:    '',
-      keyHint:  'Your API key',
-      keyCheck: k => k.length > 4,
-      freeNote: 'Any OpenAI-compatible endpoint (LM Studio, Ollama, etc.)',
-      webSearch: false,
-    },
-  ];
+  function inferKnowledgeRegion(s) {
+    if((s.agronomyRegion||'south-punjab')!=='other') return 'PK-PB-SP';
+    const country=String(s.marketCountry||'Pakistan'), area=String(s.marketRegion||s.locationName||'').toLowerCase();
+    if(country==='Pakistan') return /south\s*punjab|taunsa|dera ghazi khan|d\.?\s*g\.?\s*khan|multan|rajanpur|layyah|bahawalpur/.test(area)?'PK-PB-SP':'PK';
+    if(country==='India') {
+      if(/punjab/.test(area)) return 'IN-PB';
+      if(/gujarat/.test(area)) return 'IN-GJ';
+      if(/maharashtra|nashik/.test(area)) return 'IN-MH';
+      if(/haryana|karnal/.test(area)) return 'IN-HR';
+      if(/tamil/.test(area)) return 'IN-TN';
+      return 'IN';
+    }
+    return 'global';
+  }
+
+  function regionChoices() {
+    const rows=typeof FARM_KB!=='undefined'?(FARM_KB.DATA.regions||[]).filter(r=>r.id!=='region-template'):[];
+    return rows.sort((a,b)=>Number(b.id==='PK-PB-SP')-Number(a.id==='PK-PB-SP'));
+  }
+
+  function countryNameForCode(code) {
+    return ({PK:'Pakistan',IN:'India',US:'United States',CA:'Canada',AU:'Australia',AE:'United Arab Emirates',GB:'United Kingdom'})[code]||'';
+  }
+
+  function onKnowledgeRegionChange() {
+    const id=document.getElementById('st-agronomy-region')?.value;
+    const region=regionChoices().find(r=>r.id===id);
+    const name=countryNameForCode(region?.country);
+    const country=document.getElementById('st-market-country');
+    if(name&&country&&[...country.options].some(o=>o.value===name)) country.value=name;
+    const note=document.getElementById('st-region-evidence-note');
+    if(note) note.textContent=region?`${region.name} · ${String(region.status||'reference_only').replace(/_/g,' ')}. Regional references do not become local instructions without validation.`:'Select a region to scope available guidance.';
+  }
 
   function load() {
     try {
@@ -100,11 +69,7 @@ const FARM_SETTINGS = (() => {
         const stored = JSON.parse(raw);
         const merged = Object.assign({}, DEFAULTS, stored);
         if (merged.currency === 'Rs') merged.currency = 'PKR'; // Same stored values; update only the display label.
-        // Migrate legacy anthropicKey → aiApiKey if new fields not yet set
-        if (!merged.aiApiKey && merged.anthropicKey) {
-          merged.aiApiKey    = merged.anthropicKey;
-          merged.aiProvider  = 'anthropic';
-        }
+        if(!stored.knowledgeRegionId) merged.knowledgeRegionId=inferKnowledgeRegion(merged);
         return merged;
       }
     } catch(e) {}
@@ -140,10 +105,10 @@ const FARM_SETTINGS = (() => {
   }
 
   function notifySettingsChanged(keys) {
-    const relevant = ['farmName','farmSubtitle','ownerName','locationName','latitude','longitude','currency','season','agronomyRegion','marketCountry','marketRegion'];
+    const relevant = ['farmName','farmSubtitle','ownerName','locationName','latitude','longitude','currency','season','agronomyRegion','knowledgeRegionId','marketCountry','marketRegion'];
     if(!keys.some(k => relevant.includes(k))) return;
     if(typeof AFM_CLOUD !== 'undefined' && typeof S !== 'undefined') AFM_CLOUD.scheduleSync(S);
-    if(keys.some(k => ['currency','marketCountry','marketRegion','agronomyRegion','locationName'].includes(k))) {
+    if(keys.some(k => ['currency','marketCountry','marketRegion','agronomyRegion','knowledgeRegionId','locationName'].includes(k))) {
       if(typeof MARKET_INTEL !== 'undefined') {
         MARKET_INTEL.invalidateCache();
         if(typeof renderDash === 'function') MARKET_INTEL.renderDashStrip();
@@ -159,6 +124,9 @@ const FARM_SETTINGS = (() => {
         CROP_TRACKER.renderDashStrip();
         if(document.getElementById('page-tracker')?.classList.contains('active')) CROP_TRACKER.renderTrackerPage();
       }
+      if(typeof FARM_ADVISOR!=='undefined') FARM_ADVISOR.renderIntelligencePage();
+      if(typeof ENGINE!=='undefined') ENGINE.recompute();
+      if(typeof renderCropCalendar==='function'&&document.getElementById('page-calendar')?.classList.contains('active')) renderCropCalendar();
     }
   }
 
@@ -298,13 +266,16 @@ const FARM_SETTINGS = (() => {
 
   // ── Is setup complete? ──────────────────────────────────────────
   function isSetupDone() {
-    return _settings.setupDone && !!_settings.latitude && !!_settings.longitude;
+    return _settings.setupDone && _settings.latitude!==null && _settings.latitude!=='' && _settings.longitude!==null && _settings.longitude!==''
+      && Number.isFinite(Number(_settings.latitude)) && Number.isFinite(Number(_settings.longitude));
   }
 
   // ── Build weather URL dynamically from settings ─────────────────
   function buildWeatherURL() {
-    const lat = _settings.latitude  || 30.7;
-    const lon = _settings.longitude || 70.65;
+    if(_settings.latitude===null||_settings.latitude===''||_settings.longitude===null||_settings.longitude==='') return '';
+    const lat = Number(_settings.latitude), lon = Number(_settings.longitude);
+    if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat < -90||lat > 90||lon < -180||lon > 180) return '';
+    if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat < -90||lat > 90||lon < -180||lon > 180) return '';
     return `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
       `&current=temperature_2m,relative_humidity_2m,apparent_temperature,` +
       `precipitation,weather_code,wind_speed_10m,wind_direction_10m,uv_index` +
@@ -319,29 +290,7 @@ const FARM_SETTINGS = (() => {
     if (!el) return;
 
     const s = _settings;
-    const hasKey    = !!s.aiApiKey;
     const hasCoords = !!s.latitude && !!s.longitude;
-    const provider  = AI_PROVIDERS.find(p => p.id === s.aiProvider) || AI_PROVIDERS[0];
-
-    // Build provider option cards
-    const providerCards = AI_PROVIDERS.map(p => `
-      <div onclick="FARM_SETTINGS.selectProvider('${p.id}')"
-        style="border:2px solid ${s.aiProvider===p.id ? 'var(--gl)' : 'var(--g2)'};
-               background:${s.aiProvider===p.id ? 'var(--gp)' : '#fff'};
-               border-radius:10px;padding:10px 12px;cursor:pointer;margin-bottom:7px;
-               transition:all .15s">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px">
-          <span style="font-size:16px">${p.emoji}</span>
-          <span style="font-size:13px;font-weight:700;color:${s.aiProvider===p.id ? 'var(--gm)' : 'var(--g7)'}">${p.label}</span>
-          ${s.aiProvider===p.id ? '<span style="margin-left:auto;font-size:10px;background:var(--gm);color:#fff;padding:2px 7px;border-radius:10px;font-weight:700">Selected</span>' : ''}
-        </div>
-        <div style="font-size:11px;color:var(--g4);line-height:1.5">${p.freeNote}</div>
-        ${p.webSearch ? '<div style="font-size:10px;color:#1565c0;margin-top:3px;font-weight:600">🔍 Supports live web search for mandi prices</div>' : '<div style="font-size:10px;color:#856404;margin-top:3px">📋 Paste-and-parse mode for prices (no web search)</div>'}
-      </div>`).join('');
-
-    // Auto-fill URL from selected provider (or custom)
-    const currentUrl   = s.aiApiUrl   || provider.url   || '';
-    const currentModel = s.aiModel    || provider.model  || '';
 
     el.innerHTML = `
       <!-- Farm Identity -->
@@ -370,8 +319,8 @@ const FARM_SETTINGS = (() => {
         </div>
         <div class="fg">
           <label class="fl">Agronomy Region</label>
-          <select class="fsel" id="st-agronomy-region"><option value="south-punjab" ${s.agronomyRegion!=='other'?'selected':''}>South Punjab guidance</option><option value="other" ${s.agronomyRegion==='other'?'selected':''}>Other region · local advice only</option></select>
-          <div style="font-size:10px;color:var(--g4);margin-top:4px">Local crop calendars and thresholds are used only for South Punjab.</div>
+          <select class="fsel" id="st-agronomy-region" onchange="FARM_SETTINGS.onKnowledgeRegionChange()">${regionChoices().map(r=>`<option value="${esc(r.id)}" ${s.knowledgeRegionId===r.id?'selected':''}>${esc(r.name)} · ${esc(String(r.status||'reference_only').replace(/_/g,' '))}</option>`).join('')}</select>
+          <div id="st-region-evidence-note" style="font-size:10px;color:var(--g4);margin-top:4px">Guidance is filtered to this region; evidence status and transfer limits remain visible on each advisory.</div>
         </div>
         <div class="fg">
           <label class="fl">Market Country</label>
@@ -411,15 +360,15 @@ const FARM_SETTINGS = (() => {
         <div id="st-location-results"></div>
 
         <div class="frow" style="margin-top:8px">
-          <div class="fg"><label class="fl">Latitude</label><input class="fi" id="st-lat" type="number" step="0.0001" value="${s.latitude||''}" placeholder="30.7000"></div>
-          <div class="fg"><label class="fl">Longitude</label><input class="fi" id="st-lon" type="number" step="0.0001" value="${s.longitude||''}" placeholder="70.6500"></div>
+          <div class="fg"><label class="fl">Latitude</label><input class="fi" id="st-lat" type="number" step="0.0001" value="${s.latitude??''}" placeholder="e.g. 30.1234"></div>
+          <div class="fg"><label class="fl">Longitude</label><input class="fi" id="st-lon" type="number" step="0.0001" value="${s.longitude??''}" placeholder="e.g. 71.1234"></div>
         </div>
         <div class="fg"><label class="fl">Location Name <span style="font-size:10px;color:var(--g4)">(for weather display)</span></label><input class="fi" id="st-locname" value="${esc(s.locationName)}" placeholder="e.g. Town, region"></div>
 
         <div class="fg" style="margin-top:6px">
           <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px">
             <input type="checkbox" id="st-saline" ${s.salineWaterMode?'checked':''} style="width:16px;height:16px;accent-color:var(--bl)">
-            <span><strong>Saline tubewell water mode</strong><br><span style="font-size:11px;color:var(--g4)">Enables saline blending alerts for irrigation on all rice cycles</span></span>
+            <span><strong>Flag irrigation-water quality for review</strong><br><span style="font-size:11px;color:var(--g4)">Shows a reminder to review current water tests and local guidance on rice cycles; it does not calculate a blending rate</span></span>
           </label>
         </div>
 
@@ -429,9 +378,7 @@ const FARM_SETTINGS = (() => {
       <!-- In-house intelligence -->
       <div class="settings-card">
         <div class="settings-card-title">🧭 Farm Intelligence</div>
-        <div style="font-size:12px;color:var(--g4);line-height:1.6">Advice comes from the farm's own data and the Punjab Agriculture / Taunsa plans stored in the app: your sowing dates, logged work, today's date, season and the weather forecast. No AI service, no API key, works offline. Market prices are the ones you type in the Market page.</div>
-        <div class="fg" style="margin-top:10px"><label class="fl">Soil fertility used for fertilizer advice</label>
-          <select class="fsel" onchange="if(typeof FARM_ADVISOR!=='undefined')FARM_ADVISOR.set('soil',this.value)">${['weak','medium','fertile'].map(k => `<option value="${k}" ${((window.S&&S.advisor&&S.advisor.soil)||'medium')===k?'selected':''}>${({weak:'Weak soil',medium:'Medium fertility',fertile:'Fertile soil'})[k]}</option>`).join('')}</select></div>
+        <div style="font-size:12px;color:var(--g4);line-height:1.6">The advisor combines your crop cycles and field records with this region's sourced knowledge, soil texture and salinity notes, available weather, and prices you enter in Local Market. Evidence status and transfer limits stay visible. Use the selected field's actual soil and water tests for input decisions; the app does not infer a fertilizer recipe from a generic soil label.</div>
       </div>
 
       <!-- Accounts and Cloud Sync -->
@@ -461,14 +408,12 @@ const FARM_SETTINGS = (() => {
         </div>
         <div style="font-size:12px;margin-top:4px;color:${isSetupDone() ? 'var(--gd)' : '#a05e00'}">
           ${isSetupDone()
-            ? `Farm: ${esc(s.farmName)} · Location: ${esc(s.locationName)} · AI: ${hasKey ? esc(provider.label) + ' active' : 'No key (static mode)'}`
-            : 'Set farm name and location to complete setup. AI key is optional.'}
+            ? `Farm: ${esc(s.farmName)} · Location: ${esc(s.locationName)} · Intelligence: in-house crop knowledge`
+            : 'Set farm name and location to complete setup.'}
         </div>
       </div>
     `;
 
-    // Inject provider-specific instructions
-    _renderProviderInstructions(s.aiProvider);
     if (typeof AFM_CLOUD !== 'undefined') AFM_CLOUD.renderControls();
   }
 
@@ -546,14 +491,16 @@ const FARM_SETTINGS = (() => {
     const ownerName = document.getElementById('st-ownername')?.value?.trim() || '';
     const season    = document.getElementById('st-season')?.value?.trim() || '';
     const currency  = document.getElementById('st-currency')?.value?.trim() || 'PKR';
-    const agronomyRegion = document.getElementById('st-agronomy-region')?.value || 'south-punjab';
-    const marketCountry = document.getElementById('st-market-country')?.value || 'Pakistan';
+    const knowledgeRegionId = document.getElementById('st-agronomy-region')?.value || 'PK-PB-SP';
+    const selectedRegion=regionChoices().find(r=>r.id===knowledgeRegionId);
+    const agronomyRegion = knowledgeRegionId.startsWith('PK-PB-SP') ? 'south-punjab' : 'other';
+    const marketCountry = countryNameForCode(selectedRegion?.country) || document.getElementById('st-market-country')?.value || 'Pakistan';
     const marketRegion = document.getElementById('st-market-region')?.value?.trim() || '';
 
     if (!farmName) { if (typeof toast === 'function') toast('⚠️ Enter farm name'); return; }
 
     // A blank season clears any manual override, so the label follows the calendar again
-    setAll({ farmName, farmSubtitle: sub, ownerName, season, currency, agronomyRegion, marketCountry, marketRegion });
+    setAll({ farmName, farmSubtitle: sub, ownerName, season, currency, agronomyRegion, knowledgeRegionId, marketCountry, marketRegion });
 
     if (typeof S !== 'undefined') S.season = season || (typeof afmDefaultSeason === 'function' ? afmDefaultSeason() : S.season);
 
@@ -570,7 +517,7 @@ const FARM_SETTINGS = (() => {
     const subtitle = document.getElementById('st-subtitle')?.value?.trim() || '';
     const saline = document.getElementById('st-saline')?.checked || false;
 
-    if (!lat || !lon || isNaN(lat) || isNaN(lon)) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
       if (typeof toast === 'function') toast('⚠️ Enter valid coordinates or use GPS detect');
       return;
     }
@@ -592,93 +539,6 @@ const FARM_SETTINGS = (() => {
     applyToDOM();
     if (typeof toast === 'function') toast('✅ Location saved — weather will reload');
     renderSettingsPage();
-  }
-
-  // ── Action: select provider (updates UI immediately) ───────────
-  function selectProvider(providerId) {
-    const p = AI_PROVIDERS.find(x => x.id === providerId);
-    if (!p) return;
-    _settings.aiProvider = providerId;
-    // Auto-fill URL and model if not custom-overridden
-    if (!_settings.aiApiUrl || AI_PROVIDERS.some(x => x.url === _settings.aiApiUrl)) {
-      _settings.aiApiUrl = p.url;
-    }
-    if (!_settings.aiModel || AI_PROVIDERS.some(x => x.model === _settings.aiModel)) {
-      _settings.aiModel = p.model;
-    }
-    save(_settings);
-    renderSettingsPage();
-  }
-
-  // ── Action: save full AI config ─────────────────────────────────
-  function saveAIConfig() {
-    const key   = document.getElementById('st-aikey')?.value?.trim()   || '';
-    const url   = document.getElementById('st-aiurl')?.value?.trim()   || '';
-    const model = document.getElementById('st-aimodel')?.value?.trim() || '';
-
-    // Validate key format against selected provider
-    const p = AI_PROVIDERS.find(x => x.id === _settings.aiProvider) || AI_PROVIDERS[0];
-    if (key && !p.keyCheck(key)) {
-      if (typeof toast === 'function') toast(`⚠️ Key format looks wrong for ${p.label} — double-check`);
-      // Don't block — user may know better; just warn
-    }
-
-    setAll({
-      aiApiKey:  key,
-      aiApiUrl:  url  || p.url,
-      aiModel:   model || p.model,
-      // Keep legacy field in sync for ai-intelligence.js backward compat
-      anthropicKey: _settings.aiProvider === 'anthropic' ? key : _settings.anthropicKey,
-    });
-
-    // Invalidate market cache so next fetch uses new provider
-    if (typeof MARKET_INTEL !== 'undefined') MARKET_INTEL.invalidateCache();
-
-    if (typeof toast === 'function') toast(key ? `✅ ${p.label} config saved` : '✅ Config cleared');
-    renderSettingsPage();
-  }
-
-  // ── Action: clear AI config ─────────────────────────────────────
-  function clearAIConfig() {
-    if (!confirm('Remove AI key and config? Intelligence features revert to static mode.')) return;
-    setAll({ aiApiKey: '', aiApiUrl: '', aiModel: '', anthropicKey: '' });
-    if (typeof MARKET_INTEL !== 'undefined') MARKET_INTEL.invalidateCache();
-    if (typeof toast === 'function') toast('🗑 AI config cleared');
-    renderSettingsPage();
-  }
-
-  // ── Legacy compatibility wrappers ───────────────────────────────
-  function saveAPIKey() { saveAIConfig(); }
-  function clearAPIKey() { clearAIConfig(); }
-
-  // ── Render per-provider get-key instructions ────────────────────
-  function _renderProviderInstructions(providerId) {
-    const el = document.getElementById('st-provider-instructions');
-    if (!el) return;
-    const instructions = {
-      gemini: `1. Go to <a href="https://aistudio.google.com" target="_blank" style="color:var(--bl)">aistudio.google.com</a><br>
-               2. Sign in with Google account (free)<br>
-               3. Click <strong>Get API Key</strong> → Create API key<br>
-               4. Copy the key (starts with AIza…) and paste above<br>
-               <strong>Free: 1,500 requests/day · No credit card needed</strong>`,
-      groq:   `1. Go to <a href="https://console.groq.com" target="_blank" style="color:var(--bl)">console.groq.com</a><br>
-               2. Sign up (free, no card)<br>
-               3. API Keys → Create New Key<br>
-               4. Copy the key (starts with gsk_…) and paste above<br>
-               <strong>Free tier · Very fast Llama inference</strong>`,
-      deepseek:`1. Go to <a href="https://platform.deepseek.com" target="_blank" style="color:var(--bl)">platform.deepseek.com</a><br>
-               2. Sign up → Dashboard → API Keys<br>
-               3. Create key and paste above<br>
-               <strong>Free credits on signup</strong>`,
-      anthropic:`1. Go to <a href="https://console.anthropic.com" target="_blank" style="color:var(--bl)">console.anthropic.com</a><br>
-               2. Sign up → API Keys → Create Key<br>
-               3. Key starts with sk-ant-… · Paste above<br>
-               <strong>Paid service — add billing before use to avoid account issues</strong>`,
-      custom: `Enter any OpenAI-compatible endpoint URL above.<br>
-               Works with: LM Studio, Ollama, Azure OpenAI, Together.ai, etc.<br>
-               Make sure your endpoint accepts <code>POST /v1/chat/completions</code> format.`,
-    };
-    el.innerHTML = instructions[providerId] || '';
   }
 
   // ── First-run setup prompt (shown if setup not done) ────────────
@@ -705,17 +565,11 @@ const FARM_SETTINGS = (() => {
     searchLocation,
     selectGeoResult,
     saveIdentity,
+    onKnowledgeRegionChange,
     saveLocation,
     saveCloudConfig,
-    saveAPIKey,
-    clearAPIKey,
-    saveAIConfig,
-    clearAIConfig,
-    selectProvider,
     renderSettingsPage,
     maybeShowSetupPrompt,
-    // Expose provider list for market-intelligence.js
-    AI_PROVIDERS,
   };
 
   function saveCloudConfig() {

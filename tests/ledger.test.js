@@ -1,12 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { load } = require('./helpers');
+let testCurrency = 'PKR';
 
 const ctx = load('app.js',
-  ['afmDefaultSeason', 'uid', 'afmClampPct', 'afmValidAmount', 'pctVal', 'shareAmount', 'afmIsMoneyActivity', 'afmPartnerShareRows', 'afmPartnerShareAmount', 'afmPrimaryPartnerId', 'afmSettlementPartnerId', 'afmActivityBalanceContribution', 'afmSettlementAllocatedAmount', 'calcPartnerBalance', 'fmtRs', 'afmCurrencyLabel', 'afmValidateBackup'],
+  ['afmDefaultSeason', 'uid', 'afmClampPct', 'afmValidAmount', 'pctVal', 'afmCurrencyLabel', 'afmCurrencyFractionDigits', 'afmRoundMoney', 'shareAmount', 'afmIsMoneyActivity', 'afmPartnerShareRows', 'afmPartnerShareAmount', 'afmPrimaryPartnerId', 'afmSettlementPartnerId', 'afmActivityBalanceContribution', 'afmSettlementAllocatedAmount', 'calcPartnerBalance', 'fmtRs', 'afmValidateBackup'],
   {
     statements: [/let _uidSeq = 0;/, /const AFM_ARRAY_KEYS = \[/],
-    globals: { registerCustodyItems: () => [], S: { activities: [], harvestDist: [], settlements: [] }, FARM_SETTINGS: { get: () => undefined } },
+    globals: { registerCustodyItems: () => [], S: { activities: [], harvestDist: [], settlements: [] }, FARM_SETTINGS: { get: () => testCurrency } },
   });
 
 test('season follows the calendar month, not the parity of the year', () => {
@@ -41,6 +42,15 @@ test('percent input is clamped to 0-100 and 0 is kept as 0', () => {
 test('amount validation rejects zero, negative and non-numeric money', () => {
   assert.equal(ctx.afmValidAmount('1500'), 1500);
   for (const bad of ['', '0', '-5', 'x', 'NaN', undefined, null]) assert.equal(ctx.afmValidAmount(bad), 0, String(bad));
+});
+
+test('currency formatting and shared amounts preserve the selected currency precision', () => {
+  testCurrency='AED';
+  assert.equal(ctx.fmtRs(123.456),'AED 123.46');
+  const activity={amount:10.01,ownerPct:33.33,partnerPct:66.67};
+  assert.equal(ctx.shareAmount(activity,'owner')+ctx.shareAmount(activity,'partner'),10.01);
+  testCurrency='PKR';
+  assert.equal(ctx.fmtRs(123.45),'PKR 123.45');
 });
 
 test('owner share + partner share always equals the amount (rounding never leaks a rupee)', () => {
@@ -84,7 +94,7 @@ test('two partner balances stay separate and payments reduce only the selected p
 });
 
 test('currency label follows Settings and amounts use stable digits', () => {
-  assert.equal(ctx.fmtRs(1234567.4), 'PKR 1,234,567');
+  assert.equal(ctx.fmtRs(1234567.4), 'PKR 1,234,567.4');
   ctx.FARM_SETTINGS = { get: k => (k === 'currency' ? 'AED' : undefined) };
   assert.equal(ctx.fmtRs(2500), 'AED 2,500');
   assert.equal(ctx.fmtRs(NaN), 'AED 0');

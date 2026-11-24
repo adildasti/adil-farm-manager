@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' capacitor: blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: capacitor: https:; connect-src 'self' https://*.supabase.co https://api.open-meteo.com https://*.open-meteo.com https://api.anthropic.com https://generativelanguage.googleapis.com https://*.googleapis.com https://open.er-api.com https://api.worldbank.org https://kissanghar.pk https://*.kissanghar.pk https://corsproxy.io https://api.allorigins.win https://api.codetabs.com https://pakistanpetrolprices.com https://www.pakwheels.com https://mashriqtv.pk; font-src 'self' data:; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self' blob:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' capacitor: blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: capacitor: https:; connect-src 'self' https://*.supabase.co https://api.open-meteo.com https://nominatim.openstreetmap.org; font-src 'self' data:; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self' blob:;">
 <meta name="theme-color" content="#123d32">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -564,8 +564,8 @@
     <div id="wx-pest-card" style="display:none">
       <div class="chart-card" style="padding:0">
         <div style="padding:12px 14px 8px;border-bottom:1px solid var(--g1);display:flex;align-items:center;justify-content:space-between">
-          <div class="chart-title" style="margin:0">🐛 Pest & Disease Risk</div>
-          <div style="font-size:10px;color:var(--g4)" id="wx-pest-updated">Live · weather-derived</div>
+          <div class="chart-title" style="margin:0">🐛 Regional Scouting Thresholds</div>
+          <div style="font-size:10px;color:var(--g4)" id="wx-pest-updated">Source-bound references</div>
         </div>
         <div id="wx-pest-conditions" style="padding:8px 14px;font-size:11px;color:var(--g4);border-bottom:1px solid var(--g1);line-height:1.6"></div>
         <div id="wx-pest-list" style="padding:8px 14px;display:flex;flex-direction:column;gap:10px"></div>
@@ -735,7 +735,8 @@
     <div class="pt">📅 Crop Calendar</div>
     <button style="background:var(--gm);color:#fff;border:none;padding:8px 16px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openCalEventModal('')">+ Add Event</button>
   </div>
-  <div style="padding:0 12px 8px;display:flex;gap:6px;flex-wrap:wrap">
+  <div id="cal-tabs"></div>
+  <div id="cal-filters" style="padding:0 12px 8px;display:flex;gap:6px;flex-wrap:wrap">
     <select class="fsel" id="cal-season-filter" onchange="renderCropCalendar()" style="flex:1">
       <option value="all">All Seasons</option>
       <option value="Kharif">Kharif</option>
@@ -1150,14 +1151,16 @@ function filterTasks(el, filter) {
 </script>
 <!-- Export libraries -->
 <script src="settings.js"></script>
+<script src="farm-knowledge-data.js"></script>
+<script src="farm-knowledge.js"></script>
 <script src="cloud-sync.js"></script>
 <script src="app.js"></script>
 <script src="khata.js"></script>
 <script src="harvest-flow.js"></script>
 <script src="engine.js"></script>
 <script src="price-book.js"></script>
-<script src="farm-knowledge.js"></script>
 <script src="farm-advisor.js"></script>
+<script src="crop-calendar.js"></script>
 <script>
 // ENGINE INTEGRATION — runs after both app.js and engine.js are loaded
 (function initEngine() {
@@ -1263,59 +1266,6 @@ function filterTasks(el, filter) {
     }
   }, 500);
 })();
-</script>
-<script>
-// ── MARKET INTEL: bridge live mandi prices into app.js renderMandiPrices ──
-// MARKET_INTEL.getPrice(id) returns { price, unit, trend, note } or null.
-// We map commodity IDs to the crop names used by MANDI_DEFAULT in app.js.
-window.renderMandiPricesLive = function() {
-  if (typeof MARKET_INTEL === 'undefined') return;
-
-  // Map from MARKET_INTEL commodity IDs → app.js MANDI_DEFAULT crop name keys
-  var ID_MAP = {
-    'wheat':        'Wheat',
-    'mung':         'Mung Bean',
-    'cotton':       'Cotton',
-    'maize':        'Maize',
-    'basmati_1509': 'Rice',
-    'basmati_pb07': 'Rice',  // prefer pb07 if available, fallback handled below
-  };
-
-  if (!window._mandiLiveCache) window._mandiLiveCache = {};
-
-  // Pull prices from MARKET_INTEL using the correct public API: getPrice(id)
-  Object.entries(ID_MAP).forEach(function(entry) {
-    var id = entry[0]; var cropKey = entry[1];
-    var val = MARKET_INTEL.getPrice(id);
-    if (val && val.price && !isNaN(val.price)) {
-      // pb07 overwrites basmati_1509 for Rice if present (higher grade)
-      if (!window._mandiLiveCache[cropKey] || id === 'basmati_pb07') {
-        window._mandiLiveCache[cropKey] = val.price;
-      }
-    }
-  });
-
-  if (!Object.keys(window._mandiLiveCache).length) return;
-
-  // Patch MANDI_DEFAULT prices with live data (non-destructive — manual
-  // overrides via editMandi() write to S.mandiOverrides which take priority
-  // in app.js renderMandiPrices(), so these base-price patches are safe)
-  if (typeof MANDI_DEFAULT !== 'undefined') {
-    Object.entries(window._mandiLiveCache).forEach(function(entry) {
-      var crop = entry[0]; var price = entry[1];
-      if (MANDI_DEFAULT[crop]) MANDI_DEFAULT[crop].price = price;
-    });
-  }
-
-  if (typeof renderMandiPrices === 'function') renderMandiPrices();
-};
-
-// Run once on load after market data may have initialised from cache
-setTimeout(function() {
-  if (typeof MARKET_INTEL !== 'undefined' && !MARKET_INTEL.isCacheStale()) {
-    window.renderMandiPricesLive();
-  }
-}, 800);
 </script>
 <style>
 /* ── Crop Season Plan styles ── */

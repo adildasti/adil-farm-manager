@@ -1,5 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { load } = require('./helpers');
 
 const ctx = load('app.js', [
@@ -7,12 +10,13 @@ const ctx = load('app.js', [
   'afmRepairDuplicateIds','afmAddMigrationWarning','afmEnsureFieldPlaceholder','afmEnsureCropPlaceholder',
   'afmRepairReferencesToDuplicateIds',
   'afmNormalizeRecordReferences','afmNormalizeReferences','afmRepairLinkedCycleIds','afmFieldIdsFor','afmCropIdFor',
-  'afmRepairInventedFieldDefaults','afmMigrateInventedFieldDefaults','afmClampPct','afmIsMoneyActivity','pctVal','shareAmount',
-  'afmPartnerShareRows','afmPartnerShareAmount','afmPrimaryPartnerId','afmPartnerLabel','afmSettlementPartnerId','afmSettlementPartnerLabel','afmActivityBalanceContribution','afmYieldPartnerRatio','afmSettlementAllocatedAmount',
+  'afmRepairInventedFieldDefaults','afmMigrateInventedFieldDefaults','afmClampPct','afmIsMoneyActivity','pctVal','afmCurrencyLabel','afmCurrencyFractionDigits','afmRoundMoney','shareAmount',
+  'afmMigrateFieldSoilProfiles',
+  'afmHasAmbiguousPartnerAssignmentForActivity','afmPartnerShareRows','afmPartnerShareAmount','afmPrimaryPartnerId','afmPartnerLabel','afmSettlementPartnerId','afmSettlementPartnerLabel','afmActivityBalanceContribution','afmYieldPartnerRatio','afmSettlementAllocatedAmount',
   'afmAllocatedToActivity','afmSettlementItemsForPartner','afmPlanSettlementAllocations','afmMigrateSettlementAllocations','activityHasFieldOverlap','cycleMatchesActivity',
-  'afmNormalizePartnerShares','afmNormalizePartnerFieldAssignments','afmPrepareFarmState','afmApplyIdentityMigration',
+  'afmNormalizePartnerShares','afmNormalizePartnerFieldAssignments','afmPrepareFarmState','afmApplyIdentityMigration','grainStockRows',
   'afmCollectIntegrityIssues'
-], { statements:[/const AFM_ARRAY_KEYS = \[/,/let _uidSeq = 0;/] });
+], { statements:[/const AFM_ARRAY_KEYS = \[/,/let _uidSeq = 0;/], globals:{FARM_SETTINGS:{get:()=> 'PKR'},findCycleForActivity:()=>null,arrangementOwnerPct:()=>50,grainBucket:a=>({total:Number(a.amount)||0,sold:0,ownerHeld:0,partnerHeld:0,stored:0,unassigned:Number(a.amount)||0})} });
 
 function populatedLegacyFarm() {
   return {
@@ -118,6 +122,40 @@ test('partner balances split across all partners and partial settlements close o
   assert.equal(ctx.afmSettlementAllocatedAmount(prepared.settlements[0],'p2',prepared),0);
 });
 
+test('historical automatic partner shares are frozen when partner settings change', () => {
+  const state={
+    partners:[{id:'p1',name:'Amina',share:100}],
+    activities:[{id:'old-cost',type:'Fertilizer',unit:'money',amount:1000,ownerPct:50,partnerPct:50,paidBy:'owner'}],
+    dataMeta:{migrations:{}}
+  };
+  ctx.afmPrepareFarmState(state);
+  const before=ctx.afmPartnerShareAmount(state.activities[0],'p1',state);
+  state.partners.push({id:'p2',name:'Bilal',share:100});
+  ctx.afmPrepareFarmState(state);
+  assert.equal(before,500);
+  assert.equal(ctx.afmPartnerShareAmount(state.activities[0],'p1',state),500);
+  assert.equal(ctx.afmPartnerShareAmount(state.activities[0],'p2',state),0);
+  const newActivity={id:'new-cost',type:'Fertilizer',unit:'money',amount:1000,ownerPct:50,partnerPct:50,paidBy:'owner'};
+  state.activities.push(newActivity);
+  ctx.afmPrepareFarmState(state);
+  assert.equal(ctx.afmPartnerShareAmount(newActivity,'p1',state),250);
+  assert.equal(ctx.afmPartnerShareAmount(newActivity,'p2',state),250);
+});
+
+test('ambiguous legacy partner field assignments do not silently allocate a historical activity', () => {
+  const state={
+    fields:[{id:'f1',name:'North'},{id:'f2',name:'North'}],
+    partners:[{id:'p1',name:'Amina',share:50,assignedFields:['f1'],unresolvedAssignedFieldNames:['North']},{id:'p2',name:'Bilal',share:50,assignedFields:['f2']}],
+    activities:[{id:'a1',type:'Fertilizer',unit:'money',amount:100,ownerPct:50,partnerPct:50,paidBy:'owner',fieldIds:['f1'],fields:['North'],partnerSharesAuto:true,partnerShares:[{partnerId:'p1',pct:25},{partnerId:'p2',pct:25}]}],
+    dataMeta:{migrationWarnings:[]}
+  };
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.afmPartnerShareRows(state.activities[0],state))),[]);
+  ctx.afmNormalizePartnerShares(state);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.activities[0].partnerShares)),[]);
+  assert.equal(state.activities[0].partnerSharesSnapshotV1,undefined,'ambiguous history stays open for review');
+  assert.ok(state.dataMeta.migrationWarnings.some(w=>w.recordId==='a1'&&w.entity==='partnerShares'));
+});
+
 test('cycle and activity matching uses field and crop IDs before names', () => {
   const state = {fields:[{id:'f1',name:'North'},{id:'f2',name:'North'}],crops:[{id:'c1',name:'Wheat'},{id:'c2',name:'Wheat'}],cycles:[]};
   ctx.S = state;
@@ -127,6 +165,24 @@ test('cycle and activity matching uses field and crop IDs before names', () => {
   assert.equal(ctx.cycleMatchesActivity(cycle,activity,false),true);
   assert.equal(ctx.activityHasFieldOverlap(activity,{fieldIds:['f2'],fields:['North']}),false);
   assert.equal(ctx.cycleMatchesActivity({...cycle,cropId:'c2'},activity,false),false);
+  assert.equal(ctx.activityHasFieldOverlap(activity,{fields:['North']}),false,'ambiguous display names do not join to IDs');
+  assert.equal(ctx.activityHasFieldOverlap({...activity,fieldIds:[''],unresolvedFieldRefs:['north']},cycle),false,'unresolved legacy field references do not match by label');
+  assert.equal(ctx.cycleMatchesActivity({...cycle,cropId:'',cropReferenceUnresolved:true},activity,false),false,'ambiguous crop names do not match by label');
+});
+
+test('unlinked harvest pools stay separate when crop names are duplicated', () => {
+  ctx.S={
+    fields:[{id:'f1',name:'North'},{id:'f2',name:'South'}],
+    crops:[{id:'c1',name:'Wheat'},{id:'c2',name:'Wheat'}],cycles:[],grainRates:{},
+    activities:[
+      {id:'h1',type:'Harvest',unit:'Maund',amount:10,cropId:'c1',crop:'Wheat',fieldIds:['f1'],fields:['North']},
+      {id:'h2',type:'Harvest',unit:'Maund',amount:20,cropId:'c2',crop:'Wheat',fieldIds:['f2'],fields:['South']}
+    ]
+  };
+  const rows=ctx.grainStockRows();
+  assert.equal(rows.length,2);
+  assert.deepEqual(rows.map(r=>r.cropId).sort(),['c1','c2']);
+  assert.deepEqual(rows.map(r=>r.total).sort((a,b)=>a-b),[10,20]);
 });
 
 test('invented per-acre defaults are removed individually without clearing edited values', () => {
@@ -145,6 +201,28 @@ test('invented-default migration repairs old data even when earlier migration ma
   assert.equal(ctx.afmMigrateInventedFieldDefaults(state),true);
   assert.deepEqual([state.fields[0].costPerAcre,state.fields[0].yieldPerAcre,state.fields[0].profitPerAcre],[null,null,null]);
   assert.equal(ctx.afmMigrateInventedFieldDefaults(state),false);
+});
+
+test('legacy soil values migrate to texture plus an independent salinity flag and stay repeatable', () => {
+  const state = {
+    fields:[
+      {id:'f1',name:'North Block',soil:'saline'},
+      {id:'f2',name:'Canal Block',soil:'fertile'},
+      {id:'f3',name:'Clay Block',soil:'clay'},
+      {id:'f4',name:'Loam Block',soil:'good loamy'}
+    ],
+    dataMeta:{migrations:{}}
+  };
+  ctx.S=state;
+  ctx.afmPrepareFarmState(state);
+  assert.deepEqual(state.fields.map(f=>[f.soil,!!f.saline]),[
+    ['unknown',true],['unknown',false],['clay',false],['loamy',false]
+  ]);
+  assert.equal(state.dataMeta.migrations.fieldSoilProfileV1,true);
+  assert.equal(state.dataMeta.fieldSoilProfileRepairs.length,3);
+  const first=JSON.stringify(state);
+  assert.equal(ctx.afmMigrateFieldSoilProfiles(state),false);
+  assert.equal(JSON.stringify(state),first);
 });
 
 test('crop tracker records migrate legacy field and crop names to IDs and retain snapshots', () => {
@@ -168,6 +246,32 @@ test('ambiguous duplicate ID references stay intact and create a review warning'
   ctx.afmApplyIdentityMigration(state);
   assert.equal(state.activities[0].fieldIds[0],state.fields[0].id);
   assert.ok(state.dataMeta.migrationWarnings.some(w=>w.recordId==='a1' && w.entity==='field'));
+});
+
+test('same-name legacy field and crop references stay unresolved instead of binding to the first record', () => {
+  const state = {
+    fields:[{id:'f1',name:'North'},{id:'f2',name:'North'}],
+    crops:[{id:'c1',name:'Wheat'},{id:'c2',name:'Wheat'}],
+    partners:[{id:'p1',name:'Amina',assignedFields:['North']}],
+    activities:[{id:'a1',fields:['North'],crop:'Wheat',amount:100,unit:'money'}],
+    dataMeta:{migrations:{}}
+  };
+  ctx.afmNormalizeReferences(state);
+  ctx.afmNormalizePartnerFieldAssignments(state);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.activities[0].fieldIds)),['']);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.activities[0].unresolvedFieldRefs)),['north']);
+  assert.equal(state.activities[0].cropReferenceUnresolved,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.afmFieldIdsFor(state.activities[0],state))),[]);
+  assert.equal(ctx.afmCropIdFor(state.activities[0],state),'');
+  assert.deepEqual(JSON.parse(JSON.stringify(state.partners[0].assignedFields)),[]);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.partners[0].unresolvedAssignedFieldNames)),['North']);
+  assert.ok(state.dataMeta.migrationWarnings.some(w=>w.recordId==='a1'&&w.entity==='field'));
+  assert.ok(state.dataMeta.migrationWarnings.some(w=>w.recordId==='a1'&&w.entity==='crop'));
+  assert.ok(state.dataMeta.migrationWarnings.some(w=>w.recordId==='p1'&&w.entity==='field'));
+  const first=JSON.stringify(state);
+  ctx.afmNormalizeReferences(state);
+  ctx.afmNormalizePartnerFieldAssignments(state);
+  assert.equal(JSON.stringify(state),first);
 });
 
 test('duplicate activity IDs remain unique and ambiguous settlement allocation links are flagged', () => {
@@ -222,7 +326,7 @@ test('migration is repeatable and does not duplicate or rewrite the repaired dat
 
 test('crop catalogue normalization preserves custom records and existing crop IDs', () => {
   const cropCtx = load('app.js', ['afmNormalizeSupportedCrops'], {
-    globals:{S:{crops:[{id:'saved-crop-id',name:'Local Sorghum',days:95}],fieldObservations:[]},save(){},FARM_SETTINGS:{get:k=>k==='agronomyRegion'?'other':''}}
+    globals:{S:{crops:[{id:'saved-crop-id',name:'Local Sorghum',days:95}],fieldObservations:[]},save(){},FARM_SETTINGS:{get:k=>k==='agronomyRegion'?'other':''},FARM_KB:{getCropRecord:()=>null,cropId:()=>'',canonical:()=>'',cropCatalog:()=>[]}}
   });
   cropCtx.afmNormalizeSupportedCrops();
   assert.equal(cropCtx.S.crops.length,1);
@@ -230,21 +334,52 @@ test('crop catalogue normalization preserves custom records and existing crop ID
   assert.equal(cropCtx.S.crops[0].name,'Local Sorghum');
 });
 
-test('manual mandi prices stay isolated by region and currency profile', () => {
-  const settings = {marketCountry:'Pakistan',marketRegion:'Multan',currency:'PKR',agronomyRegion:'south-punjab'};
-  const state = {mandiOverrides:{},mandiOverridesByProfile:{},dataMeta:{}};
-  const marketCtx = load('app.js',['afmCurrencyLabel','afmMandiProfileKey','afmMandiOverridesForProfile','afmSetMandiOverride','afmHasBuiltInMandiPrices'],{
-    globals:{S:state,FARM_SETTINGS:{get:key=>key?settings[key]:settings},MARKET_INTEL:{isSouthPunjabMarket:()=>settings.agronomyRegion==='south-punjab' && settings.marketCountry==='Pakistan'},save(){}}
+test('price book isolates knowledge quotes by market region and currency and retains legacy unscoped prices', () => {
+  const settings={marketCountry:'Pakistan',marketRegion:'Multan',knowledgeRegionId:'PK-PB-SP',currency:'PKR'};
+  const priceKey={id:'output.crop.wheat',kind:'commodity_output',app_binding:{mode:'built_in',item_id:'wheat'}};
+  const controls={
+    'generic-modal-title':{textContent:''},'generic-modal-body':{innerHTML:''},
+    'generic-modal':{classList:{remove(){}}},'pb-price':{value:'4100'},'pb-date':{value:'2026-11-24'},
+    'pb-note':{value:'Multan market'},'pb-unit':{value:''}
+  };
+  const ctx=vm.createContext({
+    console,Math,Date,JSON,Number,String,Array,Object,Set,
+    S:{priceBook:{items:{wheat:{price:3900,date:'2026-11-20',currency:'PKR',history:[{price:3900,date:'2026-11-20',currency:'PKR'}]}},custom:[]},mandiOverrides:{wheat:{price:3850}},mandiOverridesByProfile:{multan:{wheat:{price:3950}}}},
+    FARM_SETTINGS:{get:()=>settings},FARM_KB:{getPriceKey:id=>id===priceKey.id?priceKey:null},
+    document:{getElementById:id=>controls[id]||null},window:{},setTimeout(){},save(){},toast(){},closeGenericModal(){},todayStr:()=> '2026-11-24'
   });
-  assert.equal(marketCtx.afmSetMandiOverride('Wheat',4100),true);
+  const src=fs.readFileSync(path.join(__dirname,'..','price-book.js'),'utf8')+'\nglobalThis.__marketTest=MARKET_INTEL;';
+  vm.runInContext(src,ctx);
+  const market=ctx.__marketTest;
+  assert.equal(market.getKnowledgeQuote(priceKey.id).status,'missing');
+  assert.equal(ctx.S.priceBook.profiles.__legacy_unscoped__.items.wheat.price,3900);
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.S.priceBook.profiles.__legacy_unscoped__.mandiOverrides)),{global:{wheat:{price:3850}},byProfile:{multan:{wheat:{price:3950}}}});
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.S.mandiOverrides)),{});
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.S.mandiOverridesByProfile)),{});
+
+  market.openKnowledgePrice(priceKey.id);
+  market.savePrice();
+  assert.equal(market.getKnowledgeQuote(priceKey.id).price,4100);
+  assert.equal(market.getKnowledgeQuote(priceKey.id).marketRegion,'Multan');
+  const listed=market.listPriceItems('commodity').find(item=>item.id==='wheat');
+  assert.equal(listed.quote.price,4100);
+  assert.equal(listed.quote.status,'current');
+  assert.equal(market.getPriceItemQuote('commodity','wheat').itemId,'wheat');
+  assert.equal(market.getKnowledgeQuote(priceKey.id).marketProfileKey,ctx.S.priceBook.profiles[market.getKnowledgeQuote(priceKey.id).marketProfileKey]?.items?.wheat?.marketProfileKey);
   settings.marketRegion='Lahore';
-  assert.equal(Object.keys(marketCtx.afmMandiOverridesForProfile()).length,0);
-  assert.equal(marketCtx.afmSetMandiOverride('Wheat',4500),true);
+  assert.equal(market.getKnowledgeQuote(priceKey.id).status,'missing');
   settings.marketRegion='Multan';
-  assert.equal(marketCtx.afmMandiOverridesForProfile().Wheat,4100);
-  assert.equal(marketCtx.afmHasBuiltInMandiPrices(),true);
+  assert.equal(market.getKnowledgeQuote(priceKey.id).price,4100);
   settings.currency='USD';
-  assert.equal(marketCtx.afmHasBuiltInMandiPrices(),false);
-  settings.currency='PKR'; settings.agronomyRegion='other';
-  assert.equal(marketCtx.afmHasBuiltInMandiPrices(),false);
+  assert.equal(market.getKnowledgeQuote(priceKey.id).status,'missing');
+  settings.currency='PKR'; settings.marketCountry='India';
+  assert.equal(market.getKnowledgeQuote(priceKey.id).status,'missing');
+  assert.ok(market.listPriceItems('commodity').some(item=>item.id==='wheat'));
+  controls['pb-unit'].value='per quintal'; controls['pb-price'].value='3200';
+  market.openKnowledgePrice(priceKey.id);
+  market.savePrice();
+  assert.equal(market.getKnowledgeQuote(priceKey.id).price,3200);
+  assert.equal(market.getKnowledgeQuote(priceKey.id).unit,'per quintal');
+  settings.marketCountry='Pakistan';
+  assert.equal(market.getKnowledgeQuote(priceKey.id).price,4100);
 });

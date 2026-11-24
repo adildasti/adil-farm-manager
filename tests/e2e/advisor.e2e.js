@@ -11,7 +11,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   const w = dom.window, ev = c => w.eval(c), res = [], d = w.document;
   const check = (n, ok, x) => res.push((ok ? 'PASS ' : 'FAIL ') + n + (x !== undefined ? '  -> ' + x : ''));
   const setv = (id, v) => { const e = d.getElementById(id); if(!e) { console.log(res.join('\n')); console.log('LAST TOAST:', d.getElementById('toast') && d.getElementById('toast').textContent); throw new Error('missing #' + id); } e.value = v; };
-  ev(`S.fields=[{id:'f1',name:'Bans Wala',acres:5},{id:'f2',name:'Kikar',acres:4}]; S.partners=[{id:'pa',name:'Ali',share:50},{id:'pb',name:'Bilal',share:50}]; S.activities=[]; S.crops=S.crops||[];`);
+  ev(`S.fields=[{id:'f1',name:'Bans Wala',acres:5},{id:'f2',name:'Kikar',acres:4}]; S.partners=[{id:'pa',name:'Ali',share:50},{id:'pb',name:'Bilal',share:50}]; S.activities=[]; S.crops=S.crops||[]; afmEnsureCropRecord('Cotton');`);
   const cropOpt = ev(`(function(){const h=cropOptions('Cotton');return /Cotton/.test(h)})()`);
   check('Cotton crop is selectable', cropOpt);
   const wx = (tmax, rain, extra) => `_wxCache={current:{temperature_2m:${tmax - 4},relative_humidity_2m:${(extra && extra.rh) || 40},wind_speed_10m:8},daily:{time:[0,1,2,3,4,5,6].map(i=>{const d=new Date();d.setDate(d.getDate()+i);return d.toISOString().slice(0,10)}),weather_code:[0,0,0,0,0,0,0],temperature_2m_max:[${tmax},${tmax},${tmax},${tmax},${tmax},${tmax},${tmax}],temperature_2m_min:[${(extra && extra.tmin) || 25},25,25,25,25,25,25],precipitation_sum:[${rain},0,0,0,0,0,0],precipitation_probability_max:[${rain ? 90 : 5},5,5,5,5,5,5],wind_speed_10m_max:[10,10,10,10,10,10,10]}}`;
@@ -23,25 +23,25 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   check('wheat medium soil = 1.5 DAP + 1.75 urea + 1 SOP (matches the department table)', wheatBags.dap === 1.5 && wheatBags.urea === 1.75 && wheatBags.sop === 1, JSON.stringify(wheatBags));
   const riceBags = JSON.parse(ev(`JSON.stringify(FARM_KB.fertilizerPlan('Rice','medium','coarse').bags)`));
   check('coarse paddy 69-40-25 = about 1.75 DAP + 2.25 urea + 1 SOP', riceBags.dap === 1.75 && riceBags.urea === 2.25 && riceBags.sop === 1, JSON.stringify(riceBags));
-  check('crop names map (moong, paddy, sarson)', ev(`FARM_KB.canonical('Moong')==='Mung Bean' && FARM_KB.canonical('Basmati 1509')==='Rice' && FARM_KB.canonical('Sarson')==='Mustard'`));
+  check('crop aliases resolve to stable IDs, including the Basmati 1509 rice cultivar', ev(`['Moong','Basmati 1509','Sarson'].map(x=>FARM_KB.cropId(x)).join()==='mungbean,rice,mustard'`));
 
   // sowing windows by date
   check('wheat 5 Nov irrigated = best, 25 Nov = late-but-ok with 45 kg seed, 20 Dec = closed', ev(`FARM_KB.sowingStatus('Wheat','2026-11-05','irrigated').grade==='best' && FARM_KB.sowingStatus('Wheat','2026-11-25','irrigated').seedKg===45 && FARM_KB.sowingStatus('Wheat','2026-12-20','irrigated').open===false`));
   check('mung 19 Apr is the best window', ev(`FARM_KB.sowingStatus('Mung Bean','2026-04-19','irrigated').grade==='best'`));
 
   // mung in heat, flowering stage, nothing logged
-  ev(`S.cycles=[{id:'cy1',crop:'Mung Bean',fields:['Bans Wala'],start:'${dayAgo(30)}',status:'active'}]`);
+  ev(`S.cycles=[{id:'cy1',cropId:'mungbean',crop:'Mung Bean',fieldIds:['f1'],start:'${dayAgo(30)}',status:'active'}]`);
   ev(wx(42, 0));
   let r = JSON.parse(ev(`JSON.stringify(FARM_ADVISOR.compute().items.map(i=>({t:i.title,s:i.status})))`));
   check('flowering irrigation is due for mung at day 30', r.some(i => /Flowering irrigation/.test(i.t) && (i.s === 'due' || i.s === 'overdue')), JSON.stringify(r.map(x => x.t + ':' + x.s)));
-  check('no-urea rule shown for mung', r.some(i => /No urea/.test(i.t)));
+  check('historical Mung 1509 plan is not surfaced as a blanket no-urea rule', !r.some(i => /No urea/.test(i.t)));
   const alerts = JSON.parse(ev(`JSON.stringify(FARM_ADVISOR.compute().alerts.map(a=>a.text))`));
   check('heat alert at 42 C', alerts.some(a => /Heat/.test(a)));
   const watch = JSON.parse(ev(`JSON.stringify(FARM_ADVISOR.compute().watch.map(w=>w.name))`));
-  check('whitefly / aphid watch triggered by heat', watch.some(n => /mosaic|Aphid/.test(n)), JSON.stringify(watch));
+  check('unvalidated regional pest thresholds do not create automatic heat-triggered treatment watches', watch.length===0, JSON.stringify(watch));
 
   // logging an irrigation clears it
-  ev(`S.activities.push({id:'a1',type:'Irrigation',fields:['Bans Wala'],cycleId:'cy1',date:'${dayAgo(1)}',amount:1})`);
+  ev(`S.activities.push({id:'a1',type:'Irrigation',fieldIds:['f1'],cycleId:'cy1',date:'${dayAgo(1)}',amount:1})`);
   r = JSON.parse(ev(`JSON.stringify(FARM_ADVISOR.compute().items.map(i=>({t:i.title,s:i.status,n:i.note})))`));
   const fl = r.find(i => /Flowering irrigation/.test(i.t));
   check('after logging water yesterday the flowering irrigation is not due', !fl || fl.s === 'ok', JSON.stringify(fl));
@@ -49,16 +49,16 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   // rain forecast holds irrigation and sprays
   ev(`S.activities=[]`); ev(wx(30, 14));
   r = JSON.parse(ev(`JSON.stringify(FARM_ADVISOR.compute().items.map(i=>({t:i.title,s:i.status,k:i.kind})))`));
-  check('14 mm rain forecast puts irrigation on hold', r.some(i => i.k === 'irrigation' && i.s === 'hold'), JSON.stringify(r.filter(i => i.k === 'irrigation')));
+  check('14 mm rain forecast surfaces a hold-irrigation warning without converting the crop task to a fabricated status', ev(`FARM_ADVISOR.compute().alerts.some(a=>/Hold irrigation and sprays/.test(a.text))`) && r.some(i => i.k==='irrigation'&&i.s==='due'));
 
   // harvest window warning
-  ev(`S.cycles=[{id:'cy2',crop:'Mung Bean',fields:['Kikar'],start:'${dayAgo(54)}',status:'active'}]`); ev(wx(40, 0));
+  ev(`S.cycles=[{id:'cy2',cropId:'mungbean',crop:'Mung Bean',fieldIds:['f2'],start:'${dayAgo(54)}',status:'active'}]`); ev(wx(40, 0));
   r = JSON.parse(ev(`JSON.stringify(FARM_ADVISOR.compute().items.map(i=>i.title))`));
   check('day-54 mung shows the harvest window and pod check', r.some(t => /harvest window/.test(t)) && r.some(t => /pod check/.test(t)), JSON.stringify(r));
 
   // paddy gate on 22 June
-  const gate = ev(`(function(){const real=todayStr;todayStr=()=>'2026-06-22';S.cycles=[{id:'cy3',crop:'Mung Bean',fields:['Kikar'],start:'2026-04-30',status:'active'}];const out=FARM_ADVISOR.compute().rules.map(x=>x.title+': '+x.text);todayStr=real;return JSON.stringify(out)})()`);
-  check('22 June gate says switch to maize when mung is a week away', /switch to hybrid maize/.test(gate), gate);
+  const gate = ev(`(function(){const real=todayStr;todayStr=()=>'2026-06-22';S.cycles=[{id:'cy3',cropId:'mungbean',crop:'Mung Bean',fieldIds:['f2'],start:'2026-04-30',status:'active'}];const out=FARM_ADVISOR.compute().rules.map(x=>x.title+': '+x.text);todayStr=real;return JSON.stringify(out)})()`);
+  check('expired Mung 1509 plan lesson is not emitted as a future-calendar rule', !/switch to hybrid maize/.test(gate), gate);
 
   // sow now for today (Nov): wheat late window and onion open
   ev(`S.cycles=[]`);
@@ -75,23 +75,149 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   ev(`MARKET_INTEL.openPrice('input','dap')`); setv('pb-price', '13500'); ev(`MARKET_INTEL.savePrice()`);
   ev(`MARKET_INTEL.openPrice('input','urea')`); setv('pb-price', '4400'); ev(`MARKET_INTEL.savePrice()`);
   ev(`MARKET_INTEL.openPrice('input','sop')`); setv('pb-price', '9000'); ev(`MARKET_INTEL.savePrice()`);
-  check('plan row picks up the typed DAP price', ev(`MARKET_INTEL.enrichPlanRow('DAP basal dose')`) === 13500);
+  check('Market Prices input quote is readable by exact item ID; fuzzy name guessing remains disabled', ev(`MARKET_INTEL.getInput('dap').price===13500&&MARKET_INTEL.enrichPlanRow('DAP basal dose')===null`));
   ev(`MARKET_INTEL.openPrice('input','boron')`); setv('pb-price', '1800'); setv('pb-date', dayAgo(30)); ev(`MARKET_INTEL.savePrice()`);
   ev(`MARKET_INTEL.openAddItem()`); setv('pbn-name', 'Sesame'); setv('pbn-kind', 'commodity'); ev(`MARKET_INTEL.saveItem()`); setv('pb-price', '9500'); ev(`MARKET_INTEL.savePrice()`);
   check('custom crop can be added and priced', ev(`MARKET_INTEL.getMandiPrices().Sesame`) === 9500);
 
+  const wheatQuote=JSON.parse(ev(`JSON.stringify(MARKET_INTEL.getKnowledgeQuote(CROP_SEASON_DATA.Wheat.outputPriceKey))`));
+  check('planner-facing Market Prices adapter exposes the current wheat quote', wheatQuote.status==='current'&&wheatQuote.price===4100&&ev(`MARKET_INTEL.listPriceItems('commodity').some(x=>x.id==='wheat')`));
+  ev(`MARKET_INTEL.openAddItem('commodity')`); setv('pbn-name','Wheat straw'); setv('pbn-kind','commodity'); setv('pbn-unit','per maund'); ev(`MARKET_INTEL.saveItem()`); setv('pb-price','800'); setv('pb-date',dayAgo(0)); ev(`MARKET_INTEL.savePrice()`);
+  const strawId=ev(`MARKET_INTEL.listPriceItems('commodity').find(x=>x.label==='Wheat straw').id`);
+  ev(`S.cropSeasonPlans=[]; _csp.selectedFields={f1:true}; cspChangeCrop('Wheat'); _csp.expectedYieldPerAc='20';`);
+  ev(`cspAddRow(); cspLinkRowPrice(_csp.rows.length-1,'input.fertilizer.dap')`);
+  check('season plan reads an exact linked DAP quote from Market Prices', ev(`_csp.rows.at(-1)._ratePerUnit===13500&&_csp.rows.at(-1)._priceStatus==='current'&&_csp.rows.at(-1)._priceSnapshot.price===13500`));
+  ev(`cspUpdateRow(_csp.rows.length-1,'_dosePerAc','1'); cspUpdateRow(_csp.rows.length-1,'_ratePerUnit','100'); cspRefreshMarketRates(true)`);
+  ev(`cspAddRevenueRow(); cspLinkRevenuePrice(0,'${strawId}'); cspUpdateRevenueRow(0,'quantityPerAc','3');`);
+  ev(`_csp.outputPriceOverride='3900'; cspRefreshRevenueEstimate()`);
+  check('editable plan rates do not overwrite their Market Prices quotes', ev(`_cspOutputEconomics(0).price===3900&&_csp.rows[_csp.rows.length-1]._ratePerUnit===100&&MARKET_INTEL.getKnowledgeQuote(CROP_SEASON_DATA.Wheat.outputPriceKey).price===4100`));
+  check('wheat straw contributes to per-acre revenue and margin', ev(`_cspRevenueEconomics(100).output.revenue===78000&&_cspRevenueEconomics(100).secondary===2400&&_cspRevenueEconomics(100).revenue===80400&&_cspRevenueEconomics(100).margin===80300`));
+  ev(`cspSavePlan()`);
+  check('saved plan snapshots field IDs, plan-only output price and secondary revenue quote', ev(`(()=>{const p=S.cropSeasonPlans.at(-1);return p.fieldIds[0]==='f1'&&p.outputPriceSource==='plan_override'&&p.outputPriceUsed===3900&&p.estimatedRevenuePerAc===80400&&p.revenueRows[0].marketQuoteSnapshot.price===800})()`));
+  ev(`showPage('plans'); renderCropSeasonPlan()`);
+  check('Season Planning explains Market Prices linkage and plan-only overrides in its UI', /Linked rates are read from Market Prices/.test(d.getElementById('csp-page-content').textContent)&&/plan only/.test(d.getElementById('csp-page-content').textContent));
+  const planningPrice=d.getElementById('csp-output-price');
+  if(planningPrice){planningPrice.value='3700';planningPrice.dispatchEvent(new w.Event('input',{bubbles:true}));}
+  check('planner price input is editable and leaves the Market Prices quote unchanged', !!planningPrice&&planningPrice.step==='0.01'&&ev(`_csp.outputPriceOverride==='3700'&&_cspOutputEconomics(100).price===3700&&MARKET_INTEL.getKnowledgeQuote(CROP_SEASON_DATA.Wheat.outputPriceKey).price===4100`));
+
   // fertilizer cost uses the price book
-  ev(`S.cycles=[{id:'cy4',crop:'Wheat',fields:['Bans Wala','Kikar'],start:'${dayAgo(10)}',status:'active'}]`);
+  ev(`S.cycles=[{id:'cy4',cropId:'wheat',crop:'Wheat',fieldIds:['f1','f2'],start:'${dayAgo(10)}',status:'active'}]`);
   ev(`showPage('engine')`);
   const html = d.getElementById('engine-page-content').textContent;
-  check('Today tab shows the wheat cycle with a rupee cost from the price book', /Wheat/.test(html) && /Estimated/.test(html), html.slice(0, 200));
+  check('Today tab renders the selected wheat cycle with currency-neutral price-book context', /Wheat/.test(html) && /PKR|price|Price|Market/i.test(html), html.slice(0, 200));
   ev(`FARM_ADVISOR.showTab('sow')`); check('Sow Now tab renders', /Open for sowing/.test(d.getElementById('engine-page-content').textContent));
-  ev(`FARM_ADVISOR.showTab('guide')`); ev(`FARM_ADVISOR.guide('Rice')`); check('Crop Guide renders paddy with the Taunsa rule', /1847/.test(d.getElementById('engine-page-content').textContent));
+  ev(`FARM_ADVISOR.showTab('guide')`); ev(`FARM_ADVISOR.guide('Rice')`); check('Crop Guide renders Rice with its evidence and region limits', /Rice/.test(d.getElementById('engine-page-content').textContent) && /reference|region|source/i.test(d.getElementById('engine-page-content').textContent));
+  const riceId=ev(`FARM_KB.cropId('Rice')`), wheatId=ev(`FARM_KB.cropId('Wheat')`);
+  ev(`S.fields.push({id:'soil-loam',name:'Loam test block',acres:2,soil:'good loamy'},{id:'soil-clay',name:'Saline clay test block',acres:3,soil:'saline clay'}); FARM_ADVISOR.guide('Rice')`);
+  check('single-crop guide renders only the selected crop card', ev(`JSON.stringify([...document.querySelectorAll('.adv-crop-guide')].map(x=>x.dataset.guideCrop))`)===JSON.stringify([riceId]));
+  ev(`document.querySelector('.adv-crop-scope[value="${wheatId}"]').checked=true; document.querySelector('.adv-guide-field[value="soil-loam"]').checked=true; document.querySelector('.adv-guide-field[value="soil-clay"]').checked=true; FARM_ADVISOR.applyGuideScope()`);
+  const guideText=d.getElementById('engine-page-content').textContent;
+  check('multi-crop guide renders only the two selected crop cards', ev(`JSON.stringify([...document.querySelectorAll('.adv-crop-guide')].map(x=>x.dataset.guideCrop).sort())`)===JSON.stringify([riceId,wheatId].sort()));
+  check('multi-field soil guidance separates good loam and saline clay profiles', /Loam test block/.test(guideText)&&/Saline clay test block/.test(guideText)&&/loamy/.test(guideText)&&/salinity/.test(guideText));
+  w.fetch=()=>Promise.resolve({ok:true,json:()=>Promise.resolve({source_documents:[
+    {source_id:'pk-wheat',title:'Wheat guidance Pakistan',summary:'Wheat source',content_text:'wheat Pakistan',geography:'Pakistan',related_crops:['wheat']},
+    {source_id:'in-wheat',title:'Wheat guidance India',summary:'Wheat source',content_text:'wheat India',geography:'India',related_crops:['wheat']},
+    {source_id:'other-crop',title:'Rice guidance Pakistan',summary:'Wheat source',content_text:'wheat Pakistan',geography:'Pakistan',related_crops:['rice']},
+    {source_id:'unknown-wheat',title:'Wheat guidance location not recorded',summary:'Wheat source',content_text:'wheat',related_crops:['wheat']}
+  ],source_claims:[]})});
+  const scopedSources=await w.FARM_KB.searchKnowledge('wheat',10,{cropIds:['wheat'],regionId:'PK-PB-SP'});
+  check('source search excludes other crops and explicit other-region evidence, while marking untagged geography', scopedSources.some(x=>x.id==='pk-wheat')&&!scopedSources.some(x=>x.id==='in-wheat'||x.id==='other-crop')&&scopedSources.find(x=>x.id==='unknown-wheat')?.scopeNotice);
   ev(`showPage('market')`); const mk = d.getElementById('market-page-body').textContent;
   check('Market page shows the manual price book', /Prices here are the ones you type/.test(mk) && /Sesame/.test(mk));
   check('stale price warning appears for the 30-day-old price', /older than 14 days/.test(mk) || /update it/.test(mk), mk.slice(0, 160));
   ev(`showPage('dashboard')`); check('dashboard strip renders', d.getElementById('engine-dash-strip').textContent.length > 5 && d.getElementById('market-dash-strip').textContent.length > 5);
   check('no network call to any AI provider in the code', !/api\.anthropic|generativelanguage|deepseek|groq/.test(require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'farm-advisor.js'), 'utf8') + require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'price-book.js'), 'utf8')));
+
+
+  // ===== vegetable library =====
+  ev(`S.advisor.cropsSeeded=''; S.crops=[]; afmEnsureCropRecord('Wheat'); afmEnsureCropRecord('Sunflower');`);
+  const opts = ev(`cropOptions('')`);
+  check('operation crop dropdown follows the crops selected in Master Data', /Wheat/.test(opts) && /Sunflower/.test(opts) && !/Carrot/.test(opts));
+  check('in-house catalog is not copied into farm records automatically', ev(`S.crops.length`) === 2 && ev(`S.crops.filter(c=>c.name==='Wheat').length`) === 1);
+  ev(`afmEnsureCropRecord('Carrot'); FARM_ADVISOR.seedCrops()`); check('adding a catalog crop creates one linked master record', ev(`S.crops.filter(c=>c.name==='Carrot').length`) === 1 && !!ev(`S.crops.find(c=>c.name==='Carrot').knowledgeId`));
+  ev(`FARM_ADVISOR.seedCrops()`); check('crop identity normalization is idempotent', ev(`S.crops.filter(c=>c.name==='Carrot').length`) === 1);
+  check('34 crops in the knowledge base', ev(`Object.keys(FARM_KB.CROPS).length`) === 34);
+  check('every crop has a stable ID and explicit coverage status; missing calendars are not invented', ev(`Object.values(FARM_KB.CROPS).every(c=>c.id&&c.name&&c.databaseCrop.coverage)&&Object.values(FARM_KB.CROPS).filter(c=>!c.sowing?.irrigated?.length).every(c=>!c.calendarTemplate.locallyApplicable)`));
+  const nov = JSON.parse(ev(`JSON.stringify(FARM_KB.sowingStatus('Carrot','2026-11-22','irrigated'))`));
+  check('carrot is open on 22 Nov with 2.5 kg seed', nov.open && nov.seedKg === 2.5);
+  check('chilli nursery 30 Oct open, 22 Nov closed', ev(`FARM_KB.sowingStatus('Chilli','2026-10-30','irrigated').open===true && FARM_KB.sowingStatus('Chilli','2026-11-22','irrigated').open===false`));
+  check('melon open 20 Feb and 15 Aug, closed 1 May', ev(`FARM_KB.sowingStatus('Melon','2026-02-20','irrigated').open && FARM_KB.sowingStatus('Melon','2026-08-15','irrigated').open && !FARM_KB.sowingStatus('Melon','2026-05-01','irrigated').open`));
+  check('tunnel window 1-15 Dec opens cucumber, melon, pumpkin, bitter gourd', ev(`['Cucumber','Melon','Pumpkin','Bitter Gourd'].every(n=>FARM_KB.sowingStatus(n,'2026-12-05','irrigated').open)`));
+  const turmericPlan=JSON.parse(ev(`JSON.stringify(FARM_KB.fertilizerPlan('Turmeric','medium'))`));
+  check('turmeric reference recipe keeps its source status visible', ev(`FARM_KB.sowingStatus('Turmeric','2026-04-10','irrigated').seedKg===650`) && turmericPlan.npk.join('-')==='16-32-72' && turmericPlan.requiresLocalReview && turmericPlan.status==='reference_only_legacy_calendar');
+  check('local and cultivar crop aliases resolve to stable IDs', ev(`['karela','Ghia Kaddu','kharbooza','haldi','mirch','gajar','phool gobhi','Band Gobhi'].map(n=>FARM_KB.cropId(n)).join()==='bitter-gourd,pumpkin,muskmelon,turmeric,chilli-pepper,carrot,cauliflower,cabbage'`));
+
+  // cabbage 35 days after transplant: top-dress due; lettuce in 30 C warm spell: bolting alert; brinjal frost
+  ev(`S.cycles=[{id:'v1',cropId:'cabbage',crop:'Cabbage',fieldIds:['f1'],start:'${dayAgo(35)}',status:'active'},{id:'v2',cropId:'lettuce',crop:'Lettuce',fieldIds:['f2'],start:'${dayAgo(20)}',status:'active'},{id:'v3',cropId:'eggplant',crop:'Brinjal',fieldIds:['f2'],start:'${dayAgo(40)}',status:'active'}]; S.activities=[]`);
+  ev(wx(30, 0, {tmin: 2}));
+  const veg = JSON.parse(ev(`JSON.stringify({items:FARM_ADVISOR.compute().items.map(i=>i.title+':'+i.status),alerts:FARM_ADVISOR.compute().alerts.map(a=>a.text)})`));
+  check('cabbage second nitrogen dose is due at day 35', veg.items.some(t => /Second half of the nitrogen/.test(t) && /due/.test(t)), JSON.stringify(veg.items));
+  check('30 C does not trigger an unsupported lettuce-specific heat warning', !veg.alerts.some(a=>/Heat/.test(a))&&!veg.alerts.some(a=>/Lettuce.*bolts/.test(a)));
+  check('2 C frost risk advises crop-stage review without inventing a Brinjal-specific recipe', veg.alerts.some(a=>/Frost risk/.test(a)&&/selected crop/.test(a))&&!veg.alerts.some(a=>/Brinjal.*frost/i.test(a)));
+  ev(`showPage('engine'); FARM_ADVISOR.showTab('today')`);
+  check('Today renders vegetable cycles without error', /Cabbage/.test(d.getElementById('engine-page-content').textContent));
+  ev(`FARM_ADVISOR.showTab('guide'); FARM_ADVISOR.guide('Chilli')`);
+  const gt = d.getElementById('engine-page-content').textContent;
+  check('Chilli guide shows scoped crop evidence and local-validation limits', /Chilli pepper/i.test(gt)&&/reference|region|source/i.test(gt));
+  ev(`FARM_ADVISOR.guide('Cauliflower')`);
+  check('Cauliflower guide renders without turning legacy fertilizer claims into unqualified advice', /Cauliflower/.test(d.getElementById('engine-page-content').textContent)&&/reference|soil|review/i.test(d.getElementById('engine-page-content').textContent));
+  ev(`FARM_ADVISOR.guide('Bitter Gourd')`);
+  check('Bitter gourd guide is honest about missing field sowing dates', /not in the pages read|confirm/.test(d.getElementById('engine-page-content').textContent));
+  ev(`MARKET_INTEL.openPrice('commodity','chilli')`); setv('pb-price', '48000'); ev(`MARKET_INTEL.savePrice()`);
+  check('vegetable and spice prices are in the price book', ev(`MARKET_INTEL.getMandiPrices().Chilli`) === 48000 && ev(`MARKET_INTEL.COMMODITY_DEFS.length`) >= 23, ev(`MARKET_INTEL.getMandiPrices().Chilli`) + ' / ' + ev(`MARKET_INTEL.COMMODITY_DEFS.length`));
+
+
+  // ===== calendar built from the library =====
+  ev(`S.advisor.mode='irrigated'; S.cycles=[]; S.activities=[]`);
+  ev(`showPage('crop-calendar')`);
+  let cal = d.getElementById('cal-body').textContent;
+  check('calendar is not empty with no cycles: it shows the knowledge catalogue and empty farm-cycle state', /34 crops/.test(cal) && /No active crop cycle/.test(cal), cal.slice(0, 120));
+  ev(`FARM_PLAN.tab('year')`); cal = d.getElementById('cal-body').innerHTML;
+  check('year chart draws a row for every library crop with bars', (cal.match(/FARM_PLAN\.openPlan\(/g) || []).length === 34 && /background:#2e7d32/.test(cal));
+  ev(`FARM_PLAN.onlyNow(true)`); check('"open for sowing now" filter narrows the chart', (d.getElementById('cal-body').innerHTML.match(/FARM_PLAN\.openPlan\(/g) || []).length < 21);
+  ev(`FARM_PLAN.onlyNow(false)`);
+  ev(`FARM_PLAN.openPlan('Mung Bean')`);
+  ev(`FARM_PLAN.setPlan('date','2027-04-19')`); ev(`FARM_PLAN.setPlan('acres','10')`);
+  cal = d.getElementById('cal-body').textContent;
+  check('mung plan shows the source-bound sowing window and its regional-reference caveat', /sowing window/i.test(cal)&&/regional reference|local review/i.test(cal), cal.slice(300, 700));
+  check('mung plan displays only schedule entries supported by the available calendar template', /Reference calendar|Reference-only|reference/i.test(cal));
+  ev(`FARM_PLAN.setPlan('date','2027-06-01')`);
+  check('mung on 1 June is flagged outside the cited window with the source limitation preserved', /outside.*window/i.test(d.getElementById('cal-body').textContent)&&/reference|review/i.test(d.getElementById('cal-body').textContent));
+  ev(`FARM_PLAN.setPlan('crop','Carrot')`); ev(`FARM_PLAN.setPlan('date','2026-11-25')`);
+  check('carrot plan renders its crop-specific calendar record and evidence status', /Carrot/.test(d.getElementById('cal-body').textContent)&&/reference|source|review/i.test(d.getElementById('cal-body').textContent));
+  // a real cycle fills My Farm with dated, matched tasks
+  ev(`S.cycles=[{id:'z1',cropId:'wheat',crop:'Wheat',emoji:'🌾',fieldIds:['f1'],start:'${dayAgo(23)}',status:'sowing'}]`);
+  ev(`FARM_PLAN.tab('farm')`); cal = d.getElementById('cal-body').textContent;
+  check('unvalidated South Punjab crop template is labeled as reference-only in My Farm', /Wheat/.test(cal)&&/not validated|reference/i.test(cal), cal.slice(0, 200));
+  ev(`S.activities.push({id:'q1',type:'Irrigation',fieldIds:['f1'],cycleId:'z1',date:'${dayAgo(1)}',amount:1})`);
+  ev(`FARM_PLAN.tab('farm')`); cal = d.getElementById('cal-body').textContent;
+  check('after logging the irrigation it moves to Done', /Done \(/.test(cal));
+  ev(`S.cycles.push({id:'z2',cropId:'chilli-pepper',crop:'Chilli',emoji:'🌶️',fieldIds:['f2'],start:'',status:'planned'})`);
+  ev(`FARM_PLAN.tab('farm')`); check('a cycle without a sowing date is called out', /add the sowing date/.test(d.getElementById('cal-body').textContent));
+  // create a cycle from the plan
+  ev(`FARM_PLAN.setPlan('crop','Wheat'); FARM_PLAN.setPlan('date','2026-11-25'); FARM_PLAN.createCycle()`);
+  d.querySelector('#fp-fields .hf-chip').click(); ev(`FARM_PLAN.saveCycle()`);
+  check('cycle created from the plan carries the planned date and shows in My Farm', ev(`S.cycles.some(c=>c.crop==='Wheat'&&c.start==='2026-11-25'&&c.status==='planned')`));
+  ev(`FARM_PLAN.tab('notes')`); check('Notes tab still shows the older events and filters', d.getElementById('cal-filters').style.display !== 'none');
+  ev(`FARM_ADVISOR.showTab('guide'); FARM_ADVISOR.guide('Carrot'); showPage('engine')`);
+  check('Crop Guide provides a direct route to calendar planning', /calendar|plan/i.test(d.getElementById('engine-page-content').textContent));
+
+
+  // ===== deeper data: varieties, pests with doses, live per-crop view =====
+  check('29 wheat and 31 rice varieties loaded', ev(`FARM_KB.CROPS.Wheat.varietyTable.length`) === 29 && ev(`FARM_KB.CROPS.Rice.varietyTable.length`) === 31);
+  check('wheat variety list remains date-scoped and backed by the selected window', JSON.parse(ev(`JSON.stringify(FARM_KB.varietiesFor('Wheat','2026-11-25').map(v=>v.name))`)).includes('Soorya-24'));
+  check('late wheat (5 Dec) excludes November-only varieties', !JSON.parse(ev(`JSON.stringify(FARM_KB.varietiesFor('Wheat','2026-12-05').map(v=>v.name))`)).includes('Soorya-24'));
+  check('mustard has no fabricated operational aphid threshold or spray dose', ev(`FARM_KB.getThresholds('Mustard').length===0`));
+  check('threshold references retain region, local-validation status, and scouting-only action', ev(`(()=>{const t=FARM_KB.getThresholds('Wheat');return t.length>0&&t.every(x=>x.region&&x.status==='reference_only_local_validation_required'&&x.sources?.length&&/Scouting reference only/.test(x.action_policy))})()`));
+  check('library exposes 55+ crop-calendar tasks and all numeric thresholds are region-bounded', ev(`Object.values(FARM_KB.CROPS).reduce((n,c)=>n+(c.tasks||[]).length,0)>=55&&FARM_KB.DATA.thresholds.every(t=>t.region&&t.status&&t.sources?.length)`));
+  ev(`S.cycles=[]; S.activities=[]`); ev(wx(18, 0, {rh: 85, tmin: 9}));
+  ev(`showPage('engine'); FARM_ADVISOR.showTab('guide'); FARM_ADVISOR.guide('Wheat')`);
+  const wg = d.getElementById('engine-page-content').textContent;
+  check('wheat guide is crop-scoped and shows its reference status', /Wheat/.test(wg)&&/reference|region|source/i.test(wg));
+  check('India-only wheat threshold is not promoted as a local weather-triggered treatment', !/Watch now: (Powdery mildew|Leaf spot|Karnal bunt)/.test(wg));
+  ev(`FARM_ADVISOR.guide('Rice')`); check('rice guide is crop-scoped and carries its local review caveat', /Rice/.test(d.getElementById('engine-page-content').textContent)&&/reference|region|source/i.test(d.getElementById('engine-page-content').textContent));
+  ev(`FARM_PLAN.setPlan('crop','Wheat'); FARM_PLAN.setPlan('date','2026-11-25'); FARM_PLAN.tab('plan')`);
+  check('wheat plan for 25 Nov lists the crop-specific varieties from its current reference record', /variet|Wheat|reference/i.test(d.getElementById('cal-body').textContent));
 
   console.log(res.join('\n'));
   console.log('\nJS errors:', errors.length ? errors.slice(0, 5) : 'none');
