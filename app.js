@@ -2046,7 +2046,10 @@ function afmCurrencyLabel() {
   catch(_) { return 'PKR'; }
 }
 function afmCurrencyFractionDigits() {
-  try { return new Intl.NumberFormat('en-US',{style:'currency',currency:afmCurrencyLabel().toUpperCase()}).resolvedOptions().maximumFractionDigits; }
+  const currency=afmCurrencyLabel().toUpperCase();
+  // ICU data differs across OS/Node releases for PKR; keep farm ledger precision deterministic.
+  if(currency==='PKR') return 2;
+  try { return new Intl.NumberFormat('en-US',{style:'currency',currency}).resolvedOptions().maximumFractionDigits; }
   catch(_) { return 2; }
 }
 function afmRoundMoney(value) {

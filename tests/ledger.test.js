@@ -50,6 +50,7 @@ test('currency formatting and shared amounts preserve the selected currency prec
   const activity={amount:10.01,ownerPct:33.33,partnerPct:66.67};
   assert.equal(ctx.shareAmount(activity,'owner')+ctx.shareAmount(activity,'partner'),10.01);
   testCurrency='PKR';
+  assert.equal(ctx.afmCurrencyFractionDigits(),2);
   assert.equal(ctx.fmtRs(123.45),'PKR 123.45');
 });
 
