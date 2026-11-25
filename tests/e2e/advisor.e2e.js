@@ -170,6 +170,16 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   ev(`FARM_ADVISOR.guide('domain:goat-farming')`);
   const goatGuide=d.getElementById('engine-page-content').textContent;
   check('Goat guide covers enterprise stages, practical cautions, red flags and economics', /Enterprise work from setup through sale/.test(goatGuide)&&/Avoid:/.test(goatGuide)&&/Stop and get local expert help/.test(goatGuide)&&/Enterprise economics/.test(goatGuide));
+  ev(`FARM_ADVISOR.setDomainGuideStage('feed')`);
+  const goatFeedHtml=d.getElementById('engine-page-content').innerHTML;
+  check('goat feed stage surfaces its source-linked shared creep-feeding prompt and four action-quality checks',/small-ruminant-creep-feed-check/.test(goatFeedHtml)&&/Give kids and lambs a fair chance to reach feed/.test(goatFeedHtml)&&/Reliable/.test(goatFeedHtml)&&/Cost saving/.test(goatFeedHtml)&&/Real \/ actual/.test(goatFeedHtml));
+  const sheepFeedScope=JSON.parse(ev(`JSON.stringify(FARM_KB.matchFieldMoments({domainId:'sheep-farming',stageId:'forage',soil:FARM_KB.soilProfile(null),region:FARM_KB.regionContext()}).map(m=>m.id))`));
+  check('sheep retrieves the same normalized small-ruminant advice without a duplicate record',sheepFeedScope.includes('small-ruminant-creep-feed-check'));
+  ev(`FARM_ADVISOR.guide('domain:sheep-farming');FARM_ADVISOR.setDomainGuideStage('forage')`);
+  const sheepFeedHtml=d.getElementById('engine-page-content').innerHTML;
+  check('sheep forage UI shows the shared practice only for the selected sheep stage',/Sheep/.test(sheepFeedHtml)&&/small-ruminant-creep-feed-check/.test(sheepFeedHtml)&&!/Make the first calf-care check immediate/.test(sheepFeedHtml));
+  ev(`FARM_ADVISOR.respondToFieldMoment('small-ruminant-creep-feed-check','domain:sheep-farming:forage','sheep-field','checked')`);
+  check('field-moment response records the selected sheep enterprise ID even for shared advice',ev(`S.fieldObservations.some(x=>x.momentId==='small-ruminant-creep-feed-check'&&x.domainId==='sheep-farming'&&x.action==='checked')`));
   ev(`FARM_ADVISOR.guide('Cauliflower')`);
   check('Cauliflower guide renders without turning legacy fertilizer claims into unqualified advice', /Cauliflower/.test(d.getElementById('engine-page-content').textContent)&&/reference|soil|review/i.test(d.getElementById('engine-page-content').textContent));
   ev(`FARM_ADVISOR.guide('Bitter Gourd')`);
@@ -237,6 +247,24 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   check('texture, salinity and sodicity resolve independently for advisory retrieval',soilProfiles[0].texture==='sandy_loam'&&soilProfiles[0].textureGroup==='sandy'&&soilProfiles[1].texture==='clay'&&soilProfiles[1].salinityClass==='concern_ungraded'&&soilProfiles[1].sodicityClass==='suspected');
   const momentScope=JSON.parse(ev(`JSON.stringify({local:FARM_KB.matchFieldMoments({cropId:'wheat',stageId:'pre-sow',soil:FARM_KB.soilProfile({soil:'clay loam',salinityClass:'concern_ungraded'}),region:{id:'PK-PB-SP'}}).map(x=>x.id),foreign:FARM_KB.matchFieldMoments({cropId:'wheat',stageId:'pre-sow',soil:FARM_KB.soilProfile({soil:'loam'}),region:{id:'PK-PB-SP'}}).filter(x=>x.id==='wheat-bihar-study-window').length})`));
   check('soil-specific reminders match, while Bihar numeric result stays out of South Punjab operational prompts',momentScope.local.includes('wheat-saline-diagnosis')&&momentScope.local.includes('wheat-clay-workability')&&momentScope.foreign===0);
+  const mangoHarvestMoments=JSON.parse(ev("JSON.stringify(FARM_KB.matchFieldMoments({cropId:'mango',stageId:'harvest',soil:FARM_KB.soilProfile({soil:'loam'}),region:{id:'PK-PB-SP'}}).map(x=>x.id))"));
+  const mangoWrongStage=JSON.parse(ev("JSON.stringify(FARM_KB.matchFieldMoments({cropId:'mango',stageId:'flush',soil:FARM_KB.soilProfile({soil:'loam'}),region:{id:'PK-PB-SP'}}).map(x=>x.id))"));
+  check('new mango field prompt follows its active harvest stage and South Punjab region',mangoHarvestMoments.includes('mango-commercial-maturity-and-next-crop')&&!mangoWrongStage.includes('mango-commercial-maturity-and-next-crop'));
+  const localChickpeaThreshold=JSON.parse(ev("JSON.stringify(FARM_KB.getThresholds('chickpea').find(t=>t.id==='etl-chickpea-helicoverpa-punjab-public-table'))"));
+  check('Punjab chickpea threshold retains its reference-only status and exact sample unit',!!localChickpeaThreshold&&localChickpeaThreshold.status==='reference_only_local_validation_required'&&/25 plants/.test(localChickpeaThreshold.criteria[0].unit)&&/no pesticide action/i.test(localChickpeaThreshold.action_policy));
+  const mangoQualityChecks=JSON.parse(ev("JSON.stringify(Object.keys(FARM_KB.DATA.fieldMoments.find(m=>m.id==='mango-commercial-maturity-and-next-crop').quality_screen).sort())"));
+  check('new crop moments carry all four evidence and value checks',mangoQualityChecks.join(',')==='cost_saving,real_or_actual,relevant,reliable');
+  const salinePotatoMoments=JSON.parse(ev("JSON.stringify(FARM_KB.matchFieldMoments({cropId:'potato',stageId:'seedbed',soil:FARM_KB.soilProfile({soil:'sandy loam',salinityClass:'slight_tested'}),region:{id:'PK-PB-SP'}}).map(x=>x.id))"));
+  const ordinaryPotatoMoments=JSON.parse(ev("JSON.stringify(FARM_KB.matchFieldMoments({cropId:'potato',stageId:'seedbed',soil:FARM_KB.soilProfile({soil:'loam'}),region:{id:'PK-PB-SP'}}).map(x=>x.id))"));
+  check('salinity-specific potato prompt appears only when the selected field has salinity concern',salinePotatoMoments.includes('potato-saline-seedbed-lab-check')&&!ordinaryPotatoMoments.includes('potato-saline-seedbed-lab-check'));
+  const clayMaizeMoments=JSON.parse(ev("JSON.stringify(FARM_KB.matchFieldMoments({cropId:'maize',stageId:'pre-sow',soil:FARM_KB.soilProfile({soil:'clay'}),region:{id:'PK-PB-SP'}}).map(x=>x.id))"));
+  check('clay-soil maize workability prompt matches the selected clay field and pre-sow stage',clayMaizeMoments.includes('maize-clay-workability-before-pass'));
+  const dairyCalfMoments=JSON.parse(ev("JSON.stringify(FARM_KB.matchFieldMoments({domainId:'dairy-farming',stageId:'health',soil:{},region:{id:'PK-PB-SP'}}).map(x=>x.id))"));
+  check('newborn calf guide is shared with dairy and includes measurable first-feed checks',dairyCalfMoments.includes('calf-first-hours-colostrum')&&ev("FARM_KB.DATA.fieldMoments.find(m=>m.id==='calf-first-hours-colostrum').check.toLowerCase().includes('weight')"));
+  const sheepVaccineMoments=JSON.parse(ev("JSON.stringify(FARM_KB.matchFieldMoments({domainId:'sheep-farming',stageId:'health',soil:{},region:{id:'PK-PB-SP'}}).map(x=>FARM_KB.DATA.fieldMoments.find(m=>m.id===x.id)))"));
+  const currentVaccineMoment=sheepVaccineMoments.find(m=>m?.id==='small-ruminant-vaccine-cold-chain');
+  check('sheep vaccination prompt links the dynamic Punjab schedule without hardcoded doses',!!currentVaccineMoment&&currentVaccineMoment.source_ids.includes('punjab-adrsinfo-vaccination-notices')&&/2026-27/.test(currentVaccineMoment.do)&&!/\d+\s*ml/i.test(currentVaccineMoment.do));
+  check('potato salinity reference keeps the 1.7 ECe method and transfer limit',ev("FARM_KB.DATA.entries.some(e=>e.id==='global-ec-potato'&&e.value===1.7&&/ECe/.test(e.measure)&&e.sources.includes('uc-anr-salts-2015'))"));
   ev(`openFieldModal();`);
   const fieldModal=d.getElementById('generic-modal-body').textContent;
   check('field master data offers sandy/clay loams plus separate salinity and sodicity classes',/Sandy loam/.test(fieldModal)&&/Clay loam/.test(fieldModal)&&/Slight salinity/.test(fieldModal)&&/Sodicity/.test(fieldModal));
@@ -252,10 +280,11 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   check('farmer can record a field check locally and the same card stops repeating that day',ev(`S.fieldObservations.some(x=>x.momentId==='wheat-sowing-test-row'&&x.action==='checked')`)&&!/Before the full pass/.test(d.getElementById('engine-page-content').textContent));
 
   const beforeUpdate=JSON.parse(ev(`JSON.stringify({version:FARM_KB.DATA.dataset.version,cycleCount:S.cycles.length,fieldCount:S.fields.length})`));
-  const newerDatabase=JSON.parse(JSON.stringify(knowledgeDatabase));newerDatabase.dataset.version='0.9.0';
+  const versionParts=String(beforeUpdate.version).split('.').map(Number);versionParts[1]=(versionParts[1]||0)+1;const newerVersion=versionParts.join('.');
+  const newerDatabase=JSON.parse(JSON.stringify(knowledgeDatabase));newerDatabase.dataset.version=newerVersion;
   w.fetch=url=>Promise.resolve({ok:true,json:()=>Promise.resolve(String(url).includes('crop-operation-library.json')?operationLibrary:newerDatabase)});
   const updateResult=await w.FARM_KB.refreshLatest();
-  check('compatible knowledge database can update crop intelligence without changing app code or farm records',updateResult.updated&&updateResult.version==='0.9.0'&&ev(`FARM_KB.DATA.dataset.version==='0.9.0'&&S.cycles.length===${beforeUpdate.cycleCount}&&S.fields.length===${beforeUpdate.fieldCount}`));
+  check('compatible knowledge database can update crop intelligence without changing app code or farm records',updateResult.updated&&updateResult.version===newerVersion&&ev(`FARM_KB.DATA.dataset.version==='${newerVersion}'&&S.cycles.length===${beforeUpdate.cycleCount}&&S.fields.length===${beforeUpdate.fieldCount}`));
   const refreshedSources=await w.FARM_KB.searchKnowledge('wheat',5,{cropIds:['wheat'],regionId:'PK-PB-SP'});
   check('full-text search switches to the newly cached knowledge version',refreshedSources.some(x=>String(x.title).toLowerCase().includes('wheat')));
 

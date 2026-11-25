@@ -13,6 +13,7 @@ const FARM_ADVISOR = (() => {
   const ESC = s => (typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c])));
   const cfg = () => { if(!S.advisor) S.advisor = {mode: 'irrigated'}; return S.advisor; };
   let _tab = 'today', _selectedCropIds = [], _guideDomainId = '', _guideFieldIds = [], _guideSearchQuery = '', _guideSearchResults = [];
+  const _domainGuideStageIds={};
   let _momentSessionSeed=Math.floor(Math.random()*2147483647);
   const _momentOverrides={};
 
@@ -350,9 +351,26 @@ const FARM_ADVISOR = (() => {
       case 'source_reviewed_institutional_case_report': return 'Institutional case report source reviewed; outcomes remain as reported, with no independent yield or machinery-cost comparison.';
       case 'source_reviewed_development_program_case_report': return 'Development-program case report source reviewed; the bundled comparison has no independent measured yield or cost.';
       case 'source_reviewed_official_registry': return 'Official registry source reviewed; this record does not establish variety performance.';
+      case 'source_reviewed_smallholder_comparison': return 'Source-reviewed comparison reported for participating households; the factsheet does not establish that one practice alone caused the difference.';
+      case 'source_reviewed_extension_program_outcome': return 'Source-reviewed extension-program result; study setting and implementation limit transfer to other farms.';
       case 'source_reviewed_reference': return 'Study source reviewed; results remain limited to the reported region and study design.';
       default: return 'Reference only; verify the source and local field applicability.';
     }
+  }
+  function fieldMomentQualityHtml(moment) {
+    const checks=moment?.quality_screen||{};
+    const labels=[['reliable','Reliable'],['relevant','Relevant'],['cost_saving','Cost saving'],['real_or_actual','Real / actual']];
+    if(!labels.some(([key])=>checks[key])) return '';
+    return `<details class="sub field-moment-quality" style="margin-top:7px"><summary><b>Four checks before acting</b></summary><ul>${labels.map(([key,label])=>{const check=checks[key];return check?`<li><b>${label} · ${ESC(String(check.status||'qualified').replaceAll('_',' '))}:</b> ${ESC(check.note||'Review the linked source and local fit.')}</li>`:''}).join('')}</ul></details>`;
+  }
+  function fieldMomentPriceLines(moment) {
+    return (moment.price_keys||[]).map(priceKeyId=>{
+      const key=FARM_KB.getPriceKey(priceKeyId),quote=typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.getKnowledgeQuote?MARKET_INTEL.getKnowledgeQuote(priceKeyId):null;
+      if(!key)return '';
+      const status=quote?.status==='current'?'current Market Prices quote':quote?.status==='stale'?'stale Market Prices quote':quote?.status==='currency_mismatch'?'quote needs a new currency-matched entry':'no Market Prices quote entered';
+      const value=quote?.price!=null?`${ESC(quote.currency||'')} ${Number(quote.price).toLocaleString('en-US')} / ${ESC(quote.unit||key.price_unit||'unit')} · ${ESC(status)}${quote.date?` · ${ESC(quote.date)}`:''}`:ESC(status);
+      return `<div class="sub"><b>Cost check · ${ESC(key.title||priceKeyId)}:</b> ${value} <button class="btn-s" onclick="MARKET_INTEL.openKnowledgePrice('${ESC(priceKeyId)}')">Review in Market Prices</button></div>`;
+    }).join('');
   }
   function renderFieldMoments(cycles,today) {
     const cards=[];
@@ -374,16 +392,11 @@ const FARM_ADVISOR = (() => {
         const sourceLinks=sources.map(source=>source.url?`<a href="${ESC(source.url)}" target="_blank" rel="noopener">${ESC(source.title||source.id)}</a>`:ESC(source.title||source.id)).join(' · ');
         const evidenceLabel=moment.verification_status==='peer_reviewed_region_bound_result'?'Research result: region-bound':storyEvidenceLabel(story)||`Evidence ${moment.evidence_grade||'unrated'}`;
         const effects=(moment.measured_effects||story?.measured_effects||[]).map(effect=>`<div class="sub"><b>Reported comparison:</b> ${ESC(effect.value)} ${ESC(effect.unit)} · ${ESC(effect.context||effect.comparison||'')} ${effect.not_a_forecast?'· Not a local forecast':''}</div>`).join('');
-        const priceLines=(moment.price_keys||[]).map(priceKeyId=>{
-          const key=FARM_KB.getPriceKey(priceKeyId),quote=typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.getKnowledgeQuote?MARKET_INTEL.getKnowledgeQuote(priceKeyId):null;
-          if(!key)return '';
-          const status=quote?.status==='current'?'current Market Prices quote':quote?.status==='stale'?'stale Market Prices quote':quote?.status==='currency_mismatch'?'quote needs a new currency-matched entry':'no Market Prices quote entered';
-          const value=quote?.price!=null?`${ESC(quote.currency||'')} ${Number(quote.price).toLocaleString('en-US')} / ${ESC(quote.unit||key.unit||'unit')} · ${ESC(status)}${quote.date?` · ${ESC(quote.date)}`:''}`:ESC(status);
-          return `<div class="sub"><b>Cost check · ${ESC(key.label||priceKeyId)}:</b> ${value} <button class="btn-s" onclick="MARKET_INTEL.openKnowledgePrice('${ESC(priceKeyId)}')">Review in Market Prices</button></div>`;
-        }).join('');
+        const priceLines=fieldMomentPriceLines(moment);
         cards.push(`<article class="hf-card field-moment-card" style="border-left:4px solid ${moment.priority==='critical'?'#b42318':'#237a57'}">
           <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><h4>🌱 ${ESC(moment.title)}</h4><span class="hr-badge">${ESC(evidenceLabel)}</span></div>
           <div class="sub"><b>${ESC(cycle.crop)} · ${ESC(stage.name)} · ${ESC(fieldNames)}</b><br><b>Why now:</b> ${ESC(moment.trigger||'This crop stage is active.')}<br><b>Check:</b> ${ESC(moment.check)}<br><b>Do:</b> ${ESC(moment.do)}<br><b>Avoid:</b> ${ESC(moment.avoid)}<br><b>Why it matters:</b> ${ESC(moment.why)}<br><b>If missed:</b> ${ESC(moment.risk_if_missed||'Record the field result and ask for locally matched guidance.')}<br><b>Can the loss be reversed?</b> ${ESC(moment.reversibility||'Not established for this field and source.')}<br><b>Economic check:</b> ${ESC(moment.economic_check||'Compare expected benefit with current input, labor and water costs.')} ${effects}${priceLines}
+          ${fieldMomentQualityHtml(moment)}
           ${story?`<details style="margin-top:7px"><summary><b>Farmer story: ${ESC(story.title)}</b></summary><div class="sub">${ESC(story.story)}<br><b>Take-away:</b> ${ESC(story.lesson)}${story.discussion_question?`<br><b>Ask yourself:</b> ${ESC(story.discussion_question)}`:''}<br><b>Evidence note:</b> ${ESC(storyStatusText(story))}</div></details>`:''}
           ${sourceLinks?`<div style="margin-top:5px">Evidence: ${sourceLinks}</div>`:''}
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:9px"><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment('${ESC(moment.id)}','${ESC(cycle.id)}','${ESC(fieldIds.join(','))}','checked')">Checked this</button><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment('${ESC(moment.id)}','${ESC(cycle.id)}','${ESC(fieldIds.join(','))}','not_applicable')">Not relevant today</button><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment('${ESC(moment.id)}','${ESC(cycle.id)}','${ESC(fieldIds.join(','))}','mismatch')">This does not fit</button><button class="btn-s" onclick="FARM_ADVISOR.anotherFieldMoment('${ESC(groupKey)}')">Another field tip</button></div>
@@ -391,6 +404,34 @@ const FARM_ADVISOR = (() => {
       });
     });
     return cards.length?`<div class="hf-sect">For the crop stages in your fields · tap to record what you find</div>${cards.join('')}`:'';
+  }
+
+  function renderDomainFieldMoments(domainId,stageId,selectedFields,region,stageName) {
+    if(!domainId||!stageId)return '';
+    const groups=selectedFields.length?soilGroups(selectedFields):[{soil:FARM_KB.soilProfile(null),fields:[]}],cards=[];
+    groups.forEach(group=>{
+      const fieldIds=group.fields.map(field=>String(field.id)),cycleId=`domain:${domainId}:${stageId}`;
+      const candidates=FARM_KB.matchFieldMoments({domainId,stageId,soil:group.soil,region})
+        .filter(moment=>!fieldMomentAlreadyHandled(cycleId,fieldIds,moment.id,todayStr()))
+        .sort((a,b)=>({critical:0,high:1,medium:2,low:3}[a.priority]??4)-({critical:0,high:1,medium:2,low:3}[b.priority]??4));
+      if(!candidates.length)return;
+      const groupKey=`${cycleId}:${fieldIds.sort().join(',')}`,hash=[...groupKey].reduce((value,char)=>((value*31)+char.charCodeAt(0))>>>0,0);
+      const index=((hash+_momentSessionSeed+(_momentOverrides[groupKey]||0))>>>0)%candidates.length;
+      const moment=candidates[index],story=moment.story_id?FARM_KB.storyForMoment(moment.story_id):null;
+      const sources=FARM_KB.getSources(moment.source_ids||[]),sourceLinks=sources.map(source=>source.url?`<a href="${ESC(source.url)}" target="_blank" rel="noopener">${ESC(source.title||source.id)}</a>`:ESC(source.title||source.id)).join(' · ');
+      const evidenceLabel=moment.verification_status==='peer_reviewed_region_bound_result'?'Research result: region-bound':storyEvidenceLabel(story)||`Evidence ${moment.evidence_grade||'unrated'}`;
+      const effects=(moment.measured_effects||story?.measured_effects||[]).map(effect=>`<div class="sub"><b>Reported comparison:</b> ${ESC(effect.value)} ${ESC(effect.unit)} · ${ESC(effect.context||effect.comparison||'')} ${effect.not_a_forecast?'· Not a local forecast':''}</div>`).join('');
+      const fieldLabel=group.fields.map(field=>field.name).join(', ')||group.soil.label;
+      cards.push(`<article class="hf-card field-moment-card" style="border-left:4px solid ${moment.priority==='critical'?'#b42318':'#237a57'}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><h4>🌱 ${ESC(moment.title)}</h4><span class="hr-badge">${ESC(evidenceLabel)}</span></div>
+        <div class="sub"><b>${ESC(FARM_KB.DATA.productionDomains.find(domain=>domain.id===domainId)?.name||domainId)} · ${ESC(stageName||stageId)} · ${ESC(fieldLabel)}</b><br><b>Why now:</b> ${ESC(moment.trigger)}<br><b>Check:</b> ${ESC(moment.check)}<br><b>Do:</b> ${ESC(moment.do)}<br><b>Avoid:</b> ${ESC(moment.avoid)}<br><b>Why it matters:</b> ${ESC(moment.why)}<br><b>If missed:</b> ${ESC(moment.risk_if_missed)}<br><b>Can the loss be reversed?</b> ${ESC(moment.reversibility)}<br><b>Economic check:</b> ${ESC(moment.economic_check)} ${effects}${fieldMomentPriceLines(moment)}
+        ${fieldMomentQualityHtml(moment)}
+        ${story?`<details style="margin-top:7px"><summary><b>Reported experience: ${ESC(story.title)}</b></summary><div class="sub">${ESC(story.story)}<br><b>Take-away:</b> ${ESC(story.lesson)}${story.discussion_question?`<br><b>Ask yourself:</b> ${ESC(story.discussion_question)}`:''}<br><b>Evidence note:</b> ${ESC(storyStatusText(story))}</div></details>`:''}
+        ${sourceLinks?`<div style="margin-top:5px">Evidence: ${sourceLinks}</div>`:''}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:9px"><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment('${ESC(moment.id)}','${ESC(cycleId)}','${ESC(fieldIds.join(','))}','checked')">Checked this</button><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment('${ESC(moment.id)}','${ESC(cycleId)}','${ESC(fieldIds.join(','))}','not_applicable')">Not relevant today</button><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment('${ESC(moment.id)}','${ESC(cycleId)}','${ESC(fieldIds.join(','))}','mismatch')">This does not fit</button><button class="btn-s" onclick="FARM_ADVISOR.anotherFieldMoment('${ESC(groupKey)}')">Another field tip</button></div></div></article>`);
+    });
+    if(cards.length)return `<div class="hf-sect">Field-side prompt for ${ESC(stageName||stageId)} · record what you checked</div>${cards.join('')}`;
+    const available=FARM_KB.matchFieldMoments({domainId,stageId,soil:FARM_KB.soilProfile(selectedFields[0]||null),region});
+    return available.length?'<div class="hf-owe">You have checked every matching prompt for today. Review tomorrow or change the stage if the animals have moved to a different management phase.</div>':'<div class="hf-owe">No reviewed field prompt is available for this stage and region yet. The enterprise guide and source library remain available.</div>';
   }
 
   function guideSources(ids) {
@@ -480,6 +521,12 @@ const FARM_ADVISOR = (() => {
       const enterpriseGuide=FARM_KB.fieldGuideForDomain(_guideDomainId);
       html+=guide?`<section class="hf-card"><h3>${ESC(guide.title||_guideDomainId)}</h3><div class="sub"><b>${ESC(guide.decision_focus||guide.title||'Production guide')}</b><br>Region: ${ESC(region.label)} · Evidence: ${ESC(guide.evidence||'Not rated')} · Status: ${ESC(guide.status||'No guide record')}<br>${ESC(guide.transferability||'Use current local professional guidance.')}</div></section>`:'<div class="hf-owe">No production guide is available for this area yet.</div>';
       if(enterpriseGuide?.management_stages?.length) html+=`<div class="hf-sect">Enterprise work from setup through sale</div>${enterpriseGuide.management_stages.map(stage=>`<div class="hf-card"><h4>${ESC(stage.name)} <span class="hr-badge">${ESC(stage.timing||'Stage based')}</span></h4><div class="sub"><b>Trigger:</b> ${ESC(stage.trigger||'Inspect the enterprise')}<ul>${guideList(stage.actions)}</ul>${stage.avoid?`<div style="color:#8b3f31"><b>Avoid:</b> ${ESC(stage.avoid)}</div>`:''}${stage.small_win?`<div style="color:#2d6a45;margin-top:4px"><b>Small practical win:</b> ${ESC(stage.small_win)}</div>`:''}</div></div>`).join('')}`;
+      if(enterpriseGuide?.management_stages?.length) {
+        const stages=enterpriseGuide.management_stages,selected=stages.find(stage=>stage.id===_domainGuideStageIds[_guideDomainId])||stages[0];
+        _domainGuideStageIds[_guideDomainId]=selected.id;
+        html+=`<div class="hf-split"><label class="fl">What stage are you managing now?<select class="fsel" id="adv-domain-stage" onchange="FARM_ADVISOR.setDomainGuideStage(this.value)">${stages.map(stage=>`<option value="${ESC(stage.id)}" ${stage.id===selected.id?'selected':''}>${ESC(stage.name)}</option>`).join('')}</select></label></div>`;
+        html+=renderDomainFieldMoments(_guideDomainId,selected.id,selectedFields,region,selected.name);
+      }
       if(enterpriseGuide?.red_flags?.length) html+=`<div class="hf-sect">Stop and get local expert help</div><div class="hf-owe"><ul>${guideList(enterpriseGuide.red_flags)}</ul></div>`;
       if(enterpriseGuide?.economics) html+=`<div class="hf-calc"><b>Enterprise economics:</b> ${ESC(enterpriseGuide.economics)}</div>`;
       if(enterpriseGuide?.sources?.length) html+=`<div class="hf-calc"><b>Evidence:</b> ${guideSources(enterpriseGuide.sources)}</div>`;
@@ -550,10 +597,16 @@ const FARM_ADVISOR = (() => {
     if(action==='mismatch'){note=prompt('What is different in this field? This note is stored only in your farm records.');if(note===null||!note.trim())return;}
     if(!Array.isArray(S.fieldObservations))S.fieldObservations=[];
     const cycle=(S.cycles||[]).find(row=>row.id===cycleId),ids=String(fieldIdsSerialized||'').split(',').filter(Boolean).map(String);
-    S.fieldObservations.push({id:typeof uid==='function'?uid():`obs-${Date.now()}`,type:'field_moment_response',momentId,cropId:moment.crop_id||'',cycleId,fieldIds:ids,date:todayStr(),action,note:String(note||''),recordedAt:new Date().toISOString(),knowledgeVersion:FARM_KB.DATA.dataset?.version||''});
+    const selectedDomainId=String(cycleId||'').startsWith('domain:')?String(cycleId).split(':')[1]:'';
+    S.fieldObservations.push({id:typeof uid==='function'?uid():`obs-${Date.now()}`,type:'field_moment_response',momentId,cropId:moment.crop_id||'',domainId:selectedDomainId||moment.domain_id||'',cycleId,fieldIds:ids,date:todayStr(),action,note:String(note||''),recordedAt:new Date().toISOString(),knowledgeVersion:FARM_KB.DATA.dataset?.version||''});
     if(typeof save==='function')save();renderIntelligencePage();toast(action==='checked'?'Field check recorded locally':action==='not_applicable'?'Marked not relevant today':'Your field correction was recorded locally');
   }
   function anotherFieldMoment(groupKey){_momentOverrides[groupKey]=(_momentOverrides[groupKey]||0)+1;renderIntelligencePage();}
+  function setDomainGuideStage(stageId){
+    const guide=FARM_KB.fieldGuideForDomain(_guideDomainId),stage=(guide?.management_stages||[]).find(item=>item.id===String(stageId||''));
+    if(!stage)return;
+    _domainGuideStageIds[_guideDomainId]=stage.id;_guideSearchResults=[];renderIntelligencePage();
+  }
   function renderDashStrip() {
     const el = document.getElementById('engine-dash-strip'); if(!el) return;
     try {
@@ -605,7 +658,7 @@ const FARM_ADVISOR = (() => {
     applyGuideScope:applyScopeFromControls,
     clearCropScope,
     clearGuideFields,
-    checkKnowledgeUpdate,importKnowledgeFile,respondToFieldMoment,anotherFieldMoment,
+    checkKnowledgeUpdate,importKnowledgeFile,respondToFieldMoment,anotherFieldMoment,setDomainGuideStage,
     filterCrops,
     async searchKnowledge() {
       const el=document.getElementById('kb-search-query'); _guideSearchQuery=el?el.value.trim():'';

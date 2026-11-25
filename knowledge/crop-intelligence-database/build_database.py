@@ -247,11 +247,15 @@ def validate(data: dict[str, Any]) -> list[str]:
         for source_id in guide.get("sources", []):
             if source_id not in source_ids:
                 errors.append(f"Farmer field guide {guide.get('id')} references missing source {source_id}")
-        stages = guide.get("stages", [])
+        stages = guide.get("stages", []) if scope == "crop" else guide.get("management_stages", [])
         stage_ids = [stage.get("id") for stage in stages]
         if len(stage_ids) != len(set(stage_ids)):
             errors.append(f"Farmer field guide {guide.get('id')} has duplicate stage IDs")
         for stage in stages:
+            if not stage.get("id") or not stage.get("name"):
+                errors.append(f"Farmer field guide {guide.get('id')} has an unnamed stage")
+            if scope == "production_domain" and not isinstance(stage.get("actions"), list):
+                errors.append(f"Enterprise field guide {guide.get('id')} stage {stage.get('id')} needs an actions list")
             for task in stage.get("tasks", []):
                 if not task.get("title") or not isinstance(task.get("day"), (int, float)):
                     errors.append(f"Farmer field guide {guide.get('id')} has an incomplete stage task")
@@ -268,7 +272,9 @@ def validate(data: dict[str, Any]) -> list[str]:
     stage_ids_by_scope = {}
     for guide in data["field_guides"]:
         scope_key = (guide.get("scope"), guide.get("crop_id") or guide.get("domain_id"))
-        stage_ids_by_scope[scope_key] = {stage.get("id") for stage in guide.get("stages", [])}
+        stages = guide.get("stages", []) if guide.get("scope") == "crop" else guide.get("management_stages", [])
+        stage_ids_by_scope[scope_key] = {stage.get("id") for stage in stages}
+    domain_stages = {key[1]: value for key, value in stage_ids_by_scope.items() if key[0] == "production_domain"}
 
     def check_context_record(record: dict[str, Any], label: str) -> None:
         scope = record.get("scope", "crop")
@@ -279,10 +285,16 @@ def validate(data: dict[str, Any]) -> list[str]:
         elif scope == "production_domain":
             if domain_id not in domain_ids or crop_id:
                 errors.append(f"{label} {record.get('id')} has invalid production-domain scope")
+            related_domains = record.get("related_domain_ids", [])
+            if any(value not in domain_ids for value in related_domains):
+                errors.append(f"{label} {record.get('id')} references an unknown related production domain")
         else:
             errors.append(f"{label} {record.get('id')} has invalid scope {scope}")
         scope_key = (scope, crop_id or domain_id)
-        known_stages = stage_ids_by_scope.get(scope_key, set())
+        known_stages = set(stage_ids_by_scope.get(scope_key, set()))
+        if scope == "production_domain":
+            for related_domain_id in record.get("related_domain_ids", []):
+                known_stages.update(domain_stages.get(related_domain_id, set()))
         for stage_id in record.get("stage_ids", []):
             if stage_id != "*" and known_stages and stage_id not in known_stages:
                 errors.append(f"{label} {record.get('id')} references unknown crop stage {stage_id}")
@@ -331,6 +343,11 @@ def validate(data: dict[str, Any]) -> list[str]:
         for required in ("title", "trigger", "check", "do", "avoid", "why", "risk_if_missed", "reversibility", "economic_check", "decision_type", "evidence_grade", "status"):
             if not moment.get(required):
                 errors.append(f"Field moment {moment.get('id')} is missing {required}")
+        quality = moment.get("quality_screen", {})
+        for key in ("reliable", "relevant", "cost_saving", "real_or_actual"):
+            check = quality.get(key, {})
+            if not check.get("status") or not check.get("note"):
+                errors.append(f"Field moment {moment.get('id')} is missing its {key} quality check")
 
     for playbook in data["decision_playbooks"]:
         if playbook.get("region") not in region_ids:
@@ -542,7 +559,7 @@ def build_database(data: dict[str, Any], output_path: Path) -> dict[str, int]:
         for guide in data["field_guides"]:
             connection.execute(
                 "INSERT INTO farmer_field_guides VALUES (?, ?, ?, ?, ?, ?)",
-                (guide["id"], guide["scope_type"], guide.get("crop_id"), guide.get("domain_id"),
+                (guide["id"], guide["scope"], guide.get("crop_id"), guide.get("domain_id"),
                  guide["title"], compact_json(guide)),
             )
             connection.executemany(
@@ -581,6 +598,12 @@ def build_database(data: dict[str, Any], output_path: Path) -> dict[str, int]:
                 "INSERT INTO field_moment_sources(moment_id, source_id) VALUES (?, ?)",
                 [(moment["id"], source_id) for source_id in moment.get("source_ids", [])],
             )
+            if moment.get("scope") == "production_domain":
+                domain_ids = {moment.get("domain_id"), *moment.get("related_domain_ids", [])}
+                connection.executemany(
+                    "INSERT INTO field_moment_domains(moment_id, domain_id) VALUES (?, ?)",
+                    [(moment["id"], domain_id) for domain_id in sorted(domain_ids) if domain_id],
+                )
             connection.executemany(
                 "INSERT INTO field_moment_regions(moment_id, region_id) VALUES (?, ?)",
                 [(moment["id"], region_id) for region_id in moment.get("region_ids", [])],

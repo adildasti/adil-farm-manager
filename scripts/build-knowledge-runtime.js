@@ -32,6 +32,13 @@ function buildKnowledgeRuntime() {
     throw new Error('Canonical knowledge database is missing field moments, farmer stories, or soil taxonomy.');
   }
   unique(db.field_moments, 'id', 'field moment');
+  for (const moment of db.field_moments) {
+    for (const key of ['reliable', 'relevant', 'cost_saving', 'real_or_actual']) {
+      if (!moment.quality_screen?.[key]?.status || !moment.quality_screen?.[key]?.note) {
+        throw new Error(`Field moment is missing its ${key} quality check: ${moment.id}`);
+      }
+    }
+  }
   unique(db.farmer_stories, 'id', 'farmer story');
   const cropIds = new Set((db.crops || []).map(crop => crop.id));
   const domainIds = new Set((db.production_domains || []).map(domain => domain.id));
@@ -49,12 +56,17 @@ function buildKnowledgeRuntime() {
     for (const sourceId of guide.sources || []) {
       if (!sourceIds.has(sourceId)) throw new Error(`Field guide references unknown source: ${id}/${sourceId}`);
     }
-    for (const stage of guide.stages || []) {
-      if (!stage.id || !Array.isArray(stage.tasks)) throw new Error(`Invalid crop stage in field guide: ${id}`);
-      unique(stage.tasks, 'title', `${id}/${stage.id} task title`);
-      for (const task of stage.tasks) {
-        if (!Number.isFinite(Number(task.day))) throw new Error(`Field guide task is missing its relative day: ${id}/${stage.id}/${task.title}`);
-      }
+    const stages = guide.scope === 'crop' ? (guide.stages || []) : (guide.management_stages || []);
+    unique(stages, 'id', `${id} stage`);
+    for (const stage of stages) {
+      if (!stage.id || !stage.name) throw new Error(`Invalid stage in field guide: ${id}`);
+      if (guide.scope === 'crop') {
+        if (!Array.isArray(stage.tasks)) throw new Error(`Invalid crop stage in field guide: ${id}/${stage.id}`);
+        unique(stage.tasks, 'title', `${id}/${stage.id} task title`);
+        for (const task of stage.tasks) {
+          if (!Number.isFinite(Number(task.day))) throw new Error(`Field guide task is missing its relative day: ${id}/${stage.id}/${task.title}`);
+        }
+      } else if (!Array.isArray(stage.actions)) throw new Error(`Enterprise stage is missing its actions list: ${id}/${stage.id}`);
     }
   }
 

@@ -242,7 +242,7 @@
     const profile=ctx.soil||{},region=ctx.region||regionContext(),stageId=String(ctx.stageId||'');
     return (DATA.fieldMoments||[]).filter(moment=>{
       if(moment.status==='quarantined'||moment.status==='pending_local_review')return false;
-      if(moment.scope==='production_domain'?moment.domain_id!==domainId:moment.crop_id!==cropId)return false;
+      if(moment.scope==='production_domain'?(moment.domain_id!==domainId&&!(moment.related_domain_ids||[]).includes(domainId)):moment.crop_id!==cropId)return false;
       if(!(moment.stage_ids||[]).includes('*')&&stageId&&!(moment.stage_ids||[]).includes(stageId))return false;
       if(!(moment.stage_ids||[]).includes('*')&&!stageId)return false;
       if((moment.region_ids||[]).length&&!moment.region_ids.includes('*')&&!(moment.region_ids||[]).some(id=>regionMatches(id,region)))return false;
@@ -449,7 +449,8 @@
     for(const guide of db.field_guides){
       const isCrop=guide.scope==='crop',entity=isCrop?guide.crop_id:guide.domain_id;
       if((isCrop&&!crops.has(entity))||(!isCrop&&!domains.has(entity)))throw new Error(`Field guide ${guide.id} references an unknown crop or production domain.`);
-      const stages=new Set((guide.stages||[]).map(stage=>stage.id));stageIndex.set(`${guide.scope}:${entity}`,stages);
+      const stageRows=guide.scope==='crop'?(guide.stages||[]):(guide.management_stages||[]);
+      const stages=new Set(stageRows.map(stage=>stage.id));stageIndex.set(`${guide.scope}:${entity}`,stages);
       for(const source of guide.sources||[])if(!sourceIds.has(source))throw new Error(`Field guide ${guide.id} references unknown source ${source}.`);
       for(const region of guide.region_ids||[])if(!regions.has(region))throw new Error(`Field guide ${guide.id} references unknown region ${region}.`);
     }
@@ -468,8 +469,14 @@
       for(const id of moment.salinity_class_ids||[])if(id!=='*'&&!salinity.has(id))throw new Error(`Field moment ${moment.id} references unknown salinity class ${id}.`);
       for(const id of moment.sodicity_class_ids||[])if(id!=='*'&&!sodicity.has(id))throw new Error(`Field moment ${moment.id} references unknown sodicity class ${id}.`);
       for(const id of moment.price_keys||[])if(!priceIds.has(id))throw new Error(`Field moment ${moment.id} references unknown Market Prices key ${id}.`);
-      const knownStages=stageIndex.get(`${moment.scope}:${entity}`)||new Set();
+      const knownStages=new Set(stageIndex.get(`${moment.scope}:${entity}`)||[]);
+      for(const relatedDomainId of moment.related_domain_ids||[]){
+        if(!domains.has(relatedDomainId))throw new Error(`Field moment ${moment.id} references unknown related production domain ${relatedDomainId}.`);
+        (stageIndex.get(`production_domain:${relatedDomainId}`)||new Set()).forEach(stage=>knownStages.add(stage));
+      }
       for(const stage of moment.stage_ids||[])if(stage!=='*'&&knownStages.size&&!knownStages.has(stage))throw new Error(`Field moment ${moment.id} references unknown crop stage ${stage}.`);
+      const quality=moment.quality_screen||{};
+      for(const key of ['reliable','relevant','cost_saving','real_or_actual'])if(!quality[key]?.status||!quality[key]?.note)throw new Error(`Field moment ${moment.id} is missing its ${key} quality check.`);
     }
     return true;
   }

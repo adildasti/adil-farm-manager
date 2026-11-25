@@ -116,6 +116,11 @@ CREATE TABLE field_moments (
   record_json TEXT NOT NULL,
   CHECK ((crop_id IS NOT NULL AND domain_id IS NULL) OR (domain_id IS NOT NULL AND crop_id IS NULL))
 );
+CREATE TABLE field_moment_domains (
+  moment_id TEXT NOT NULL REFERENCES field_moments(moment_id),
+  domain_id TEXT NOT NULL REFERENCES production_domains(domain_id),
+  PRIMARY KEY (moment_id, domain_id)
+);
 CREATE TABLE field_moment_sources (
   moment_id TEXT NOT NULL REFERENCES field_moments(moment_id),
   source_id TEXT NOT NULL REFERENCES sources(source_id),
@@ -148,6 +153,8 @@ CREATE TABLE field_moment_soil_sodicity (
 );
 CREATE INDEX idx_farmer_stories_crop_status ON farmer_stories(crop_id, status, story_type);
 CREATE INDEX idx_field_moments_crop_status ON field_moments(crop_id, status, priority);
+CREATE INDEX idx_field_moments_domain_status ON field_moments(domain_id, status, priority);
+CREATE INDEX idx_field_moment_domains_domain ON field_moment_domains(domain_id, moment_id);
 CREATE INDEX idx_field_moment_regions_region ON field_moment_regions(region_id, moment_id);
 CREATE INDEX idx_field_moment_stages_stage ON field_moment_stages(stage_id, moment_id);
 CREATE TABLE source_documents (
