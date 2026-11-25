@@ -1,11 +1,11 @@
 # Villicus Crop Knowledge Base
 
-Version 0.5.0 is the canonical in-house knowledge source used by the integrated Villicus Farm Manager. The app keeps its farm workflows and calendar, while this package supplies the crop and enterprise library, evidence, playbooks, region limits, thresholds, plan lessons, and price-key mappings.
+Version 0.8.0 is the canonical in-house knowledge source used by the integrated Villicus Farm Manager. The app keeps its farm workflows and calendar, while this package supplies the crop and enterprise library, evidence, playbooks, region limits, thresholds, plan lessons, stage guidance and exact Market Prices keys.
 
 ## Canonical data and search
 
 - `villicus-crop-knowledge.json` is the canonical UTF-8 data file. It contains stable crop IDs, regional coverage, source records, source reviews, searchable local document text, and source claims.
-- `villicus-crop-knowledge.sqlite` is built from that JSON. It contains normalized tables and full-text search across crops, advice, source summaries, source claims, and all locally extracted text.
+- `villicus-crop-knowledge.sqlite` is built from that JSON. It contains normalized tables and full-text search across crops, both guide layers, advice, source summaries, source claims, and all locally extracted text.
 - `SOURCE_REGISTER.md` is a human-readable list of the supplied URLs and local source files, hashes, review status, and extraction results.
 - `FIELD_PLAYBOOKS.md` summarizes the low-capital decision ladders and source-specific threshold examples.
 - `INTELLIGENCE_DISPLAY.md` defines purpose-driven retrieval and how to show current, regional, economic and safety context in a useful farm card.
@@ -13,7 +13,9 @@ Version 0.5.0 is the canonical in-house knowledge source used by the integrated 
 - `PLAN_REUSE_REVIEW.md` shows what was reused, qualified or rejected from the two time-bound plans without dropping their source text.
 - `extract_source_text.py` extracts page-labelled PDF, PPTX, and Markdown text. Original files remain in the user's source folder; the extracted text is embedded in the JSON when available.
 
-The package contains 34 crop records and 7 production domains. Each of the original 31 crops and 7 domains has a structured, searchable reference-only Farm Intelligence guide focused on South Punjab while using multi-region evidence and global economic, soil and IPM principles. It preserves the 19 supplied Zartash pages and 38 unique local source contents across 41 supplied files. The package includes 10 decision playbooks, 22 region-bound economic-threshold examples, 9 explicit lessons from the two dated Taunsa plans, a price-sensitive threshold model, and 99 stable market price keys. Web material is represented by attributed summaries and direct links; it is not copied as full article text. Local source text is included when it can be extracted.
+The package contains 34 crop records and 7 production domains. The 31 crop and 7 domain reference guides remain available for broad search. Its action-oriented `field_guides` collection contains 14 crop guides and 6 enterprise guides, organized by observed stage with tasks, explicit avoid notes, overlooked practices, soil precautions and evidence links. A separate set of 14 wheat `field_moments` adds stage-triggered prompts for water, weeds, soil workability and diagnosis, heat, machinery alternatives and straw revenue. Soil texture has 12 classes; salinity and sodicity remain separate axes. Seventeen wheat story records distinguish supplied teaching vignettes from source-checked cases. Five linked cases include the Bihar demonstration, CIMMYT reports on Gulshad Nabi and Munib Khan, an official Narendra 09 registry record, and IFDC's unquantified Ethiopia comparison. Each result retains its geography, date and transfer limits; anecdotes are not presented as yield forecasts.
+
+The supplied Mung 1509 and Taunsa 2026 plans remain searchable historical sources; expired forecasts and fixed dates do not become future calendar tasks. The database preserves the 19 supplied Zartash pages and 38 unique local source contents across 41 supplied files. It also includes 10 decision playbooks, 22 region-bound economic-threshold examples, 9 lessons from both dated plans and 101 stable market price keys. New exact keys include wheat straw/bhusa output and soil/water lab analysis; the app can create their custom quote items in Market Prices and reuse the prices in planning/advice. Online sources are attributed summaries and direct links; supplied local text is embedded when available.
 
 The supplied app's 21 crop-calendar templates were mapped onto stable crop IDs and folded into those crop records. Chemical spray events were omitted from the auto-calendar; use the source-backed scouting and threshold playbooks for pest decisions. Imported calendar templates are explicitly marked South Punjab reference-only and have not been independently revalidated. Canola and linseed have catalog identities and imported references but still need dedicated guides. Sunflower has a stage reference only and needs primary sources.
 
@@ -38,11 +40,11 @@ To refresh local text after adding or changing files:
 py -3 extract_source_text.py --source-root "C:\Users\adild\OneDrive\Personal Documents\Desktop\OneDrive_1_11-22-2026" --advisory-dir "C:\Users\adild\OneDrive\Personal Documents\Desktop\OneDrive_1_11-22-2026\Advisory"
 ```
 
-The JSON is the single edit point. The app build generates `farm-knowledge-data.js` from it for offline use; this package also builds SQLite for search, review, and external tools. Update the JSON, run validation, rebuild SQLite, and increment the dataset version when sharing a new release. The validator checks unique IDs, crop/region/source/guide/playbook/threshold/price-key links, source document and claim links, SHA-256 formatting, duplicate counts, date windows, and (when requested) every local file hash. Both Taunsa plans remain embedded and searchable through this rebuild.
+The JSON is the single edit point for crop intelligence. The app build generates `farm-knowledge-data.js` for offline use; this package also builds SQLite for search, review and external tools. For a database-only update, edit the canonical JSON and (if needed) the operation library, increment `dataset.version`, validate and rebuild, then publish the data files. The installed app accepts a compatible newer version without replacing fields, cycles, ledgers or other farm records; no app-code update is needed while the schema remains compatible. The validator checks unique IDs, crop/region/source/guide/playbook/threshold/price-key links, source documents and claims, detailed field-guide stages, local source hashes, duplicate counts and date windows.
 
 ## Farm Intelligence and economics
 
-Every crop and production domain has a guide with three action stages, cost drivers, an often-ignored cost, economic metrics, soil/constraint context where relevant, nonnegotiables and explicit local evidence gaps. The guides are `reference_only`: they help reason about a farmer's situation but do not supply invented planting dates, varieties, input rates, pest thresholds, feed formulas or veterinary schedules.
+Every crop and production domain has a broad reference guide with cost drivers, soil/constraint context, nonnegotiables and local evidence gaps. The 20 field guides add staged tasks and enterprise routines; wheat also has 14 active crop/stage/soil prompts and 17 sourced-or-labeled stories. Crop-cycle generation uses authored crop operations and adds only region-matched calendar tasks. A farmer can correct observed stage/date; only pending tasks shift. These guides do not invent planting dates, varieties, input rates, pest thresholds, feed formulas or veterinary schedules.
 
 The economics layer uses current farmer-entered prices and costs. It separates gross margin from net return after land, labor, finance, machinery and other opportunity costs. Compare alternatives with a partial budget and conservative/base/favorable scenarios. For vegetables and orchards, include grade, sale channel, storage, transport, commission, shrink and payment delay. For livestock, track feed cost per unit of saleable milk, eggs or liveweight gain and mortality. For silage, calculate cost per usable dry matter delivered rather than tonnes harvested. For preservation, calculate cost per safe saleable finished unit and validate the process.
 
@@ -60,7 +62,7 @@ The threshold model stores the conceptual EIL relationship `EIL = C / (V × I ×
 
 ## Local Market price contract
 
-The package defines stable output/input price keys and maps them to matching built-in Price Book IDs where those exist. The integrated app opens or creates the matching item in its existing Price Book; custom knowledge items retain their stable price-key mapping. No live amount or historic study price is embedded.
+The package defines stable output/input price keys and maps them to matching built-in Price Book IDs where available. The integrated app opens or creates the matching item in Market Prices; custom knowledge items retain their stable price-key mapping. Wheat straw/bhusa and soil/water lab analysis are custom quote keys, so their local rates can update without an app-code change. No live amount or historic study price is embedded.
 
 The app Price Book remains farmer-entered. `MARKET_INTEL.getPrice()` / `getInput()` returns prices, units, source notes and dates, with a 14-day stale rule. The integrated guidance reads only exact built-in item bindings or a custom item explicitly linked to a stable knowledge price key. It preserves the original entered unit and shows missing or stale quotes; it does not perform foreign-exchange conversion or claim a current feasibility forecast without the required farm data.
 
@@ -76,7 +78,7 @@ GROWTECH documents and Zartash pages are captured as source material. Their date
 
 ## Soil and advice rules
 
-Soil texture and soil problems are separate. “Good loamy” maps to texture `loamy`; “clay” maps to texture `clay`; “saline” maps to the `salinity` constraint and may occur with any texture. Record drainage, waterlogging, sodicity, irrigation-water quality, lab method, units, sampling depth and test date separately.
+Soil texture and soil problems are separate. The taxonomy distinguishes sand, loamy sand, sandy loam, loam, silt loam, sandy/clay loams, clays and unknown texture. Salinity and sodicity are separate diagnostic axes and can occur with any texture; slight/moderate/strong are lab-reported labels, not inferred from appearance. Record drainage, waterlogging, irrigation-water quality, lab method, units, sampling depth and test date separately.
 
 Each active recommendation requires region, crop, source, evidence grade, status, conditions and a validity window when time-sensitive. Global ECe thresholds are historical references tied to a stated method; they are not local yield promises, irrigation-water EC limits, or input rates. The database exposes gaps instead of inventing fertilizer, pesticide, livestock or calendar advice.
 

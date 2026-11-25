@@ -32,20 +32,24 @@ const CROP_SEASON_DATA = Object.fromEntries(FARM_KB.cropCatalog().map(c => {
   const knowledge=FARM_KB.get(c.knowledgeId), schedule=FARM_KB.scheduleFor(c.knowledgeId);
   const guide=FARM_KB.getGuide(c.knowledgeId);
   const locallyApplicable=!!(schedule&&schedule.locallyApplicable);
-  const tasks=locallyApplicable?(schedule.tasks||[]).filter(t=>t.kind!=='spray'):[];
-  const stages=tasks.map((t,i)=>({
-    stage:(schedule.stages||[]).find(x=>Number(t.from)>=Number(x.from)&&Number(t.from)<=Number(x.to))?.label||t.stage||'Field work',
-    activity:t.kind==='fertilizer'?'Fertilizer':t.kind==='irrigation'?'Irrigation':t.kind==='harvest'?'Harvest':t.kind==='seed'?'Seed':'Other',
-    item:t.title||t.detail||'Review field operation', unit:'local unit', dosePerAc:0, ratePerUnit:0,
-    note:t.detail||'Enter the farm-specific amount and current price before budgeting.', critical:!!t.critical,
-    sourceStatus:'reference_only', sourceIds:t.sources||schedule.source_ids||[], taskId:t.id||`task-${i}`
-  }));
+  const operation=FARM_KB.operationTemplate(c.knowledgeId);
+  const costPriceKeys=FARM_KB.getPriceKeys(guide).filter(k=>k.kind!=='commodity_output');
+  const stages=FARM_OPERATIONS.budgetRows({
+    cropId:c.knowledgeId,
+    schedule,
+    record:operation,
+    guide,
+    priceKeys:costPriceKeys,
+    regionLabel:FARM_KB.regionContext().label,
+  });
   const windowRows=locallyApplicable?Object.values(schedule.sowing||{}).flat():[];
-  return [c.name,{emoji:c.emoji||'🌱',season:locallyApplicable?(schedule.season||''): '',days:locallyApplicable&&schedule.duration?Math.round((schedule.duration.min+schedule.duration.max)/2):0,
+  const archiveWarning=operation?.budget_lines?.length?'Archived quantities are editable budget estimates, not application rates; verify crop, region, field soil and current soil/water tests. All old prices were removed.':`Planning scaffold only. Enter farm-specific quantities and current Market Prices quotes; no input rate is prescribed.`;
+  return [c.name,{emoji:c.emoji||'🌱',season:locallyApplicable?(schedule.season||''): '',days:locallyApplicable&&schedule.duration?Math.round((schedule.duration.min+schedule.duration.max)/2):Number(operation?.legacy_duration_days)||0,
     sowWindow:windowRows.map(w=>`${w.from}–${w.to}`).join(' · '),stages,locallyApplicable,knowledgeId:c.knowledgeId,
     outputPriceKey:`output.crop.${c.knowledgeId}`,
-    costPriceKeys:FARM_KB.getPriceKeys(guide).filter(k=>k.kind!=='commodity_output'),
-    reviewNote:schedule?.review_note||'',
+    costPriceKeys,
+    budgetSourceStatus:operation?.status||'reference_only',
+    reviewNote:[schedule?.review_note,archiveWarning].filter(Boolean).join(' '),
     sourceIds:schedule?.source_ids||knowledge?.sources||[]}];
 }));
 
@@ -70,6 +74,29 @@ function _cspQuantityUnit(priceUnit) {
   if(/\b(bag|sack)\b/.test(unit)) return 'bag';
   if(/\b(packet|pack|bottle|can|unit|hour|day)\b/.test(unit)) return unit.match(/\b(packet|pack|bottle|can|unit|hour|day)\b/)[0];
   return 'unit';
+}
+
+function _cspUnitsMatch(quoteUnit, planUnit) {
+  const normalize = value => {
+    const raw=String(value||'').toLowerCase().trim().replace(/\s+/g,' ');
+    if(!raw||/local unit|required|unknown/.test(raw)) return '';
+    const bagSize=raw.match(/(\d+(?:\.\d+)?)\s*(kg|kilogram)s?\s*(?:bag|sack)/);
+    if(bagSize) return `bag-${bagSize[1]}kg`;
+    if(/maund|mnd/.test(raw)) return 'maund';
+    if(/\bkg\b|kilogram/.test(raw)) return 'kg';
+    if(/\b(g|gram)s?\b/.test(raw)) return 'g';
+    if(/\b(ml|milliliter|millilitre)s?\b/.test(raw)) return 'ml';
+    if(/\b(l|litre|liter)s?\b/.test(raw)) return 'l';
+    if(/\bton(ne)?s?\b/.test(raw)) return 'tonne';
+    if(/\b(ac|acre)s?\b/.test(raw)) return 'acre';
+    if(/\b(day|days|labou?r day)s?\b/.test(raw)) return 'day';
+    if(/\b(hour|hours|hr|hrs)s?\b/.test(raw)) return 'hour';
+    if(/\b(bag|sack)s?\b/.test(raw)) return 'bag';
+    if(/\b(packet|pack|bottle|can|application|operation|service|trip|visit|transaction|unit)s?\b/.test(raw)) return raw.replace(/s$/,'');
+    return raw.replace(/s$/,'');
+  };
+  const quote=normalize(quoteUnit), plan=normalize(planUnit);
+  return !!quote && quote===plan;
 }
 
 function _cspQuote(key) {
@@ -159,8 +186,9 @@ function _cspLoadCrop(cropName) {
   const data=CROP_SEASON_DATA[cropName]; if(!data) return [];
   return (data.stages||[]).map((s,i)=>{
     const quote=s.knowledgePriceKey?_cspQuote(s.knowledgePriceKey):null;
-    const current=quote?.status==='current';
-    return {...s,id:uid(),skip:false,_dosePerAc:Number(s.dosePerAc)||0,_ratePerUnit:current?Number(quote.price)||0:0,_rateIsLive:current,_priceStatus:quote?.status||'missing',_priceSnapshot:_cspQuoteSnapshot(quote),_priceUnit:quote?.unit||s.unit||'local unit'};
+    const current=quote?.status==='current'&&_cspUnitsMatch(quote.unit,s.unit);
+    const status=quote?.status==='current'&&!current?'unit_mismatch':quote?.status||'missing';
+    return {...s,id:s.id||uid(),skip:!!s.skipByDefault,_dosePerAc:Number(s.dosePerAc)||0,_ratePerUnit:current?Number(quote.price)||0:'',_rateIsLive:current,_priceStatus:status,_priceSnapshot:_cspQuoteSnapshot(quote),_priceUnit:quote?.unit||s.unit||'unit'};
   });
 }
 
@@ -170,7 +198,9 @@ function renderCropSeasonPlan() {
   if (!el) return;
 
   const cropData = CROP_SEASON_DATA[_csp.crop] || {};
-  const scheduleWarning = cropData.locallyApplicable ? (cropData.reviewNote ? `<div class="card" style="border-left:4px solid #e6a700;font-size:12px;margin:12px">Regional reference template: ${esc(cropData.reviewNote)}</div>` : '') : `<div class="card" style="border-left:4px solid #1570a6;font-size:12px;margin:12px">No dated template is validated for ${esc(FARM_KB.regionContext().label)}. Add cost lines using current local input prices and your own field plan; no regional dates or prices are assumed.</div>`;
+  const regionNotice = cropData.locallyApplicable ? '' : `<div class="card" style="border-left:4px solid #1570a6;font-size:12px;margin:12px">No dated crop schedule is validated for ${esc(FARM_KB.regionContext().label)}. The budget lines are editable planning categories; enter local quantities and current prices.</div>`;
+  const reviewNotice = cropData.reviewNote ? `<div class="card" style="border-left:4px solid #e6a700;font-size:12px;margin:12px">${esc(cropData.reviewNote)}</div>` : '';
+  const scheduleWarning = `${regionNotice}${reviewNotice}`;
 
   const totalAcres = _cspTotalAcres();
   const selectedSoils=S.fields.filter(f=>_csp.selectedFields[f.id]).map(f=>({field:f,profile:FARM_KB.soilProfile(f)}));
@@ -207,8 +237,12 @@ function renderCropSeasonPlan() {
     'Irrigation': '#0277bd',
     'Spray':      '#c62828',
     'Weedicide':  '#6a1b9a',
+    'Weed Management':'#6a1b9a',
+    'IPM':        '#00838f',
     'Labor':      '#ef6c00',
     'Harvest':    '#1b5e20',
+    'Market Fees':'#455a64',
+    'Crop Protection':'#c62828',
   };
 
   // Build mobile card list grouped by stage
@@ -251,18 +285,18 @@ function renderCropSeasonPlan() {
         </div>
 
       <input class="csp-card-item${r.skip ? ' csp-item-muted' : ''}" style="width:100%;border:0;background:transparent;padding:4px 0;font-family:inherit;font-size:16px;font-weight:700;color:inherit" value="${esc(r.item)}" oninput="cspUpdateRow(${i},'item',this.value)" ${r.skip ? 'disabled' : ''}>
-        <div class="csp-card-note">${esc(r.note)}</div>
+        <div class="csp-card-note">${esc(r.note)}${r.requiresReview?` <b style="color:#a16207">· Review before use</b>`:''}${r.referenceDosePerAc?` <span>Archived amount: ${esc(r.referenceDosePerAc)} ${esc(r.unit)} / acre</span>`:''}</div>
         <label class="csp-edit-label" style="display:block;margin:6px 0 3px">Exact Local Market price link</label>
         <select class="fsel" style="font-size:11px;padding:7px" onchange="cspLinkRowPrice(${i},this.value)" ${r.skip ? 'disabled' : ''}>
           <option value="">No linked price key · enter rate manually</option>
           ${(CROP_SEASON_DATA[_csp.crop]?.costPriceKeys||[]).map(k=>`<option value="${esc(k.id)}" ${r.knowledgePriceKey===k.id?'selected':''}>${esc(k.title)}</option>`).join('')}
         </select>
-        ${r.knowledgePriceKey?`<div style="font-size:10px;color:${r._priceStatus==='current'?'var(--gm)':r._priceStatus==='stale'?'#b45309':'var(--g4)'};margin-top:3px">${r._priceStatus==='current'?`Current ${esc(afmCurrencyLabel())} quote · ${esc(r._priceUnit||'')}`:r._priceStatus==='manual'?'Using a manually entered rate; the exact price-key link is retained.':r._priceStatus==='stale'?'Saved quote is stale; update it before using this cost estimate.':`No current quote · enter a rate or update it in Local Market.`}</div>`:''}
+        ${r.knowledgePriceKey?`<div style="font-size:10px;color:${r._priceStatus==='current'?'var(--gm)':r._priceStatus==='unit_mismatch'||r._priceStatus==='stale'?'#b45309':'var(--g4)'};margin-top:3px">${r._priceStatus==='current'?`Current ${esc(afmCurrencyLabel())} quote · ${esc(r._priceUnit||'')}`:r._priceStatus==='manual'?'Using a manually entered rate; the exact price-key link is retained.':r._priceStatus==='unit_mismatch'?`Quote unit (${esc(r._priceUnit||'unknown')}) does not match this line (${esc(r.unit||'unknown')}); quote not used.`:r._priceStatus==='stale'?'Saved quote is stale; update it before using this cost estimate.':`No current quote · enter a rate or update it in Local Market.`}</div>`:''}
 
         <!-- EDIT ROW: dose + rate inputs side by side -->
         <div class="csp-edit-row${r.skip ? ' csp-edit-disabled' : ''}">
           <div class="csp-edit-field">
-            <label class="csp-edit-label">Dose / Ac</label>
+            <label class="csp-edit-label">Quantity / Ac</label>
             <div class="csp-edit-input-wrap">
               <input type="number" inputmode="decimal" class="csp-num-input"
                 value="${r._dosePerAc}" min="0" step="0.01"
@@ -314,7 +348,7 @@ function renderCropSeasonPlan() {
   const grandTotal = totalCostPerAc * totalAcres;
   const revenueEconomics=_cspRevenueEconomics(totalCostPerAc);
   const outputEconomics=revenueEconomics.output;
-  const unpricedRows=activeRows.filter(r=>(Number(r._dosePerAc)>0&&!(Number(r._ratePerUnit)>0))||(r.knowledgePriceKey&&!['current','manual'].includes(r._priceStatus)));
+  const incompleteRows=activeRows.filter(r=>!r.skip&&(!r.conditional&&!(Number(r._dosePerAc)>0)||!(Number(r._ratePerUnit)>0)||r.knowledgePriceKey&&!['current','manual'].includes(r._priceStatus)));
   const marketCommodityItems=typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.listPriceItems?MARKET_INTEL.listPriceItems('commodity'):[];
   const revenueCards=(_csp.revenueRows||[]).map((r,i)=>{
     const quote=r.marketItemId?_cspPriceItemQuote(r.marketItemId):null;
@@ -419,7 +453,7 @@ function renderCropSeasonPlan() {
         ${catSummary}
       </div>` : ''}
 
-      ${unpricedRows.length?`<div class="hf-owe" style="margin-top:8px">${unpricedRows.length} cost line(s) have a quantity but no current Local Market quote or entered rate. The cost and margin figures exclude those amounts.</div>`:''}
+      ${incompleteRows.length?`<div class="hf-owe" style="margin-top:8px">Forecast incomplete: ${incompleteRows.length} active line(s) still need a quantity, a matching current Market Prices quote, or a plan-only rate. Totals include only lines with both quantity and usable rate.</div>`:''}
 
       <div style="background:#f3f8f4;border:1px solid #b7d9c0;border-radius:12px;padding:14px;margin-top:10px">
         <div style="font-size:11px;font-weight:800;color:var(--gm);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Market-linked feasibility · plan-editable prices</div>
@@ -524,19 +558,18 @@ function cspUseMarketOutputPrice() {
 function cspLinkRowPrice(index, priceKeyId) {
   const row=_csp.rows[index]; if(!row) return;
   if(!priceKeyId) {
-    row.knowledgePriceKey=''; row._priceStatus='manual'; row._priceUnit=''; row._rateIsLive=false;
+    row.knowledgePriceKey=''; row._priceStatus=String(row._ratePerUnit??'').trim()===''?'missing':'manual'; row._priceUnit=''; row._rateIsLive=false;
     renderCropSeasonPlan(); return;
   }
   const key=FARM_KB.getPriceKey(priceKeyId); if(!key) return;
   const quote=_cspQuote(priceKeyId);
   row.knowledgePriceKey=priceKeyId;
-  row.item=key.title||key.id;
-  row.note=`${key.product_specification||'Record the exact local product and unit.'} Enter quantity per acre in the same basis as the market price (${quote?.unit||key.price_unit||'local unit'}).`;
-  row.unit=_cspQuantityUnit(quote?.unit||key.price_unit);
   row._priceUnit=quote?.unit||key.price_unit||'local unit';
-  row._priceStatus=quote?.status||'missing';
-  row._ratePerUnit=quote?.status==='current'?Number(quote.price)||0:0;
-  row._rateIsLive=quote?.status==='current'&&!!quote.price;
+  if((!row.unit||['unit','local unit'].includes(String(row.unit).toLowerCase()))&&quote?.status==='current'&&quote.unit) row.unit=String(quote.unit);
+  const unitMatch=_cspUnitsMatch(quote?.unit,row.unit);
+  row._priceStatus=quote?.status==='current'&&!unitMatch?'unit_mismatch':quote?.status||'missing';
+  row._ratePerUnit=quote?.status==='current'&&unitMatch?Number(quote.price)||0:'';
+  row._rateIsLive=quote?.status==='current'&&unitMatch&&!!quote.price;
   row._priceSnapshot=_cspQuoteSnapshot(quote);
   renderCropSeasonPlan();
 }
@@ -552,14 +585,15 @@ async function cspRefreshMarketRates(silent) {
       const manualRate=r._priceStatus==='manual'&&String(r._ratePerUnit??'').trim()!==''&&Number.isFinite(Number(r._ratePerUnit))&&Number(r._ratePerUnit)>=0;
       try {
         const q=r.knowledgePriceKey?MARKET_INTEL.getKnowledgeQuote(r.knowledgePriceKey):null;
-        liveRate=q?.status==='current'?q.price:null;
-        r._priceStatus=manualRate?'manual':liveRate!==null?'current':q?.status||'missing';
+        const unitMatch=!!(q?.status==='current'&&_cspUnitsMatch(q.unit,r.unit));
+        liveRate=unitMatch?q.price:null;
+        r._priceStatus=manualRate?'manual':q?.status==='current'&&!unitMatch?'unit_mismatch':liveRate!==null?'current':q?.status||'missing';
         r._priceUnit=q?.unit||r._priceUnit||'';
         if(q) r._priceSnapshot=_cspQuoteSnapshot(q);
       } catch(e) {}
       return {
         ...r,
-        _ratePerUnit: r.knowledgePriceKey ? (manualRate?r._ratePerUnit:liveRate!==null?liveRate:'') : r._ratePerUnit,
+      _ratePerUnit: r.knowledgePriceKey ? (manualRate?r._ratePerUnit:liveRate!==null?liveRate:'') : r._ratePerUnit,
         _rateIsLive: !manualRate&&liveRate !== null,
       };
     });

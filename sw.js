@@ -11,7 +11,7 @@
 //   • Bumped cache name so old broken SW is evicted on first load.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const CACHE = 'villicus-shell-v18';
+const CACHE = 'villicus-shell-v21';
 
 // Inside the Capacitor Android app the page is served from https://localhost
 // (no port). The APK already contains every file, so a service worker there
@@ -39,9 +39,11 @@ const SHELL = [
   '/price-book.js',
   '/farm-knowledge-data.js',
   '/farm-knowledge.js',
+  '/farm-operations.js',
   '/farm-advisor.js',
   '/crop-calendar.js',
   '/knowledge/crop-intelligence-database/villicus-crop-knowledge.json',
+  '/knowledge/crop-intelligence-database/crop-operation-library.json',
   '/geomeasure.html',
   '/vendor/leaflet/leaflet.css',
   '/vendor/leaflet/leaflet.js',
@@ -144,6 +146,14 @@ self.addEventListener('fetch', e => {
         )
       )
     );
+    return;
+  }
+
+  // Knowledge data is versioned independently of the app shell. Always ask
+  // GitHub for the current database; the app keeps its own validated offline
+  // copy in local storage and must not be pinned to a stale service-worker hit.
+  if (url.hostname === 'raw.githubusercontent.com' && /\/knowledge\/crop-intelligence-database\/(villicus-crop-knowledge|crop-operation-library)\.json$/.test(url.pathname)) {
+    e.respondWith(fetch(e.request, {cache:'no-store'}).catch(() => caches.match(e.request)));
     return;
   }
 

@@ -68,7 +68,8 @@ def validate(data: dict[str, Any]) -> list[str]:
                 "practice_cards", "local_source_columns", "local_sources", "external_sources",
                 "source_documents", "source_claims", "production_domains", "farm_intelligence_guides",
                 "decision_playbooks", "economic_thresholds", "plan_lessons", "price_key_catalog",
-                "market_price_contract", "retrieval_contract", "economic_threshold_model"):
+                "market_price_contract", "retrieval_contract", "economic_threshold_model", "field_guides",
+                "soil_taxonomy", "field_moments", "farmer_stories"):
         if key not in data:
             errors.append(f"Missing top-level key: {key}")
     if errors:
@@ -95,6 +96,9 @@ def validate(data: dict[str, Any]) -> list[str]:
     threshold_ids = unique_ids(data["economic_thresholds"], "id", "economic threshold")
     lesson_ids = unique_ids(data["plan_lessons"], "id", "plan lesson")
     price_key_ids = unique_ids(data["price_key_catalog"], "id", "market price key")
+    field_guide_ids = unique_ids(data["field_guides"], "id", "farmer field guide")
+    moment_ids = unique_ids(data["field_moments"], "id", "field moment")
+    story_ids = unique_ids(data["farmer_stories"], "id", "farmer story")
 
     try:
         local = expand_local_sources(data)
@@ -220,6 +224,113 @@ def validate(data: dict[str, Any]) -> list[str]:
         for price_key_id in guide.get("market_price_keys", []):
             if price_key_id not in price_key_ids:
                 errors.append(f"Farm intelligence guide {guide.get('id')} references missing market key {price_key_id}")
+
+    for guide in data["field_guides"]:
+        scope = guide.get("scope")
+        crop_id = guide.get("crop_id")
+        domain_id = guide.get("domain_id")
+        if scope == "crop":
+            if crop_id not in crop_ids or domain_id:
+                errors.append(f"Farmer field guide {guide.get('id')} has invalid crop scope")
+        elif scope == "production_domain":
+            if domain_id not in domain_ids or crop_id:
+                errors.append(f"Farmer field guide {guide.get('id')} has invalid production-domain scope")
+        else:
+            errors.append(f"Farmer field guide {guide.get('id')} has invalid scope {scope}")
+        if scope == "crop":
+            if guide.get("cycle_anchor") not in {"sowing", "nursery_sowing", "transplant", "planting", "orchard_season"}:
+                errors.append(f"Farmer field guide {guide.get('id')} needs a valid cycle_anchor")
+            if not isinstance(guide.get("cycle_day_offset"), (int, float)):
+                errors.append(f"Farmer field guide {guide.get('id')} needs a numeric cycle_day_offset")
+        if not guide.get("sources"):
+            errors.append(f"Farmer field guide {guide.get('id')} needs at least one source")
+        for source_id in guide.get("sources", []):
+            if source_id not in source_ids:
+                errors.append(f"Farmer field guide {guide.get('id')} references missing source {source_id}")
+        stages = guide.get("stages", [])
+        stage_ids = [stage.get("id") for stage in stages]
+        if len(stage_ids) != len(set(stage_ids)):
+            errors.append(f"Farmer field guide {guide.get('id')} has duplicate stage IDs")
+        for stage in stages:
+            for task in stage.get("tasks", []):
+                if not task.get("title") or not isinstance(task.get("day"), (int, float)):
+                    errors.append(f"Farmer field guide {guide.get('id')} has an incomplete stage task")
+
+    soil_taxonomy = data["soil_taxonomy"]
+    soil_textures = unique_ids(soil_taxonomy.get("texture_classes", []), "id", "soil texture class")
+    soil_salinity = unique_ids(soil_taxonomy.get("salinity_classes", []), "id", "soil salinity class")
+    soil_sodicity = unique_ids(soil_taxonomy.get("sodicity_classes", []), "id", "soil sodicity class")
+    if not soil_textures or not soil_salinity or not soil_sodicity:
+        errors.append("Soil taxonomy must define texture, salinity and sodicity axes")
+    if not {"unknown", "clay", "loam", "sandy_loam", "clay_loam"}.issubset(soil_textures):
+        errors.append("Soil texture taxonomy is missing required compatibility classes")
+    soil_texture_groups = {item.get("group") for item in soil_taxonomy.get("texture_classes", []) if item.get("group")}
+    stage_ids_by_scope = {}
+    for guide in data["field_guides"]:
+        scope_key = (guide.get("scope"), guide.get("crop_id") or guide.get("domain_id"))
+        stage_ids_by_scope[scope_key] = {stage.get("id") for stage in guide.get("stages", [])}
+
+    def check_context_record(record: dict[str, Any], label: str) -> None:
+        scope = record.get("scope", "crop")
+        crop_id, domain_id = record.get("crop_id"), record.get("domain_id")
+        if scope == "crop":
+            if crop_id not in crop_ids or domain_id:
+                errors.append(f"{label} {record.get('id')} has invalid crop scope")
+        elif scope == "production_domain":
+            if domain_id not in domain_ids or crop_id:
+                errors.append(f"{label} {record.get('id')} has invalid production-domain scope")
+        else:
+            errors.append(f"{label} {record.get('id')} has invalid scope {scope}")
+        scope_key = (scope, crop_id or domain_id)
+        known_stages = stage_ids_by_scope.get(scope_key, set())
+        for stage_id in record.get("stage_ids", []):
+            if stage_id != "*" and known_stages and stage_id not in known_stages:
+                errors.append(f"{label} {record.get('id')} references unknown crop stage {stage_id}")
+        for region_id in record.get("region_ids", []):
+            if region_id not in region_ids:
+                errors.append(f"{label} {record.get('id')} references unknown region {region_id}")
+        for source_id in record.get("source_ids", []):
+            if source_id not in source_ids:
+                errors.append(f"{label} {record.get('id')} references unknown source {source_id}")
+        for price_key_id in record.get("price_keys", []):
+            if price_key_id not in price_key_ids:
+                errors.append(f"{label} {record.get('id')} references unknown Market Prices key {price_key_id}")
+        texture_refs = record.get("soil_texture_ids", [])
+        salinity_refs = record.get("salinity_class_ids", [])
+        sodicity_refs = record.get("sodicity_class_ids", [])
+        if any(x != "*" and x not in soil_textures and x not in soil_texture_groups for x in texture_refs):
+            errors.append(f"{label} {record.get('id')} references an unknown soil texture")
+        if any(x != "*" and x not in soil_salinity for x in salinity_refs):
+            errors.append(f"{label} {record.get('id')} references an unknown salinity class")
+        if any(x != "*" and x not in soil_sodicity for x in sodicity_refs):
+            errors.append(f"{label} {record.get('id')} references an unknown sodicity class")
+        story_id = record.get("story_id")
+        if story_id and story_id not in story_ids:
+            errors.append(f"{label} {record.get('id')} references missing farmer story {story_id}")
+        effects = record.get("measured_effects", [])
+        for effect in effects:
+            if not record.get("source_ids") or not effect.get("unit") or not effect.get("context"):
+                errors.append(f"{label} {record.get('id')} has a numeric effect without source, unit or context")
+            if effect.get("not_a_forecast") is not True:
+                errors.append(f"{label} {record.get('id')} numeric effects must declare transfer limits")
+
+    for story in data["farmer_stories"]:
+        check_context_record(story, "Farmer story")
+        if not story.get("story_type") or not story.get("verification_status"):
+            errors.append(f"Farmer story {story.get('id')} needs type and verification status")
+        if story.get("story_type") == "illustrative_vignette" and story.get("verification_status") != "not_a_documentary_case":
+            errors.append(f"Illustrative story {story.get('id')} must not be presented as a documentary case")
+        for effect in story.get("measured_effects", []):
+            if not story.get("source_ids") or not effect.get("unit") or not effect.get("comparison"):
+                errors.append(f"Farmer story {story.get('id')} has a numeric effect without source, unit or comparison")
+            if effect.get("not_a_forecast") is not True:
+                errors.append(f"Farmer story {story.get('id')} numeric effect must declare transfer limits")
+
+    for moment in data["field_moments"]:
+        check_context_record(moment, "Field moment")
+        for required in ("title", "trigger", "check", "do", "avoid", "why", "risk_if_missed", "reversibility", "economic_check", "decision_type", "evidence_grade", "status"):
+            if not moment.get(required):
+                errors.append(f"Field moment {moment.get('id')} is missing {required}")
 
     for playbook in data["decision_playbooks"]:
         if playbook.get("region") not in region_ids:
@@ -394,6 +505,23 @@ def build_database(data: dict[str, Any], output_path: Path) -> dict[str, int]:
                 (domain["id"], domain["name"], domain["kind"], domain["coverage"], compact_json(domain)),
             )
 
+        soil_taxonomy = data["soil_taxonomy"]
+        for item in soil_taxonomy.get("texture_classes", []):
+            connection.execute(
+                "INSERT INTO soil_texture_classes VALUES (?, ?, ?, ?)",
+                (item["id"], item["label"], item.get("group", "unknown"), compact_json(item)),
+            )
+        for item in soil_taxonomy.get("salinity_classes", []):
+            connection.execute(
+                "INSERT INTO soil_salinity_classes VALUES (?, ?, ?, ?)",
+                (item["id"], item["label"], item.get("kind", "unknown"), compact_json(item)),
+            )
+        for item in soil_taxonomy.get("sodicity_classes", []):
+            connection.execute(
+                "INSERT INTO soil_sodicity_classes VALUES (?, ?, ?)",
+                (item["id"], item["label"], compact_json(item)),
+            )
+
         for guide in data["farm_intelligence_guides"]:
             connection.execute(
                 "INSERT INTO farm_intelligence_guides VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -409,6 +537,74 @@ def build_database(data: dict[str, Any], output_path: Path) -> dict[str, int]:
                 "INSERT INTO knowledge_search(record_id, record_type, status, source_id, title, body) VALUES (?, ?, ?, ?, ?, ?)",
                 (guide["id"], "farm_intelligence_guide", guide["status"],
                  (guide.get("sources") or [""])[0], title, compact_json(guide)),
+            )
+
+        for guide in data["field_guides"]:
+            connection.execute(
+                "INSERT INTO farmer_field_guides VALUES (?, ?, ?, ?, ?, ?)",
+                (guide["id"], guide["scope_type"], guide.get("crop_id"), guide.get("domain_id"),
+                 guide["title"], compact_json(guide)),
+            )
+            connection.executemany(
+                "INSERT INTO farmer_field_guide_sources(guide_id, source_id) VALUES (?, ?)",
+                [(guide["id"], source_id) for source_id in guide.get("sources", [])],
+            )
+            connection.execute(
+                "INSERT INTO knowledge_search(record_id, record_type, status, source_id, title, body) VALUES (?, ?, ?, ?, ?, ?)",
+                (f"field-guide:{guide['id']}", "farmer_field_guide", "reference_only",
+                 (guide.get("sources") or [""])[0], guide["title"], compact_json(guide)),
+            )
+
+        for story in data["farmer_stories"]:
+            connection.execute(
+                "INSERT INTO farmer_stories VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (story["id"], story.get("crop_id"), story.get("domain_id"), story["story_type"],
+                 story["verification_status"], story["evidence_grade"], story.get("status", "reference_only"), compact_json(story)),
+            )
+            connection.executemany(
+                "INSERT INTO farmer_story_sources(story_id, source_id) VALUES (?, ?)",
+                [(story["id"], source_id) for source_id in story.get("source_ids", [])],
+            )
+            connection.execute(
+                "INSERT INTO knowledge_search(record_id, record_type, status, source_id, title, body) VALUES (?, ?, ?, ?, ?, ?)",
+                (f"story:{story['id']}", "farmer_story", story.get("status", "reference_only"),
+                 (story.get("source_ids") or [""])[0], story["title"], compact_json(story)),
+            )
+
+        for moment in data["field_moments"]:
+            connection.execute(
+                "INSERT INTO field_moments VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (moment["id"], moment.get("crop_id"), moment.get("domain_id"), moment["status"],
+                 moment["priority"], moment["evidence_grade"], compact_json(moment)),
+            )
+            connection.executemany(
+                "INSERT INTO field_moment_sources(moment_id, source_id) VALUES (?, ?)",
+                [(moment["id"], source_id) for source_id in moment.get("source_ids", [])],
+            )
+            connection.executemany(
+                "INSERT INTO field_moment_regions(moment_id, region_id) VALUES (?, ?)",
+                [(moment["id"], region_id) for region_id in moment.get("region_ids", [])],
+            )
+            connection.executemany(
+                "INSERT INTO field_moment_stages(moment_id, stage_id) VALUES (?, ?)",
+                [(moment["id"], stage_id) for stage_id in moment.get("stage_ids", [])],
+            )
+            connection.executemany(
+                "INSERT INTO field_moment_soil_textures(moment_id, texture_selector) VALUES (?, ?)",
+                [(moment["id"], texture_id) for texture_id in moment.get("soil_texture_ids", [])],
+            )
+            connection.executemany(
+                "INSERT INTO field_moment_soil_salinity(moment_id, salinity_class_id) VALUES (?, ?)",
+                [(moment["id"], class_id) for class_id in moment.get("salinity_class_ids", []) if class_id != "*"],
+            )
+            connection.executemany(
+                "INSERT INTO field_moment_soil_sodicity(moment_id, sodicity_class_id) VALUES (?, ?)",
+                [(moment["id"], class_id) for class_id in moment.get("sodicity_class_ids", []) if class_id != "*"],
+            )
+            connection.execute(
+                "INSERT INTO knowledge_search(record_id, record_type, status, source_id, title, body) VALUES (?, ?, ?, ?, ?, ?)",
+                (f"moment:{moment['id']}", "field_moment", moment["status"],
+                 (moment.get("source_ids") or [""])[0], moment["title"], compact_json(moment)),
             )
 
         for document in data["source_documents"]:
@@ -575,6 +771,9 @@ def build_database(data: dict[str, Any], output_path: Path) -> dict[str, int]:
             "source_claims": len(data["source_claims"]),
             "production_domains": len(data["production_domains"]),
             "farm_intelligence_guides": len(data["farm_intelligence_guides"]),
+            "farmer_field_guides": len(data["field_guides"]),
+            "farmer_stories": len(data["farmer_stories"]),
+            "field_moments": len(data["field_moments"]),
             "decision_playbooks": len(data["decision_playbooks"]),
             "economic_thresholds": len(data["economic_thresholds"]),
             "plan_lessons": len(data["plan_lessons"]),
@@ -598,9 +797,9 @@ def write_source_register(data: dict[str, Any], output_path: Path) -> None:
     lines = [
         "# Villicus Source Register",
         "",
-        f"Dataset version: {data['dataset']['version']}  ",
+        f"Dataset version: {data['dataset']['version']}<br>",
         f"Local files: {sum(source.get('duplicate_count', 1) for source in local_sources)} supplied, "
-        f"{len(local_sources)} unique source contents  ",
+        f"{len(local_sources)} unique source contents<br>",
         f"Web sources: {len(data['external_sources'])}; source documents: {len(data['source_documents'])}; "
         f"source claims: {len(data['source_claims'])}; farm-intelligence guides: {len(data['farm_intelligence_guides'])}",
         "",

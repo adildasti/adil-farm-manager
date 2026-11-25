@@ -58,6 +58,98 @@ CREATE TABLE guide_sources (
   source_id TEXT NOT NULL REFERENCES sources(source_id),
   PRIMARY KEY (guide_id, source_id)
 );
+CREATE TABLE farmer_field_guides (
+  guide_id TEXT PRIMARY KEY,
+  scope_type TEXT NOT NULL,
+  crop_id TEXT REFERENCES crops(crop_id),
+  domain_id TEXT REFERENCES production_domains(domain_id),
+  title TEXT NOT NULL,
+  record_json TEXT NOT NULL,
+  CHECK ((scope_type = 'crop' AND crop_id IS NOT NULL AND domain_id IS NULL)
+      OR (scope_type = 'production_domain' AND domain_id IS NOT NULL AND crop_id IS NULL))
+);
+CREATE TABLE farmer_field_guide_sources (
+  guide_id TEXT NOT NULL REFERENCES farmer_field_guides(guide_id),
+  source_id TEXT NOT NULL REFERENCES sources(source_id),
+  PRIMARY KEY (guide_id, source_id)
+);
+CREATE TABLE soil_texture_classes (
+  texture_id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  texture_group TEXT NOT NULL,
+  record_json TEXT NOT NULL
+);
+CREATE TABLE soil_salinity_classes (
+  salinity_class_id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  class_kind TEXT NOT NULL,
+  record_json TEXT NOT NULL
+);
+CREATE TABLE soil_sodicity_classes (
+  sodicity_class_id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  record_json TEXT NOT NULL
+);
+CREATE TABLE farmer_stories (
+  story_id TEXT PRIMARY KEY,
+  crop_id TEXT REFERENCES crops(crop_id),
+  domain_id TEXT REFERENCES production_domains(domain_id),
+  story_type TEXT NOT NULL,
+  verification_status TEXT NOT NULL,
+  evidence_grade TEXT NOT NULL,
+  status TEXT NOT NULL,
+  record_json TEXT NOT NULL,
+  CHECK ((crop_id IS NOT NULL AND domain_id IS NULL) OR (domain_id IS NOT NULL AND crop_id IS NULL))
+);
+CREATE TABLE farmer_story_sources (
+  story_id TEXT NOT NULL REFERENCES farmer_stories(story_id),
+  source_id TEXT NOT NULL REFERENCES sources(source_id),
+  PRIMARY KEY (story_id, source_id)
+);
+CREATE TABLE field_moments (
+  moment_id TEXT PRIMARY KEY,
+  crop_id TEXT REFERENCES crops(crop_id),
+  domain_id TEXT REFERENCES production_domains(domain_id),
+  status TEXT NOT NULL,
+  priority TEXT NOT NULL,
+  evidence_grade TEXT NOT NULL,
+  record_json TEXT NOT NULL,
+  CHECK ((crop_id IS NOT NULL AND domain_id IS NULL) OR (domain_id IS NOT NULL AND crop_id IS NULL))
+);
+CREATE TABLE field_moment_sources (
+  moment_id TEXT NOT NULL REFERENCES field_moments(moment_id),
+  source_id TEXT NOT NULL REFERENCES sources(source_id),
+  PRIMARY KEY (moment_id, source_id)
+);
+CREATE TABLE field_moment_regions (
+  moment_id TEXT NOT NULL REFERENCES field_moments(moment_id),
+  region_id TEXT NOT NULL REFERENCES regions(region_id),
+  PRIMARY KEY (moment_id, region_id)
+);
+CREATE TABLE field_moment_stages (
+  moment_id TEXT NOT NULL REFERENCES field_moments(moment_id),
+  stage_id TEXT NOT NULL,
+  PRIMARY KEY (moment_id, stage_id)
+);
+CREATE TABLE field_moment_soil_textures (
+  moment_id TEXT NOT NULL REFERENCES field_moments(moment_id),
+  texture_selector TEXT NOT NULL,
+  PRIMARY KEY (moment_id, texture_selector)
+);
+CREATE TABLE field_moment_soil_salinity (
+  moment_id TEXT NOT NULL REFERENCES field_moments(moment_id),
+  salinity_class_id TEXT NOT NULL REFERENCES soil_salinity_classes(salinity_class_id),
+  PRIMARY KEY (moment_id, salinity_class_id)
+);
+CREATE TABLE field_moment_soil_sodicity (
+  moment_id TEXT NOT NULL REFERENCES field_moments(moment_id),
+  sodicity_class_id TEXT NOT NULL REFERENCES soil_sodicity_classes(sodicity_class_id),
+  PRIMARY KEY (moment_id, sodicity_class_id)
+);
+CREATE INDEX idx_farmer_stories_crop_status ON farmer_stories(crop_id, status, story_type);
+CREATE INDEX idx_field_moments_crop_status ON field_moments(crop_id, status, priority);
+CREATE INDEX idx_field_moment_regions_region ON field_moment_regions(region_id, moment_id);
+CREATE INDEX idx_field_moment_stages_stage ON field_moment_stages(stage_id, moment_id);
 CREATE TABLE source_documents (
   source_id TEXT PRIMARY KEY REFERENCES sources(source_id),
   title TEXT NOT NULL,
@@ -123,6 +215,8 @@ CREATE INDEX idx_source_claims_crop_status ON source_claims(crop_id, status);
 CREATE INDEX idx_source_claims_source ON source_claims(source_id);
 CREATE INDEX idx_guides_crop_region ON farm_intelligence_guides(crop_id, region_id, status);
 CREATE INDEX idx_guides_domain_region ON farm_intelligence_guides(domain_id, region_id, status);
+CREATE INDEX idx_farmer_field_guides_crop ON farmer_field_guides(crop_id, scope_type);
+CREATE INDEX idx_farmer_field_guides_domain ON farmer_field_guides(domain_id, scope_type);
 CREATE TABLE entry_sources (
   entry_id TEXT NOT NULL REFERENCES entries(entry_id),
   source_id TEXT NOT NULL REFERENCES sources(source_id),

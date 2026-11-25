@@ -3,10 +3,12 @@ const path = require('path');
 
 const root = path.resolve(__dirname, '..');
 const knowledgePath = path.join(root, 'knowledge', 'crop-intelligence-database', 'villicus-crop-knowledge.json');
+const operationsPath = path.join(root, 'knowledge', 'crop-intelligence-database', 'crop-operation-library.json');
 const outputPath = path.join(root, 'farm-knowledge-data.js');
 
 function buildKnowledgeRuntime() {
   const db = JSON.parse(fs.readFileSync(knowledgePath, 'utf8'));
+  const operationLibrary = JSON.parse(fs.readFileSync(operationsPath, 'utf8'));
   const unique = (items, key, label) => {
     const seen = new Set();
     for (const item of items || []) {
@@ -23,7 +25,57 @@ function buildKnowledgeRuntime() {
   unique(db.economic_thresholds, 'id', 'threshold');
   unique(db.price_key_catalog, 'id', 'price key');
 
+  if (!Array.isArray(db.field_guides)) throw new Error('Canonical knowledge database is missing its field_guides collection.');
+  const fieldGuides = db.field_guides;
+  unique(fieldGuides, 'id', 'field guide');
+  if (!Array.isArray(db.field_moments) || !Array.isArray(db.farmer_stories) || !db.soil_taxonomy) {
+    throw new Error('Canonical knowledge database is missing field moments, farmer stories, or soil taxonomy.');
+  }
+  unique(db.field_moments, 'id', 'field moment');
+  unique(db.farmer_stories, 'id', 'farmer story');
+  const cropIds = new Set((db.crops || []).map(crop => crop.id));
+  const domainIds = new Set((db.production_domains || []).map(domain => domain.id));
+  const sourceIds = new Set([
+    ...(db.external_sources || []).map(source => source.id),
+    ...(db.source_documents || []).map(source => source.source_id),
+  ]);
+  for (const guide of fieldGuides) {
+    const id = guide.id;
+    if (!guide || !['crop', 'production_domain'].includes(guide.scope)) throw new Error(`Invalid field guide scope: ${id}`);
+    if (guide.scope === 'crop' && (!cropIds.has(id) || guide.crop_id !== id)) throw new Error(`Field guide references unknown crop: ${id}`);
+    if (guide.scope === 'production_domain' && (!domainIds.has(id) || guide.domain_id !== id)) throw new Error(`Field guide references unknown production domain: ${id}`);
+    if (guide.scope === 'crop' && !['sowing','nursery_sowing','transplant','planting','orchard_season'].includes(guide.cycle_anchor)) throw new Error(`Field guide has an invalid crop-cycle anchor: ${id}/${guide.cycle_anchor}`);
+    if (guide.scope === 'crop' && !Number.isFinite(Number(guide.cycle_day_offset))) throw new Error(`Field guide has an invalid cycle-day offset: ${id}`);
+    for (const sourceId of guide.sources || []) {
+      if (!sourceIds.has(sourceId)) throw new Error(`Field guide references unknown source: ${id}/${sourceId}`);
+    }
+    for (const stage of guide.stages || []) {
+      if (!stage.id || !Array.isArray(stage.tasks)) throw new Error(`Invalid crop stage in field guide: ${id}`);
+      unique(stage.tasks, 'title', `${id}/${stage.id} task title`);
+      for (const task of stage.tasks) {
+        if (!Number.isFinite(Number(task.day))) throw new Error(`Field guide task is missing its relative day: ${id}/${stage.id}/${task.title}`);
+      }
+    }
+  }
+
+  if (!operationLibrary.schema_version || !operationLibrary.crops || !operationLibrary.monitoring) {
+    throw new Error('Crop operation library is missing required schema, crop, or monitoring data.');
+  }
+  for (const [cropId, record] of Object.entries(operationLibrary.crops)) {
+    if (!db.crops.some(crop => crop.id === cropId)) throw new Error(`Operation template references unknown crop: ${cropId}`);
+    unique(record.tasks || [], 'id', `${cropId} task`);
+    unique(record.budget_lines || [], 'id', `${cropId} budget line`);
+    for (const line of record.budget_lines || []) {
+      if (Object.prototype.hasOwnProperty.call(line, 'ratePerUnit')) throw new Error(`Archived price must not be bundled: ${cropId}/${line.id}`);
+      if (line.knowledgePriceKey && !db.price_key_catalog.some(key => key.id === line.knowledgePriceKey)) {
+        throw new Error(`Unknown Market Prices key: ${cropId}/${line.id}/${line.knowledgePriceKey}`);
+      }
+    }
+  }
+
   const sourceDocs = (db.source_documents || []).map(({ content_text, ...doc }) => doc);
+  const localColumns=db.local_source_columns||[];
+  const localSources=(db.local_sources||[]).map(row=>Object.fromEntries(localColumns.map((column,index)=>[column,row[index]]))).map(source=>Object.assign({kind:'local',title:source.file_name||source.source_id},source));
   const payload = {
     schemaVersion: db.schema_version,
     dataset: db.dataset,
@@ -32,9 +84,14 @@ function buildKnowledgeRuntime() {
     crops: db.crops,
     productionDomains: db.production_domains,
     guides: db.farm_intelligence_guides,
+    fieldGuides,
+    soilTaxonomy: db.soil_taxonomy,
+    fieldMoments: db.field_moments,
+    farmerStories: db.farmer_stories,
     playbooks: db.decision_playbooks,
     thresholds: db.economic_thresholds,
     planLessons: db.plan_lessons,
+    operationLibrary,
     priceKeys: db.price_key_catalog,
     priceContract: db.market_price_contract,
     retrievalContract: db.retrieval_contract,
@@ -43,21 +100,34 @@ function buildKnowledgeRuntime() {
     calendarRules: db.calendar_rules,
     practiceCards: db.practice_cards,
     sourceDocuments: sourceDocs,
+    localSources,
     externalSources: db.external_sources,
     knownGaps: db.known_gaps,
     fullTextUrl: 'knowledge/crop-intelligence-database/villicus-crop-knowledge.json',
+    knowledgeUpdateUrl: 'https://raw.githubusercontent.com/adildasti/adil-farm-manager/main/knowledge/crop-intelligence-database/villicus-crop-knowledge.json',
+    operationLibraryUpdateUrl: 'https://raw.githubusercontent.com/adildasti/adil-farm-manager/main/knowledge/crop-intelligence-database/crop-operation-library.json',
   };
 
   const json = JSON.stringify(payload).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   const code = `/* GENERATED from knowledge/crop-intelligence-database/villicus-crop-knowledge.json. Do not edit by hand. */\nwindow.VILLICUS_KNOWLEDGE_DATA = ${json};\n`;
   fs.writeFileSync(outputPath, code, 'utf8');
-  return { crops: db.crops.length, domains: db.production_domains.length, guides: db.farm_intelligence_guides.length, bytes: Buffer.byteLength(code) };
+  return {
+    crops: db.crops.length,
+    domains: db.production_domains.length,
+    guides: db.farm_intelligence_guides.length,
+    fieldGuides: fieldGuides.length,
+    fieldMoments: db.field_moments.length,
+    farmerStories: db.farmer_stories.length,
+    operationCrops: Object.keys(operationLibrary.crops).length,
+    budgetLines: Object.values(operationLibrary.crops).reduce((sum, crop) => sum + (crop.budget_lines || []).length, 0),
+    bytes: Buffer.byteLength(code),
+  };
 }
 
 if (require.main === module) {
   try {
     const result = buildKnowledgeRuntime();
-    console.log(`Generated Farm Knowledge runtime: ${result.crops} crops, ${result.domains} domains, ${result.guides} guides (${(result.bytes / 1024).toFixed(0)} KB)`);
+    console.log(`Generated Farm Knowledge runtime: ${result.crops} crops, ${result.domains} domains, ${result.guides} reference guides, ${result.fieldGuides} staged guides, ${result.fieldMoments} field moments, ${result.farmerStories} stories, ${result.operationCrops} operation templates, ${result.budgetLines} budget lines (${(result.bytes / 1024).toFixed(0)} KB)`);
   } catch (err) {
     console.error('Farm Knowledge generation failed:', err && err.message || err);
     process.exitCode = 1;

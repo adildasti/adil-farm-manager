@@ -5360,7 +5360,7 @@ function rebuildFieldChips() {
   list.innerHTML = S.fields.map(f => {
     const tags = [f.saline?'<span class="tag tag-red">Salinity recorded</span>':'', f.thaika?'<span class="fcht">Thaika</span>':''].filter(Boolean).join('');
     return `<div class="fchip" data-fid="${f.id}" onclick="toggleField(this,'${f.id}',${f.acres})">
-      <div><div class="fchn">${f.saline?'⚠️ ':''}${esc(f.name)}</div><div class="fchm">${f.acres}ac · ${esc(f.location)} · ${esc(afmFieldSoilLabel(f.soil))}${f.saline?' · Salinity recorded':''}</div></div>
+      <div><div class="fchn">${f.saline?'⚠️ ':''}${esc(f.name)}</div><div class="fchm">${f.acres}ac · ${esc(f.location)} · ${esc(FARM_KB.soilProfile(f).label)}</div></div>
       <div style="display:flex;align-items:center;gap:4px">${tags}</div></div>`;
   }).join('');
 }
@@ -5659,6 +5659,7 @@ function renderCycles() {
         <button onclick="generateCycleTasks('${c.id}')" style="flex:1;padding:8px;background:var(--bll);color:var(--bl);border:1.5px solid var(--bl);border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)">📋 Generate Tasks</button>
         <button onclick="renderCycleProfitability('${c.id}')" style="flex:1;padding:8px;background:var(--gp);color:var(--gd);border:1.5px solid var(--gl);border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)">📊 Live P&L</button>
       </div>
+      <button onclick="correctCycleObservedStage('${c.id}')" style="width:100%;margin-top:5px;padding:8px;background:#fff8e8;color:#805b13;border:1px solid #ead9a5;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)">🧭 Correct to observed crop stage</button>
     </div>`;
   }).join('');
 }
@@ -5693,15 +5694,17 @@ function deleteCycle(id) {
 function openCycleModal(id) {
   editingId = id||null;
   const c = id ? S.cycles.find(x=>x.id===id) : null;
+  const cycleCropName=c?.crop || S.crops[0]?.name || '';
+  const cycleAnchor=FARM_KB.cycleAnchor(cycleCropName);
   const cropOpts = S.crops.map(cr=>`<option value="${cr.name}" ${c?.crop===cr.name?'selected':''}>${cr.emoji} ${cr.name}</option>`).join('');
   const fieldChecks = S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" class="cy-fchk" value="${esc(f.name)}" ${(c?.fields||[]).includes(f.name)?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:14px">${esc(f.name)} <span style="color:var(--g4);font-size:11px">${esc(f.location)} · ${f.acres}ac</span></span></label>`).join('');
   const statusOpts = STATUS_ORDER.map(v=>`<option value="${v}" ${(c?.status||'planned')===v?'selected':''}>${STATUS_LABEL[v]}</option>`).join('');
   document.getElementById('generic-modal-title').textContent = id ? 'Edit Cycle' : 'New Crop Cycle';
   document.getElementById('generic-modal-body').innerHTML = `
-    <div class="fg"><label class="fl">Crop</label><select class="fsel" id="cy-crop">${cropOpts}</select></div>
+    <div class="fg"><label class="fl">Crop</label><select class="fsel" id="cy-crop" onchange="updateCycleDateLabel(this.value)">${cropOpts}</select></div>
     <div class="fg"><label class="fl">Select Fields</label>${fieldChecks}</div>
     <div class="frow">
-      <div class="fg"><label class="fl">Sow Date</label><input class="fi" type="date" id="cy-start" value="${c?.start||''}"></div>
+      <div class="fg"><label class="fl" id="cy-start-label">${esc(cycleAnchor.label)}</label><input class="fi" type="date" id="cy-start" value="${c?.start||''}"></div>
       <div class="fg"><label class="fl">Est. Harvest</label><input class="fi" type="date" id="cy-harvest" value="${c?.harvest||''}"></div>
     </div>
     <div class="frow">
@@ -5721,6 +5724,11 @@ function openCycleModal(id) {
     <button class="btn-p mt8" onclick="saveCycleModal()">💾 ${id?'Update':'Create'} Cycle</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
+}
+
+function updateCycleDateLabel(cropName) {
+  const label=document.getElementById('cy-start-label');
+  if(label) label.textContent=FARM_KB.cycleAnchor(cropName).label;
 }
 
 function cySyncShare(caller) {
@@ -5760,6 +5768,7 @@ function saveCycleModal() {
     emoji: crop?.emoji||'🌱',
     fields,
     start: document.getElementById('cy-start').value,
+    startAnchor:FARM_KB.cycleAnchor(cropName).key,
     harvest: document.getElementById('cy-harvest').value,
     targetYield: parseFloat(document.getElementById('cy-yield').value)||0,
     totalCost: existing?.totalCost || 0,
@@ -5916,7 +5925,7 @@ function renderMgmtFields(locFilter) {
       cards += `<div class="card">
         <div class="field-card-head">
           <div><div class="fcn">${esc(f.name)}</div><div class="fcl">${esc(f.location || 'Unassigned location')}</div></div>
-          <div style="text-align:right"><div class="fcs">${Number(f.acres)||0} Acres</div><div class="fbadges">${f.thaika?'<span class="bth">Thaika</span>':''}${soilBadge(f.soil)}${f.saline?'<span class="bsl">Salinity recorded</span>':''}</div><div style="display:flex;gap:5px;justify-content:flex-end;margin-top:7px"><button class="edit-btn" onclick="openFieldModal('${esc(f.id)}')">Edit</button><button class="del-btn" onclick="deleteField('${esc(f.id)}')">Del</button></div></div>
+          <div style="text-align:right"><div class="fcs">${Number(f.acres)||0} Acres</div><div class="fbadges">${f.thaika?'<span class="bth">Thaika</span>':''}${soilBadge(FARM_KB.soilProfile(f).label)}</div><div style="display:flex;gap:5px;justify-content:flex-end;margin-top:7px"><button class="edit-btn" onclick="openFieldModal('${esc(f.id)}')">Edit</button><button class="del-btn" onclick="deleteField('${esc(f.id)}')">Del</button></div></div>
         </div>
         <div class="field-stats-row">
           <div class="fst"><div class="fsv">${afmFmtK(f.costPerAcre, afmCurrencyLabel()+' ')}</div><div class="fsl">Cost/Acre</div></div>
@@ -5970,7 +5979,12 @@ function renderMgmtCrops() {
 function openFieldModal(id) {
   editingId = id||null;
   const f = id ? S.fields.find(x=>x.id===id) : null;
-  const soilValue = ['clay','loamy'].includes(String(f?.soil||'').toLowerCase()) ? String(f.soil).toLowerCase() : 'unknown';
+  const profile=f?FARM_KB.soilProfile(f):{texture:'unknown',salinityClass:'unknown',sodicityClass:'unknown'};
+  const taxonomy=FARM_KB.DATA.soilTaxonomy||{};
+  const soilValue=profile.texture||'unknown';
+  const salinityValue=profile.salinityClass||'unknown';
+  const sodicityValue=profile.sodicityClass||'unknown';
+  const soilTests=f?.soilTests||{};
   const locs = [...new Set(S.fields.map(x=>x.location))].filter(Boolean);
   document.getElementById('generic-modal-title').textContent = id ? 'Edit Field' : 'Add Field';
   document.getElementById('generic-modal-body').innerHTML = `
@@ -5983,10 +5997,19 @@ function openFieldModal(id) {
         <button onclick="openMapMeasure()" style="white-space:nowrap;padding:9px 12px;background:var(--bll);color:var(--bl);border:1.5px solid var(--bl);border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">🗺️ Measure</button>
       </div>
     </div>
-      <div class="fg"><label class="fl">Soil texture</label><select class="fsel" id="gm-soil"><option value="unknown" ${soilValue==='unknown'?'selected':''}>Not tested / unknown</option><option value="loamy" ${soilValue==='loamy'?'selected':''}>Good loamy</option><option value="clay" ${soilValue==='clay'?'selected':''}>Clay</option></select></div>
+      <div class="fg"><label class="fl">Soil texture class</label><select class="fsel" id="gm-soil">${(taxonomy.texture_classes||[]).map(item=>`<option value="${esc(item.id)}" ${soilValue===item.id?'selected':''}>${esc(item.label)}</option>`).join('')}</select></div>
     </div>
     <div class="frow">
-      <div class="fg"><label class="fl">Salinity concern recorded?</label><select class="fsel" id="gm-saline"><option value="0" ${!f?.saline?'selected':''}>No / not known</option><option value="1" ${f?.saline?'selected':''}>Yes</option></select></div>
+      <div class="fg"><label class="fl">Salinity profile</label><select class="fsel" id="gm-salinity-class">${(taxonomy.salinity_classes||[]).map(item=>`<option value="${esc(item.id)}" ${salinityValue===item.id?'selected':''}>${esc(item.label)}</option>`).join('')}</select></div>
+      <div class="fg"><label class="fl">Sodicity profile</label><select class="fsel" id="gm-sodicity-class">${(taxonomy.sodicity_classes||[]).map(item=>`<option value="${esc(item.id)}" ${sodicityValue===item.id?'selected':''}>${esc(item.label)}</option>`).join('')}</select></div>
+    </div>
+    <details class="fg"><summary class="fl">Optional lab results (keep method and date)</summary>
+      <div class="frow"><div class="fg"><label class="fl">Soil ECe (dS/m)</label><input class="fi" type="number" step="0.01" id="gm-soil-ece" value="${soilTests.ece ?? ''}"></div><div class="fg"><label class="fl">Soil pH</label><input class="fi" type="number" step="0.01" id="gm-soil-ph" value="${soilTests.ph ?? ''}"></div></div>
+      <div class="frow"><div class="fg"><label class="fl">SAR</label><input class="fi" type="number" step="0.01" id="gm-soil-sar" value="${soilTests.sar ?? ''}"></div><div class="fg"><label class="fl">ESP (%)</label><input class="fi" type="number" step="0.01" id="gm-soil-esp" value="${soilTests.esp ?? ''}"></div></div>
+      <div class="frow"><div class="fg"><label class="fl">Water ECw (dS/m)</label><input class="fi" type="number" step="0.01" id="gm-water-ecw" value="${soilTests.waterEcw ?? ''}"></div><div class="fg"><label class="fl">Lab test date</label><input class="fi" type="date" id="gm-soil-test-date" value="${esc(soilTests.testDate||'')}"></div></div>
+      <div class="fg"><label class="fl">Lab and method note</label><input class="fi" id="gm-soil-test-note" value="${esc(soilTests.methodNote||'')}" placeholder="Lab, sample depth, extraction method"></div>
+    </details>
+    <div class="frow">
       <div class="fg"><label class="fl">Thaika (Rented)?</label><select class="fsel" id="gm-thaika"><option value="0" ${!f?.thaika?'selected':''}>No</option><option value="1" ${f?.thaika?'selected':''}>Yes</option></select></div>
     </div>
     <div id="gm-rent-row" class="${f?.thaika?'':'hidden'} fg"><label class="fl">Annual Rent (Rs)</label><input class="fi" id="gm-rent" type="number" value="${f?.rent||0}"></div>
@@ -6039,7 +6062,12 @@ function saveFieldModal() {
   const field = {
     id: editingId||uid(), name, location:loc, acres,
     soil:document.getElementById('gm-soil').value,
-    saline:document.getElementById('gm-saline').value==='1',
+    textureClassId:document.getElementById('gm-soil').value,
+    salinityClass:document.getElementById('gm-salinity-class').value,
+    sodicityClass:document.getElementById('gm-sodicity-class').value,
+    saline:['concern_ungraded','slight_tested','moderate_tested','strong_tested'].includes(document.getElementById('gm-salinity-class').value),
+    sodicity:['suspected','confirmed_tested'].includes(document.getElementById('gm-sodicity-class').value),
+    soilTests:{ece:afmOptNum('gm-soil-ece'),ph:afmOptNum('gm-soil-ph'),sar:afmOptNum('gm-soil-sar'),esp:afmOptNum('gm-soil-esp'),waterEcw:afmOptNum('gm-water-ecw'),testDate:document.getElementById('gm-soil-test-date').value||'',methodNote:document.getElementById('gm-soil-test-note').value.trim()},
     thaika:document.getElementById('gm-thaika').value==='1',
     rent:parseFloat(document.getElementById('gm-rent')?.value)||0,
     notes:document.getElementById('gm-notes').value,
@@ -7077,7 +7105,35 @@ const TASK_STATUS_LABEL = {pending:'⏳ Pending', done:'✅ Done', skipped:'⏭ 
 function generateTasksForCycle(cycle) {
   if(!cycle.start) return [];
   const sowDate = new Date(cycle.start+'T00:00:00');
-  const template = CROP_STAGE_TASKS[cycle.crop] || [];
+  const cropId = FARM_KB.cropId(cycle.crop);
+  const schedule = cropId ? FARM_KB.scheduleFor(cropId) : null;
+  const operationRecord = cropId ? FARM_KB.operationTemplate(cropId) : null;
+  const guide = cropId ? FARM_KB.getGuide(cropId) : null;
+  const fieldGuide = cropId ? FARM_KB.fieldGuide(cropId) : null;
+  const selectedFieldRefs = (cycle.fields || []).map(String);
+  const selectedFieldRows = selectedFieldRefs.map(ref => {
+    const field = (S.fields || []).find(row => String(row.id) === ref)
+      || (S.fields || []).find(row => afmRefKey(row.name) === afmRefKey(ref));
+    return field || null;
+  }).filter((field,index,rows) => field && rows.findIndex(row => String(row.id) === String(field.id)) === index);
+  const selectedFieldNames = selectedFieldRows.map(field => String(field.name));
+  const selectedFieldIds = selectedFieldRows.map(field => String(field.id));
+  const fieldProfiles = selectedFieldRows.map(field => {
+    if(!field) return null;
+    const profile = FARM_KB.soilProfile(field) || {};
+    return {id:String(field.id), name:field.name, texture:profile.textureGroup==='loamy'?'loamy':profile.textureGroup==='sandy'?'sandy':profile.textureGroup==='clayey'?'clay':profile.texture, textureClassId:profile.texture, salinityClass:profile.salinityClass, sodicityClass:profile.sodicityClass, constraints:profile.constraints || []};
+  }).filter(Boolean);
+  const template = FARM_OPERATIONS.buildTaskSpecs({
+    cropId:cropId || String(cycle.crop||'crop').toLowerCase().replace(/[^a-z0-9]+/g,'-'),
+    cropName:cycle.crop,
+    cycle:Object.assign({},cycle,{fields:selectedFieldNames}),
+    schedule,
+    record:operationRecord,
+    guide,
+    fieldGuide,
+    soilProfiles:fieldProfiles,
+    regionLabel:FARM_KB.regionContext().label,
+  });
   return template.map(t => {
     const due = new Date(sowDate);
     due.setDate(due.getDate() + t.daysFromSow);
@@ -7085,8 +7141,11 @@ function generateTasksForCycle(cycle) {
       id: uid(),
       cycleId: cycle.id,
       crop: cycle.crop,
-      fields: [...cycle.fields],
+      fields: [...(t.fields && t.fields.length ? t.fields : selectedFieldNames)],
+      fieldIds:[...(t.fieldIds && t.fieldIds.length ? t.fieldIds : selectedFieldIds)],
       stage: t.stage,
+      stageId:t.stageId || '',
+      stageStartDay:Number.isFinite(Number(t.stageStartDay))?Number(t.stageStartDay):Number(t.daysFromSow)||0,
       title: t.title,
       cat: t.cat,
       assignTo: t.assignTo,
@@ -7095,10 +7154,80 @@ function generateTasksForCycle(cycle) {
       cost: 0,
       costType: 'flat', // flat | per_acre | per_day
       days: 1,
-      note: '',
       laborType: t.cat==='Labor'?'hired':'',
+      note: t.detail || '',
+      action:t.action || '',
+      check:t.check || '',
+      avoid:t.avoid || '',
+      smallWin:t.smallWin || '',
+      window:t.window || '',
+      trigger:t.trigger || '',
+      objective:t.objective || '',
+      sourceStatus: t.sourceStatus || 'reference_only',
+      sourceIds: t.sourceIds || [],
+      relativeDay: Number(t.daysFromSow) || 0,
+      taskType: t.taskType || 'operation',
+      fieldGuideId:fieldGuide?.id || '',
     };
   });
+}
+
+function correctCycleObservedStage(cycleId) {
+  const cycle=(S.cycles||[]).find(row=>row.id===cycleId);
+  if(!cycle || !cycle.start) { toast('Set the cycle planting date before correcting its stage'); return; }
+  const cropId=FARM_KB.cropId(cycle.crop), fieldGuide=cropId?FARM_KB.fieldGuide(cropId):null;
+  const schedule=cropId?FARM_KB.scheduleFor(cropId):null;
+  const dayOffset=Number(FARM_KB.cycleAnchor(cycle.crop).dayOffset)||0;
+  const stages=(fieldGuide?.stages||[]).map(stage=>({id:stage.id,name:stage.name,startDay:(Number(stage.start_day)||0)+dayOffset}));
+  const choices=stages.length?stages:(schedule?.engineStages||[]).map((stage,index)=>({id:`stage-${index+1}`,name:stage.label||`Stage ${index+1}`,startDay:Number(stage.start)||0}));
+  if(!choices.length) { toast('No crop stages are available for this cycle yet'); return; }
+  const list=choices.map((stage,index)=>`${index+1}. ${stage.name}`).join('\n');
+  const rawChoice=prompt(`What crop stage do you observe in the field? Enter its number.\n\n${list}`,'1');
+  if(rawChoice===null) return;
+  const stage=choices[Number(rawChoice.trim())-1] || choices.find(item=>item.id===rawChoice.trim() || afmRefKey(item.name)===afmRefKey(rawChoice));
+  if(!stage) { toast('Choose a listed stage number or name'); return; }
+  const today=localDateStr(new Date());
+  const observedDate=prompt(`When did you observe “${stage.name}”? Use YYYY-MM-DD.`,today);
+  if(observedDate===null) return;
+  const observed=new Date(observedDate+'T00:00:00');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(observedDate) || Number.isNaN(observed.getTime()) || localDateStr(observed)!==observedDate) { toast('Enter a real date as YYYY-MM-DD'); return; }
+  const baseDay=Number(stage.startDay)||0;
+  const corrections=Array.isArray(cycle.stageCorrections)?cycle.stageCorrections:[];
+  const earlierShift=corrections.filter(item=>Number(item.stageStartDay)<=baseDay).reduce((sum,item)=>sum+(Number(item.shiftDays)||0),0);
+  const expected=new Date(cycle.start+'T00:00:00');
+  expected.setDate(expected.getDate()+baseDay+earlierShift);
+  const shiftDays=Math.round((observed-expected)/86400000);
+  if(!shiftDays) { toast('The observed stage date already matches the planned date'); return; }
+  const pending=(S.tasks||[]).filter(task=>task.cycleId===cycleId && task.status==='pending');
+  let shifted=0;
+  pending.forEach(task=>{
+    const taskStageDay=Number.isFinite(Number(task.stageStartDay))?Number(task.stageStartDay):Number(task.relativeDay);
+    if(!Number.isFinite(taskStageDay) || taskStageDay<baseDay) return;
+    if(task.dueDate) {
+      const due=new Date(task.dueDate+'T00:00:00');
+      due.setDate(due.getDate()+shiftDays);
+      task.dueDate=localDateStr(due);
+    }
+    if(Number.isFinite(Number(task.relativeDay))) task.relativeDay=Number(task.relativeDay)+shiftDays;
+    shifted++;
+  });
+  cycle.stageCorrections=corrections.concat({stageId:stage.id,stageName:stage.name,stageStartDay:baseDay,observedDate,shiftDays,recordedAt:new Date().toISOString()});
+  cycle.observedStageId=stage.id; cycle.observedStageName=stage.name; cycle.observedStageAt=observedDate;
+  save(); renderCycles(); renderDash();
+  if(document.getElementById('page-tasks')?.classList.contains('active')) renderTasksPage();
+  toast(`${stage.name} recorded; shifted ${shifted} pending task${shifted===1?'':'s'} by ${Math.abs(shiftDays)} day${Math.abs(shiftDays)===1?'':'s'} ${shiftDays>0?'later':'earlier'}`);
+}
+
+function reportTaskMismatch(taskId) {
+  const task=(S.tasks||[]).find(row=>row.id===taskId);
+  if(!task) return;
+  const reason=prompt('What is different in the field from this task’s assumption?');
+  if(reason===null || !reason.trim()) return;
+  if(!Array.isArray(task.mismatchReports)) task.mismatchReports=[];
+  task.mismatchReports.push({reason:reason.trim(),reportedAt:new Date().toISOString()});
+  save(); renderTasksList();
+  if(task.cycleId && confirm('Mismatch recorded. Correct the cycle calendar to the crop stage you observe now?')) correctCycleObservedStage(task.cycleId);
+  else toast('Field mismatch recorded on this task');
 }
 
 // ================================================================
@@ -7163,11 +7292,13 @@ function renderTasksList() {
   else if(taskFilter==='overdue') tasks = tasks.filter(t=>t.status==='pending'&&t.dueDate&&new Date(t.dueDate+'T00:00:00')<today);
   else if(taskFilter==='today') tasks = tasks.filter(t=>t.dueDate===localDateStr(today));
 
-  // Sort: overdue first, then by date
+  // Keep the operational schedule chronological; status only breaks same-day ties.
   tasks.sort((a,b)=>{
+    const byDate=(a.dueDate||'9999').localeCompare(b.dueDate||'9999');
+    if(byDate) return byDate;
     if(a.status==='done'&&b.status!=='done') return 1;
     if(b.status==='done'&&a.status!=='done') return -1;
-    return (a.dueDate||'9999').localeCompare(b.dueDate||'9999');
+    return 0;
   });
 
   if(!tasks.length) {
@@ -7175,13 +7306,14 @@ function renderTasksList() {
     return;
   }
 
-  // Group by stage
+  // Group by due date so generated crop-cycle work stays in calendar order.
   const groups={};
-  tasks.forEach(t=>{ const g=t.stage||'General'; if(!groups[g]) groups[g]=[]; groups[g].push(t); });
+  tasks.forEach(t=>{ const g=t.dueDate||'No date'; if(!groups[g]) groups[g]=[]; groups[g].push(t); });
 
   let html='';
-  Object.entries(groups).forEach(([stage, stasks])=>{
-    html+=`<div style="font-size:10px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;padding:8px 0 4px">${stage}</div>`;
+  Object.entries(groups).forEach(([day, stasks])=>{
+    const dateLabel=day==='No date'?'No date':new Date(day+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short',year:'numeric'});
+    html+=`<div style="font-size:10px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;padding:8px 0 4px">${esc(dateLabel)}</div>`;
     stasks.forEach(t=>{
       const due = t.dueDate?new Date(t.dueDate+'T00:00:00'):null;
       const daysLeft = due?Math.round((due-today)/(86400000)):null;
@@ -7189,6 +7321,8 @@ function renderTasksList() {
       const isDueToday = daysLeft===0&&t.status==='pending';
       const computed = computeTaskCost(t);
       const catStyle = TASK_CAT_BADGE[t.cat]||'background:var(--g1);color:var(--g7)';
+      const taskSources=FARM_KB.getSources(t.sourceIds||[]);
+      const taskSourceHtml=taskSources.length?`<div style="font-size:10px;color:var(--g4);margin-top:6px">Evidence: ${taskSources.map(src=>src.url?`<a href="${esc(src.url)}" target="_blank" rel="noopener" style="color:var(--bl)">${esc(src.title||src.source_id||'Source')}</a>`:esc(src.title||src.source_id||'Source')).join(' · ')}</div>`:'';
       let dueBadge='';
       if(t.status==='pending'&&daysLeft!==null) {
         if(isOverdue) dueBadge=`<span style="color:var(--rd);font-size:10px;font-weight:700">⚠ ${Math.abs(daysLeft)}d overdue</span>`;
@@ -7205,6 +7339,7 @@ function renderTasksList() {
             <div style="font-size:13px;font-weight:${t.status==='done'?'400':'600'};text-decoration:${t.status==='done'?'line-through':'none'};color:${t.status==='done'?'var(--g4)':'var(--g7)'}">${esc(t.title)}</div>
             <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;align-items:center">
               <span style="font-size:10px;padding:1px 6px;border-radius:8px;${catStyle}">${t.cat}</span>
+              ${t.stage?`<span style="font-size:10px;background:var(--g1);color:var(--g6);padding:1px 6px;border-radius:8px">${esc(t.stage)}</span>`:''}
               ${assignBadge}
               ${dueBadge}
               ${computed>0?`<span style="font-size:10px;color:var(--gm);font-weight:600">${fmtRs(computed)}</span>`:''}
@@ -7216,7 +7351,17 @@ function renderTasksList() {
             <button onclick="deleteTask('${t.id}')" style="background:none;border:none;cursor:pointer;font-size:13px;color:var(--g4);padding:0 2px">✕</button>
           </div>
         </div>
-        ${t.note?`<div style="font-size:11px;color:var(--g4);margin-top:4px;padding-left:30px">${esc(t.note)}</div>`:''}
+        ${(t.action||t.note||t.check||t.avoid||t.smallWin||t.trigger||taskSourceHtml||(t.mismatchReports||[]).length)?`<div style="margin:7px 0 0 30px;padding:8px 9px;background:#fbfcfa;border:1px solid var(--g2);border-radius:8px;font-size:11px;line-height:1.45">
+          ${t.action?`<div><b>Do:</b> ${esc(t.action)}</div>`:''}
+          ${t.check?`<div style="margin-top:4px"><b>Check:</b> ${esc(t.check)}</div>`:''}
+          ${t.trigger?`<div style="margin-top:4px"><b>When:</b> ${esc(t.trigger)}</div>`:''}
+          ${t.avoid?`<div style="margin-top:4px;color:#8b3f31"><b>Avoid:</b> ${esc(t.avoid)}</div>`:''}
+          ${t.smallWin?`<div style="margin-top:4px;color:#2d6a45"><b>Small practice, real payoff:</b> ${esc(t.smallWin)}</div>`:''}
+          ${t.note?`<div style="margin-top:4px;color:var(--g5)">${esc(t.note)}</div>`:''}
+          ${(t.mismatchReports||[]).length?`<div style="margin-top:5px;padding:6px;background:#fff8e8;border-radius:6px;color:#805b13"><b>Farmer correction recorded:</b> ${(t.mismatchReports||[]).map(item=>esc(item.reason||'Field differs from plan')).join(' · ')}</div>`:''}
+          ${taskSourceHtml}
+        </div>`:''}
+        ${t.cycleId?`<button onclick="reportTaskMismatch('${t.id}')" style="margin:6px 0 0 30px;background:#fff8e8;color:#805b13;border:1px solid #ead9a5;border-radius:6px;padding:4px 8px;font-size:10px;font-weight:600;cursor:pointer;font-family:var(--fn)">Report field mismatch</button>`:''}
       </div>`;
     });
   });
@@ -7243,9 +7388,11 @@ function shareTasksWhatsApp() {
   else if(taskFilter==='today') tasks = tasks.filter(t=>t.dueDate===localDateStr(today));
 
   tasks.sort((a,b)=>{
+    const byDate=(a.dueDate||'9999').localeCompare(b.dueDate||'9999');
+    if(byDate) return byDate;
     if(a.status==='done'&&b.status!=='done') return 1;
     if(b.status==='done'&&a.status!=='done') return -1;
-    return (a.dueDate||'9999').localeCompare(b.dueDate||'9999');
+    return 0;
   });
 
   if(!tasks.length){ toast('⚠️ No tasks to share'); return; }
@@ -7259,13 +7406,14 @@ function shareTasksWhatsApp() {
   msg += `\uD83D\uDCC5 ${dateStr}\n`;
   msg += `\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n`;
 
-  // Group by stage
-  const groups={};
-  tasks.forEach(t=>{ const g=t.stage||'General'; if(!groups[g]) groups[g]=[]; groups[g].push(t); });
-
-  Object.entries(groups).forEach(([stage, stasks])=>{
-    msg += `\n*${stage}*\n`;
-    stasks.forEach(t=>{
+  let previousDay='';
+  tasks.forEach(t=>{
+      const day=t.dueDate||'No date';
+      if(day!==previousDay){
+        const dateLabel=day==='No date'?'No date':new Date(day+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short',year:'numeric'});
+        msg+=`\n*${dateLabel}*\n`;
+        previousDay=day;
+      }
       const statusIcon = t.status==='done'?'\u2705':t.status==='skipped'?'\u23ED\uFE0F':'\u2B1C';
       const due = t.dueDate?new Date(t.dueDate+'T00:00:00'):null;
       const daysLeft = due?Math.round((due-today)/86400000):null;
@@ -7278,11 +7426,10 @@ function shareTasksWhatsApp() {
       const cost = computeTaskCost(t);
       const costTag = cost>0?` \u00B7 ${afmCurrencyLabel()} ${cost.toLocaleString()}`:'';
       const fields = (t.fields||[]).join(', ');
-      msg += `${statusIcon} ${t.title}${dueTag}${costTag}`;
+      msg += `${statusIcon} [${t.stage||'General'}] ${t.title}${dueTag}${costTag}`;
       if(fields) msg += `\n   \uD83D\uDCCD ${fields}`;
       if(t.note) msg += `\n   \uD83D\uDCAC ${t.note}`;
       msg += '\n';
-    });
   });
 
   const pending = tasks.filter(t=>t.status==='pending').length;
@@ -9567,15 +9714,10 @@ function afmInstallCropDefaults() {
   catalog.forEach(c => {
     const schedule = FARM_KB.scheduleFor(c.knowledgeId);
     const local = !!(schedule && schedule.locallyApplicable);
+    const operationRecord = FARM_KB.operationTemplate(c.knowledgeId);
+    CROP_STAGE_TASKS[c.name] = FARM_OPERATIONS.cycleTemplates(operationRecord, schedule);
     if (local) {
       const tasks = schedule.tasks || [];
-      CROP_STAGE_TASKS[c.name] = tasks.map(t => ({
-        daysFromSow:Number(t.from) || 0,
-        stage:t.stage || (schedule.stages || []).find(s => Number(t.from) >= Number(s.from) && Number(t.from) <= Number(s.to))?.label || 'Field work',
-        title:t.title || t.detail || 'Review planned field operation',
-        cat:t.kind === 'fertilizer' ? 'Fertilizer' : t.kind === 'irrigation' ? 'Irrigation' : t.kind === 'harvest' ? 'Harvest' : 'Other',
-        assignTo:'Both', sourceStatus:'reference_only'
-      }));
       FERT_DEFAULTS[c.name] = tasks.filter(t => t.kind === 'fertilizer').map(t => ({stage:`Day ${t.from}${t.to !== t.from ? `–${t.to}` : ''}`,fert:t.title,qty:'Confirm from current soil test and local guidance',price:0}));
       IRR_DEFAULTS[c.name] = tasks.filter(t => t.kind === 'irrigation').map(t => ({day:Number(t.from) || 0,action:t.title}));
     }

@@ -56,7 +56,8 @@ const FARM_PLAN = (() => {
   function statsLine() {
     const crops=Object.keys(FARM_KB.CROPS), local=crops.map(n=>FARM_KB.scheduleFor(n)).filter(x=>x&&x.locallyApplicable);
     const tasks=local.reduce((n,x)=>n+(x.tasks||[]).length,0), wins=local.reduce((n,x)=>n+Object.values(x.sowing||{}).reduce((m,a)=>m+a.length,0),0);
-    return `<div class="hf-owe" style="background:var(--gp);border-color:var(--gl);color:var(--gm)">📚 In-house knowledge: <b>${crops.length} crops</b> · ${local.length} region-matched calendar references · ${tasks} reference tasks · ${wins} reference sowing windows for ${ESC(FARM_KB.regionContext().label)}. Guides and evidence retain their own region limits.</div>`;
+    const fieldGuides=(FARM_KB.DATA.fieldGuides||[]).length;
+    return `<div class="hf-owe" style="background:var(--gp);border-color:var(--gl);color:var(--gm)">📚 In-house knowledge: <b>${crops.length} crops</b> · ${fieldGuides} detailed stage and enterprise guides · ${local.length} region-matched calendar references · ${tasks} reference tasks · ${wins} reference sowing windows for ${ESC(FARM_KB.regionContext().label)}. Guides and evidence retain their own region limits.</div>`;
   }
 
   // ------------------------------------------------------------ MY FARM
@@ -164,7 +165,7 @@ const FARM_PLAN = (() => {
     const kb = FARM_KB.CROPS[_planCrop];
     if(!_planDate) _planDate = nextOpenDate(_planCrop);
     const pl = build(_planCrop, _planDate, {acres: _planAcres});
-    const label = kb.anchor === 'transplant' ? 'Transplant date' : 'Sowing date';
+    const label = FARM_KB.cycleAnchor(kb.id).label;
     let html = `<div class="hf-split"><div class="frow"><div class="fg"><label class="fl">Crop</label><select class="fsel" onchange="FARM_PLAN.setPlan('crop',this.value)">${names.map(n => `<option ${n === _planCrop ? 'selected' : ''}>${ESC(n)}</option>`).join('')}</select></div>
         <div class="fg"><label class="fl">${label}</label><input class="fi" type="date" value="${_planDate}" onchange="FARM_PLAN.setPlan('date',this.value)"></div></div>
         <div class="frow"><div class="fg"><label class="fl">Acres</label><input class="fi" type="number" min="0.25" step="0.25" value="${_planAcres}" onchange="FARM_PLAN.setPlan('acres',this.value)"></div>
@@ -192,6 +193,20 @@ const FARM_PLAN = (() => {
     if(kb.variety) html += `<div class="hf-owe">Varieties: ${ESC(kb.variety)}${kb.spacing ? '<br>Spacing: ' + ESC(kb.spacing) : ''}${kb.yield ? '<br>Yield: ' + ESC(kb.yield) : ''}</div>`;
     // timeline
     if(pl.stages.length) html += '<div class="hf-sect">Growth stages</div><table class="hf-tbl">' + pl.stages.map(s => `<tr><td>${ESC(s.label)}</td><td>${short(s.dateFrom)} to ${short(s.dateTo)}</td><td style="color:var(--g4)">day ${s.from}-${s.to}</td></tr>`).join('') + '</table>';
+    const fieldGuide=FARM_KB.fieldGuide(kb.id);
+    if(fieldGuide?.stages?.length) {
+      const cycleAnchor=FARM_KB.cycleAnchor(kb.id);
+      html+=`<div class="hf-sect">Farmer field guide · ${fieldGuide.stages.length} crop stages with action checks</div><div class="hf-calc"><b>Calendar anchor:</b> ${ESC(cycleAnchor.label)}. ${ESC(fieldGuide.region_note||'Use locally checked crop-stage cues.')} The dates below are planning prompts from your selected start date. Move the cycle to the observed stage if the crop runs early or late.</div>`;
+      fieldGuide.stages.forEach((stage,index)=>{
+        html+=`<details class="hf-card" ${index===0?'open':''}><summary style="cursor:pointer;font-weight:700;color:var(--gd)">${ESC(stage.name||stage.id)} · ${stage.tasks?.length||0} actions</summary>
+          <div class="sub" style="margin-top:7px"><b>Trigger:</b> ${ESC(stage.trigger||'Confirm the actual crop stage')}<br><b>Objective:</b> ${ESC(stage.objective||'Protect crop establishment and prevent avoidable loss.')}</div>
+          ${(stage.tasks||[]).map(task=>{const day=(Number(task.day)||0)+cycleAnchor.dayOffset;return `<div style="padding:7px 0;border-top:1px solid var(--g1)"><b>${ESC(short(addDays(_planDate,day)))} · ${ESC(task.title||'Field check')}</b><div class="sub"><b>Do:</b> ${ESC(task.action||'')}<br><b>Check:</b> ${ESC(task.check||'Record the field result.')}</div></div>`;}).join('')}
+          ${stage.avoid?`<div class="hf-owe" style="border-left:3px solid #c46b59"><b>Avoid:</b> ${ESC(stage.avoid)}</div>`:''}
+          ${stage.small_win?`<div class="hf-calc" style="border-left:3px solid #5b9870"><b>Small practice that prevents a bigger loss:</b> ${ESC(stage.small_win)}</div>`:''}</details>`;
+      });
+      const sources=FARM_KB.getSources(fieldGuide.sources||[]);
+      if(sources.length) html+=`<div class="hf-calc"><b>Guide sources:</b> ${sources.map(source=>source.url?`<a href="${ESC(source.url)}" target="_blank" rel="noopener">${ESC(source.title||source.source_id)}</a>`:ESC(source.title||source.source_id)).join(' · ')}</div>`;
+    }
     if(pl.harvest) html += `<div class="hf-card" style="border-left-color:#f9a825;margin-top:8px"><h4>🧺 Expected harvest ${short(pl.harvest.dateFrom)} to ${short(pl.harvest.dateTo)}</h4><div class="sub">${pl.harvest.cues.map(ESC).join('<br>')}${pl.harvest.rules.length ? '<br>' + pl.harvest.rules.map(ESC).join('<br>') : ''}</div></div>`;
     html += '<div class="hf-sect">Dated task schedule</div>' + (pl.tasks.length ? pl.tasks.map(t => taskCard(t)).join('') : `<div class="hf-owe">${pl.locallyApplicable?'The cited template has no timed tasks for this crop.':'No locally validated dated tasks are available for this crop.'} Review the sourced Crop Guide and use your observed field stage.</div>`);
     if(pl.pests.length) html += '<div class="hf-sect">Pests and diseases to watch</div>' + pl.pests.map(p => `<div class="hf-card" style="border-left-color:#f9a825"><h4>🐛 ${ESC(p.name)}</h4><div class="sub">When: ${ESC(p.when)}<br>Look for: ${ESC(p.signs)}<br>Action: ${ESC(p.action)}<br><span style="opacity:.6">Source: ${ESC(p.src)}</span></div></div>`).join('');
@@ -204,7 +219,7 @@ const FARM_PLAN = (() => {
     const kb = FARM_KB.CROPS[_planCrop];
     document.getElementById('generic-modal-title').textContent = 'Create cycle from plan';
     document.getElementById('generic-modal-body').innerHTML = `
-      <div class="hf-calc">${kb.emoji} ${ESC(_planCrop)}, ${kb.anchor === 'transplant' ? 'transplant' : 'sowing'} ${short(_planDate)}. The legacy calendar dates will be shown as review references; set an actual harvest date separately when you know it.</div>
+      <div class="hf-calc">${kb.emoji} ${ESC(_planCrop)}, ${ESC(FARM_KB.cycleAnchor(kb.id).label.toLowerCase())} ${short(_planDate)}. The legacy calendar dates will be shown as review references; set an actual harvest date separately when you know it.</div>
       <label class="fl">Fields</label><div class="hf-chips" id="fp-fields">${fields.map(f => `<button type="button" class="hf-chip" data-f="${ESC(f.name)}" onclick="this.classList.toggle('on')">${ESC(f.name)}</button>`).join('')}</div>
       <button class="btn-p mt8" onclick="FARM_PLAN.saveCycle()">Create cycle</button><button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
     document.getElementById('generic-modal').classList.remove('hidden');
@@ -214,7 +229,8 @@ const FARM_PLAN = (() => {
     if(!picked.length) { toast('Tap at least one field'); return; }
     const pl = build(_planCrop, _planDate, {acres: _planAcres});
     const crop = (S.crops || []).find(c => FARM_KB.canonical(c.name) === pl.name);
-    S.cycles.push({id: uid(), crop: crop ? crop.name : pl.name, emoji: pl.kb.emoji, fields: picked, start: _planDate, harvest: '', targetYield: 0, totalCost: 0, ownerProfit: 0, status: 'planned', ownerPct: 50, partnerPct: 50});
+    const cycleCrop=crop?crop.name:pl.name;
+    S.cycles.push({id: uid(), crop:cycleCrop, emoji:pl.kb.emoji, fields:picked, start:_planDate, startAnchor:FARM_KB.cycleAnchor(cycleCrop).key, harvest:'', targetYield:0, totalCost:0, ownerProfit:0, status:'planned', ownerPct:50, partnerPct:50});
     save(); closeGenericModal(); _tab = 'farm'; renderCropCalendar();
     toast('Cycle created. Reference windows appear in My Farm for review.');
   }

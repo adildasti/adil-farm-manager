@@ -1,5 +1,7 @@
 const { JSDOM, VirtualConsole } = require('jsdom');
 const { IDBFactory } = require('fake-indexeddb');
+const knowledgeDatabase = require('../../knowledge/crop-intelligence-database/villicus-crop-knowledge.json');
+const operationLibrary = require('../../knowledge/crop-intelligence-database/crop-operation-library.json');
 const errors = [], toasts = [];
 const vc = new VirtualConsole(); vc.on('jsdomError', e => errors.push(String(e.message).split('\n')[0]));
 JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || '', 'index.html'), { runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true, virtualConsole: vc,
@@ -7,8 +9,10 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
     { const m = new Map(); Object.defineProperty(w, 'localStorage', { value: { getItem: k => m.has(k) ? m.get(k) : null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k), key: i => [...m.keys()][i], get length() { return m.size; } } }); }
     w.fetch = () => Promise.reject(new Error('offline')); w.HTMLCanvasElement.prototype.getContext = () => null; w.scrollTo = () => {}; w.confirm = () => true; w.alert = () => {};
-  } }).then(dom => setTimeout(async () => {
-  const w = dom.window, ev = c => w.eval(c), res = [], d = w.document;
+    w.addEventListener('error', e => errors.push('window error: ' + (e.message || String(e.error || 'unknown error'))));
+  } }).then(dom => {
+  const w = dom.window, ev = c => w.eval(c), res = [], d = w.document, startedAt = Date.now();
+  const runAdvisorChecks = async () => {
   const check = (n, ok, x) => res.push((ok ? 'PASS ' : 'FAIL ') + n + (x !== undefined ? '  -> ' + x : ''));
   const setv = (id, v) => { const e = d.getElementById(id); if(!e) { console.log(res.join('\n')); console.log('LAST TOAST:', d.getElementById('toast') && d.getElementById('toast').textContent); throw new Error('missing #' + id); } e.value = v; };
   ev(`S.fields=[{id:'f1',name:'Bans Wala',acres:5},{id:'f2',name:'Kikar',acres:4}]; S.partners=[{id:'pa',name:'Ali',share:50},{id:'pb',name:'Bilal',share:50}]; S.activities=[]; S.crops=S.crops||[]; afmEnsureCropRecord('Cotton');`);
@@ -82,8 +86,11 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
 
   const wheatQuote=JSON.parse(ev(`JSON.stringify(MARKET_INTEL.getKnowledgeQuote(CROP_SEASON_DATA.Wheat.outputPriceKey))`));
   check('planner-facing Market Prices adapter exposes the current wheat quote', wheatQuote.status==='current'&&wheatQuote.price===4100&&ev(`MARKET_INTEL.listPriceItems('commodity').some(x=>x.id==='wheat')`));
-  ev(`MARKET_INTEL.openAddItem('commodity')`); setv('pbn-name','Wheat straw'); setv('pbn-kind','commodity'); setv('pbn-unit','per maund'); ev(`MARKET_INTEL.saveItem()`); setv('pb-price','800'); setv('pb-date',dayAgo(0)); ev(`MARKET_INTEL.savePrice()`);
-  const strawId=ev(`MARKET_INTEL.listPriceItems('commodity').find(x=>x.label==='Wheat straw').id`);
+  ev(`MARKET_INTEL.openKnowledgePrice('output.wheat.straw')`); setv('pb-price','800'); setv('pb-date',dayAgo(0)); ev(`MARKET_INTEL.savePrice()`);
+  const strawId=ev(`MARKET_INTEL.getKnowledgeQuote('output.wheat.straw').itemId`);
+  check('wheat straw quote is created through its stable knowledge price key', ev(`MARKET_INTEL.getKnowledgeQuote('output.wheat.straw').status==='current'&&MARKET_INTEL.getKnowledgeQuote('output.wheat.straw').price===800&&MARKET_INTEL.listPriceItems('commodity').some(x=>x.id==='${strawId}')`));
+  ev(`MARKET_INTEL.openKnowledgePrice('input.service.soil_test')`); setv('pb-price','700'); setv('pb-date',dayAgo(0)); ev(`MARKET_INTEL.savePrice()`);
+  check('soil and water testing has a Market Prices quote key', ev(`MARKET_INTEL.getKnowledgeQuote('input.service.soil_test').status==='current'&&MARKET_INTEL.getKnowledgeQuote('input.service.soil_test').price===700`));
   ev(`S.cropSeasonPlans=[]; _csp.selectedFields={f1:true}; cspChangeCrop('Wheat'); _csp.expectedYieldPerAc='20';`);
   ev(`cspAddRow(); cspLinkRowPrice(_csp.rows.length-1,'input.fertilizer.dap')`);
   check('season plan reads an exact linked DAP quote from Market Prices', ev(`_csp.rows.at(-1)._ratePerUnit===13500&&_csp.rows.at(-1)._priceStatus==='current'&&_csp.rows.at(-1)._priceSnapshot.price===13500`));
@@ -113,8 +120,8 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   ev(`document.querySelector('.adv-crop-scope[value="${wheatId}"]').checked=true; document.querySelector('.adv-guide-field[value="soil-loam"]').checked=true; document.querySelector('.adv-guide-field[value="soil-clay"]').checked=true; FARM_ADVISOR.applyGuideScope()`);
   const guideText=d.getElementById('engine-page-content').textContent;
   check('multi-crop guide renders only the two selected crop cards', ev(`JSON.stringify([...document.querySelectorAll('.adv-crop-guide')].map(x=>x.dataset.guideCrop).sort())`)===JSON.stringify([riceId,wheatId].sort()));
-  check('multi-field soil guidance separates good loam and saline clay profiles', /Loam test block/.test(guideText)&&/Saline clay test block/.test(guideText)&&/loamy/.test(guideText)&&/salinity/.test(guideText));
-  w.fetch=()=>Promise.resolve({ok:true,json:()=>Promise.resolve({source_documents:[
+  check('multi-field soil guidance separates good loam and saline clay profiles', /Loam test block/.test(guideText)&&/Saline clay test block/.test(guideText)&&/loamy/.test(guideText)&&/salinity/i.test(guideText),guideText.slice(-1300));
+  w.fetch=()=>Promise.resolve({ok:true,json:()=>Promise.resolve({dataset:{version:knowledgeDatabase.dataset.version},source_documents:[
     {source_id:'pk-wheat',title:'Wheat guidance Pakistan',summary:'Wheat source',content_text:'wheat Pakistan',geography:'Pakistan',related_crops:['wheat']},
     {source_id:'in-wheat',title:'Wheat guidance India',summary:'Wheat source',content_text:'wheat India',geography:'India',related_crops:['wheat']},
     {source_id:'other-crop',title:'Rice guidance Pakistan',summary:'Wheat source',content_text:'wheat Pakistan',geography:'Pakistan',related_crops:['rice']},
@@ -159,6 +166,10 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   ev(`FARM_ADVISOR.showTab('guide'); FARM_ADVISOR.guide('Chilli')`);
   const gt = d.getElementById('engine-page-content').textContent;
   check('Chilli guide shows scoped crop evidence and local-validation limits', /Chilli pepper/i.test(gt)&&/reference|region|source/i.test(gt));
+  check('Chilli guide shows staged work, do-not-do cautions and overlooked practices', /Field-side crop cycle/.test(gt)&&/Do not:/.test(gt)&&/Often-overlooked small practice/.test(gt)&&/Common misunderstandings/.test(gt));
+  ev(`FARM_ADVISOR.guide('domain:goat-farming')`);
+  const goatGuide=d.getElementById('engine-page-content').textContent;
+  check('Goat guide covers enterprise stages, practical cautions, red flags and economics', /Enterprise work from setup through sale/.test(goatGuide)&&/Avoid:/.test(goatGuide)&&/Stop and get local expert help/.test(goatGuide)&&/Enterprise economics/.test(goatGuide));
   ev(`FARM_ADVISOR.guide('Cauliflower')`);
   check('Cauliflower guide renders without turning legacy fertilizer claims into unqualified advice', /Cauliflower/.test(d.getElementById('engine-page-content').textContent)&&/reference|soil|review/i.test(d.getElementById('engine-page-content').textContent));
   ev(`FARM_ADVISOR.guide('Bitter Gourd')`);
@@ -179,6 +190,8 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   ev(`FARM_PLAN.openPlan('Mung Bean')`);
   ev(`FARM_PLAN.setPlan('date','2027-04-19')`); ev(`FARM_PLAN.setPlan('acres','10')`);
   cal = d.getElementById('cal-body').textContent;
+  check('Plan a Crop previews Mung stage actions, cautions and overlooked practices', /Farmer field guide/.test(cal)&&/Before sowing/.test(cal)&&/Avoid:/.test(cal)&&/Small practice that prevents a bigger loss/.test(cal));
+  check('crop-cycle date anchors distinguish transplant, nursery sowing and orchard management', ev(`FARM_KB.cycleAnchor('Rice').key==='transplant'&&FARM_KB.cycleAnchor('Onion').key==='nursery_sowing'&&FARM_KB.cycleAnchor('Onion').dayOffset===50&&FARM_KB.cycleAnchor('Mango').key==='orchard_season'`));
   check('mung plan shows the source-bound sowing window and its regional-reference caveat', /sowing window/i.test(cal)&&/regional reference|local review/i.test(cal), cal.slice(300, 700));
   check('mung plan displays only schedule entries supported by the available calendar template', /Reference calendar|Reference-only|reference/i.test(cal));
   ev(`FARM_PLAN.setPlan('date','2027-06-01')`);
@@ -219,7 +232,44 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   ev(`FARM_PLAN.setPlan('crop','Wheat'); FARM_PLAN.setPlan('date','2026-11-25'); FARM_PLAN.tab('plan')`);
   check('wheat plan for 25 Nov lists the crop-specific varieties from its current reference record', /variet|Wheat|reference/i.test(d.getElementById('cal-body').textContent));
 
+  // ===== Stage-triggered field moments, richer soil axes, and data-only updates =====
+  const soilProfiles=JSON.parse(ev(`JSON.stringify([FARM_KB.soilProfile({soil:'sandy loam'}),FARM_KB.soilProfile({soil:'saline clay',salinityClass:'concern_ungraded',sodicityClass:'suspected'})])`));
+  check('texture, salinity and sodicity resolve independently for advisory retrieval',soilProfiles[0].texture==='sandy_loam'&&soilProfiles[0].textureGroup==='sandy'&&soilProfiles[1].texture==='clay'&&soilProfiles[1].salinityClass==='concern_ungraded'&&soilProfiles[1].sodicityClass==='suspected');
+  const momentScope=JSON.parse(ev(`JSON.stringify({local:FARM_KB.matchFieldMoments({cropId:'wheat',stageId:'pre-sow',soil:FARM_KB.soilProfile({soil:'clay loam',salinityClass:'concern_ungraded'}),region:{id:'PK-PB-SP'}}).map(x=>x.id),foreign:FARM_KB.matchFieldMoments({cropId:'wheat',stageId:'pre-sow',soil:FARM_KB.soilProfile({soil:'loam'}),region:{id:'PK-PB-SP'}}).filter(x=>x.id==='wheat-bihar-study-window').length})`));
+  check('soil-specific reminders match, while Bihar numeric result stays out of South Punjab operational prompts',momentScope.local.includes('wheat-saline-diagnosis')&&momentScope.local.includes('wheat-clay-workability')&&momentScope.foreign===0);
+  ev(`openFieldModal();`);
+  const fieldModal=d.getElementById('generic-modal-body').textContent;
+  check('field master data offers sandy/clay loams plus separate salinity and sodicity classes',/Sandy loam/.test(fieldModal)&&/Clay loam/.test(fieldModal)&&/Slight salinity/.test(fieldModal)&&/Sodicity/.test(fieldModal));
+  const today=ev('todayStr()');
+  ev(`S.fields=[{id:'moment-field',name:'Wheat clay block',acres:2,soil:'clay_loam',salinityClass:'concern_ungraded'}];S.cycles=[{id:'moment-wheat',cropId:'wheat',crop:'Wheat',fields:['Wheat clay block'],fieldIds:['moment-field'],start:'${today}',status:'active'}];S.fieldObservations=[];FARM_ADVISOR.guide('Wheat');showPage('engine');FARM_ADVISOR.showTab('today')`);
+  check('Today surfaces the wheat sowing strip check for its active stage and field',/field-moment-card/.test(d.getElementById('engine-page-content').innerHTML)&&/Before the full pass/.test(d.getElementById('engine-page-content').textContent),d.getElementById('engine-page-content').textContent.slice(0,1200));
+  w.__testOriginalMatchFieldMoments=ev('FARM_KB.matchFieldMoments');
+  ev(`FARM_KB.matchFieldMoments=()=>[FARM_KB.DATA.fieldMoments.find(m=>m.id==='wheat-residue-method-cost-check')];FARM_ADVISOR.showTab('today')`);
+  const sourcedCaseCard=d.querySelector('.field-moment-card')?.textContent||'';
+  check('source-reviewed farmer case is labeled accurately and keeps its yield/cost limit visible',/Farmer case: source reviewed/.test(sourcedCaseCard)&&/no independent yield or machinery-cost comparison/i.test(sourcedCaseCard),sourcedCaseCard.slice(-500));
+  ev(`FARM_KB.matchFieldMoments=window.__testOriginalMatchFieldMoments;delete window.__testOriginalMatchFieldMoments;FARM_ADVISOR.showTab('today')`);
+  ev(`FARM_ADVISOR.respondToFieldMoment('wheat-sowing-test-row','moment-wheat','moment-field','checked')`);
+  check('farmer can record a field check locally and the same card stops repeating that day',ev(`S.fieldObservations.some(x=>x.momentId==='wheat-sowing-test-row'&&x.action==='checked')`)&&!/Before the full pass/.test(d.getElementById('engine-page-content').textContent));
+
+  const beforeUpdate=JSON.parse(ev(`JSON.stringify({version:FARM_KB.DATA.dataset.version,cycleCount:S.cycles.length,fieldCount:S.fields.length})`));
+  const newerDatabase=JSON.parse(JSON.stringify(knowledgeDatabase));newerDatabase.dataset.version='0.9.0';
+  w.fetch=url=>Promise.resolve({ok:true,json:()=>Promise.resolve(String(url).includes('crop-operation-library.json')?operationLibrary:newerDatabase)});
+  const updateResult=await w.FARM_KB.refreshLatest();
+  check('compatible knowledge database can update crop intelligence without changing app code or farm records',updateResult.updated&&updateResult.version==='0.9.0'&&ev(`FARM_KB.DATA.dataset.version==='0.9.0'&&S.cycles.length===${beforeUpdate.cycleCount}&&S.fields.length===${beforeUpdate.fieldCount}`));
+  const refreshedSources=await w.FARM_KB.searchKnowledge('wheat',5,{cropIds:['wheat'],regionId:'PK-PB-SP'});
+  check('full-text search switches to the newly cached knowledge version',refreshedSources.some(x=>String(x.title).toLowerCase().includes('wheat')));
+
   console.log(res.join('\n'));
   console.log('\nJS errors:', errors.length ? errors.slice(0, 5) : 'none');
   process.exit(res.some(r => r.startsWith('FAIL')) || errors.length ? 1 : 0);
-}, 2500));
+  };
+  const waitForAdvisor = () => {
+    if (ev("typeof FARM_ADVISOR === 'object' && typeof CROP_SEASON_DATA === 'object'")) { runAdvisorChecks().catch(error => { console.error(error); process.exit(1); }); return; }
+    if (Date.now() - startedAt >= 15000) {
+      console.log('startup/runtime errors:', errors);
+      throw new Error('Farm advisor did not finish loading before the e2e harness started.');
+    }
+    setTimeout(waitForAdvisor, 100);
+  };
+  waitForAdvisor();
+});

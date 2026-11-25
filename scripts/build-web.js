@@ -16,6 +16,7 @@ const entries = [
   'price-book.js',
   'farm-knowledge-data.js',
   'farm-knowledge.js',
+  'farm-operations.js',
   'farm-advisor.js',
   'crop-calendar.js',
   'crop-tracker.js',
@@ -27,6 +28,7 @@ const entries = [
   'sw.js',
   'manifest.json',
   'knowledge/crop-intelligence-database/villicus-crop-knowledge.json',
+  'knowledge/crop-intelligence-database/crop-operation-library.json',
   'geomeasure.html',
   'geomeasure-manifest.json',
   'icons',
@@ -58,7 +60,7 @@ for (const entry of entries) {
 // Top-level names are not mangled, so inline onclick="..." handlers keep working; function names are kept.
 // sw.js and the already-minified vendor/ libraries are left untouched. Skip with: node scripts/build-web.js --no-minify
 const minifyTargets = [
-  'app.js', 'khata.js', 'harvest-flow.js', 'engine.js', 'price-book.js', 'farm-knowledge-data.js', 'farm-knowledge.js', 'farm-advisor.js',
+  'app.js', 'khata.js', 'harvest-flow.js', 'engine.js', 'price-book.js', 'farm-knowledge-data.js', 'farm-knowledge.js', 'farm-operations.js', 'farm-advisor.js',
   'crop-tracker.js', 'plans-v2.js', 'settings.js', 'cloud-sync.js', 'lazy-libs.js', 'a11y.js'
 ];
 
