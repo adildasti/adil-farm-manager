@@ -1,0 +1,567 @@
+/* Villicus Farm Knowledge adapter.
+   Runtime data is generated from knowledge/crop-intelligence-database/villicus-crop-knowledge.json.
+   This is the one crop/enterprise catalog used by the advisor, calendar, tracker and planners. */
+(function (global) {
+  'use strict';
+  const DATA_CACHE_KEY = 'villicus_knowledge_cache_v1';
+  const DATA_UPDATE_URL = 'https://raw.githubusercontent.com/adildasti/adil-farm-manager/main/knowledge/crop-intelligence-database/villicus-crop-knowledge.json';
+  const OPERATION_UPDATE_URL = 'https://raw.githubusercontent.com/adildasti/adil-farm-manager/main/knowledge/crop-intelligence-database/crop-operation-library.json';
+  const updateState = {origin:'packaged',lastChecked:'',lastUpdated:'',error:'',cacheSaved:false};
+
+  function createKnowledgeApi(DATA) {
+  if (!DATA || !Array.isArray(DATA.crops)) throw new Error('Villicus knowledge data is missing. Run npm run build.');
+
+  const DISPLAY_NAMES = { mungbean: 'Mung Bean', eggplant: 'Brinjal', muskmelon: 'Melon' };
+  const EMOJI = {
+    wheat:'🌾', rice:'🍚', mungbean:'🫘', maize:'🌽', cotton:'🪴', canola:'🌼', mustard:'🌼', linseed:'🌱', sunflower:'🌻',
+    onion:'🧅', cabbage:'🥬', cauliflower:'🥦', carrot:'🥕', beetroot:'🫜', lettuce:'🥗', 'chilli-pepper':'🌶️', turmeric:'🟡',
+    eggplant:'🍆', cucumber:'🥒', muskmelon:'🍈', 'bitter-gourd':'🥒', pumpkin:'🎃', tomato:'🍅', mango:'🥭', citrus:'🍊',
+    garlic:'🧄', sugarcane:'🎋', chickpea:'🫘', potato:'🥔', lucerne:'🌿', blackgram:'🫘', sesame:'🌱', sorghum:'🌾',
+    'oilseed-unspecified':'🌼'
+  };
+  const CROP_BY_ID = new Map(DATA.crops.map(c => [String(c.id), c]));
+  const REGION_BY_ID = new Map((DATA.regions || []).map(r => [r.id, r]));
+  const GUIDE_BY_CROP = new Map();
+  const GUIDE_BY_DOMAIN = new Map();
+  (DATA.guides || []).forEach(g => {
+    const map = g.scope_type === 'production_domain' ? GUIDE_BY_DOMAIN : GUIDE_BY_CROP;
+    const key = g.scope_type === 'production_domain' ? g.domain_id : g.crop_id;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(g);
+  });
+  const FIELD_GUIDE_BY_CROP = new Map();
+  const FIELD_GUIDE_BY_DOMAIN = new Map();
+  (DATA.fieldGuides || []).forEach(g => {
+    const map = g.scope === 'production_domain' ? FIELD_GUIDE_BY_DOMAIN : FIELD_GUIDE_BY_CROP;
+    const key = g.scope === 'production_domain' ? g.domain_id : g.crop_id;
+    if (key) map.set(String(key), g);
+  });
+  const SOURCES = new Map();
+  (DATA.externalSources || []).forEach(s => SOURCES.set(s.id, Object.assign({kind:'web'}, s)));
+  (DATA.sourceDocuments || []).forEach(s => SOURCES.set(s.source_id, Object.assign({kind:'local'}, s)));
+  (DATA.localSources || []).forEach(s => SOURCES.set(s.source_id, Object.assign({kind:'local'}, s)));
+
+  const NORMALIZE = v => String(v == null ? '' : v).normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+  const CROP_INDEX = new Map();
+  DATA.crops.forEach(c => {
+    const name = DISPLAY_NAMES[c.id] || c.name;
+    [c.id, `crop-${c.id}`, c.name, name, ...(c.aliases || []), ...((c.calendar_template && c.calendar_template.aliases) || [])]
+      .forEach(alias => { const key = NORMALIZE(alias); if (key && !CROP_INDEX.has(key)) CROP_INDEX.set(key, c.id); });
+  });
+  [
+    ['Mung','mungbean'], ['Moong','mungbean'], ['Mung Bean','mungbean'], ['Corn','maize'], ['Makai','maize'],
+    ['Rapeseed','canola'], ['Flax','linseed'], ['AlsI','linseed'], ['Mirch','chilli-pepper'], ['Chili','chilli-pepper'],
+    ['Kharbooza','muskmelon'], ['Baingan','eggplant'], ['Karela','bitter-gourd'], ['Chukandar','beetroot']
+  ].forEach(([alias,id]) => { const key=NORMALIZE(alias); if(!CROP_INDEX.has(key)) CROP_INDEX.set(key,id); });
+
+  const CROP_DISPLAY = {};
+  const RAW_CROPS = {};
+  DATA.crops.forEach(c => {
+    const name = DISPLAY_NAMES[c.id] || c.name;
+    const tpl = c.calendar_template || {};
+    CROP_DISPLAY[c.id] = name;
+    RAW_CROPS[c.id] = c;
+    const engineStages = Array.isArray(tpl.engine_stages) ? tpl.engine_stages : [];
+    const stages = Array.isArray(tpl.stages) ? tpl.stages : [];
+    CROP_DISPLAY[c.id] = name;
+  });
+
+  const CROP_LIST = DATA.crops.map(c => {
+    const tpl = c.calendar_template || {};
+    return {
+      id: `crop-${c.id}`, knowledgeId: c.id, name: DISPLAY_NAMES[c.id] || c.name,
+      emoji: EMOJI[c.id] || '🌱', season: tpl.season || '',
+      days: tpl.duration ? Math.round(((Number(tpl.duration.min) || 0) + (Number(tpl.duration.max) || 0)) / 2) || 0 : 0,
+      scientific: c.scientific || '', type: c.type || '', aliases: c.aliases || [], coverage: c.coverage || '',
+    };
+  });
+  const CROPS = {};
+  DATA.crops.forEach(c => {
+    const name = DISPLAY_NAMES[c.id] || c.name;
+    const tpl = c.calendar_template || {};
+    CROPS[name] = {
+      id: c.id, knowledgeId: c.id, name, emoji: EMOJI[c.id] || '🌱', season: tpl.season || 'Season not classified',
+      sources: tpl.source_codes || c.sources || [], sourceIds: tpl.source_ids || c.sources || [], match: [c.name, ...(c.aliases || [])],
+      anchor: tpl.anchor || 'sowing', sowing: tpl.sowing || {}, soilNote: tpl.soil_note || '',
+      varietyTable: tpl.variety_table || [], varietyNote: tpl.variety_note || '', npk: tpl.npk || null,
+      npkDefault: tpl.npk_default || null, fertNote: tpl.fert_note || '', duration: tpl.duration || null,
+      stages: tpl.stages || [], engineStages: tpl.engine_stages || [], tasks: tpl.tasks || [],
+      irrigationProfiles: tpl.irrigation_profiles || [], harvest: tpl.harvest || {},
+      noGo: tpl.no_go || [], stopWater: tpl.stop_water || '', calendarTemplate: tpl,
+      databaseCrop: c, emojiOnly: EMOJI[c.id] || '🌱'
+    };
+  });
+
+  const SOIL = { loamy:'Good loamy soil', clay:'Clay soil', unknown:'Soil texture not tested' };
+  const MONTH_FOCUS = Object.fromEntries(Array.from({length:12}, (_,i) => [i+1, 'Review actual crop stages, field observations, locally valid guidance and current input/output prices.']));
+  const EMPTY_LOCAL_RULES = [];
+  const cropId = value => { const key=NORMALIZE(value); return CROP_INDEX.get(key) || ''; };
+  const canonical = value => { const id=cropId(value); return id ? (DISPLAY_NAMES[id] || (CROP_BY_ID.get(id) || {}).name || '') : String(value == null ? '' : value).trim(); };
+  const crop = value => { const id=cropId(value); return id ? CROP_BY_ID.get(id) || null : null; };
+  const get = value => { const key=canonical(value); return CROPS[key] ? Object.assign({}, CROPS[key]) : null; };
+  const operationTemplate = value => {
+    const id=cropId(value), record=(DATA.operationLibrary?.crops || {})[id];
+    return record ? JSON.parse(JSON.stringify(record)) : null;
+  };
+  const fieldGuide = value => {
+    const id = cropId(value);
+    return id ? FIELD_GUIDE_BY_CROP.get(id) || null : null;
+  };
+  const fieldGuideForDomain = value => FIELD_GUIDE_BY_DOMAIN.get(String(value || '')) || null;
+  function cycleAnchor(value) {
+    const id=cropId(value), record=CROP_BY_ID.get(id), guide=fieldGuide(value);
+    const templateAnchor=String(record?.calendar_template?.anchor||'').toLowerCase();
+    const key=guide?.cycle_anchor || (templateAnchor.includes('transplant')?'transplant':templateAnchor.includes('plant')?'planting':'sowing');
+    const labels={sowing:'Sowing date',nursery_sowing:'Nursery sowing date',transplant:'Transplant date',planting:'Planting date',orchard_season:'Orchard season start'};
+    return {key,label:labels[key]||'Crop cycle start date',dayOffset:Number(guide?.cycle_day_offset)||0};
+  }
+
+  function settings() { try { return global.FARM_SETTINGS ? global.FARM_SETTINGS.get() : {}; } catch (_) { return {}; } }
+  function regionContext(input) {
+    const s = input || settings();
+    const selected=String(s.knowledgeRegionId||'');
+    const selectedRecord=REGION_BY_ID.get(selected);
+    if(selectedRecord) return {id:selectedRecord.id,label:selectedRecord.name||selectedRecord.id,southPunjab:selectedRecord.id.startsWith('PK-PB-SP'),country:selectedRecord.country||'',status:selectedRecord.status||'reference_only',operationalAdvice:!!selectedRecord.operational_advice};
+    if ((s.agronomyRegion || 'south-punjab') !== 'other') return {id:'PK-PB-SP', label:'South Punjab, Pakistan', southPunjab:true, country:'Pakistan'};
+    const country = String(s.marketCountry || 'Other');
+    const area = String(s.marketRegion || s.locationName || '').toLowerCase();
+    if (country === 'Pakistan') {
+      if (/south\s*punjab|taunsa|dera ghazi khan|d\.?\s*g\.?\s*khan|multan|rajanpur|layyah|bahawalpur/.test(area)) return {id:'PK-PB-SP',label:s.marketRegion || 'South Punjab, Pakistan',southPunjab:true,country};
+      return {id:'PK',label:area || 'Pakistan',southPunjab:false,country};
+    }
+    if (country === 'India') return {id:/punjab/.test(area) ? 'IN-PB' : 'IN',label:area || country,southPunjab:false,country};
+    const codes = {'United States':'US',Canada:'CA',Australia:'AU','United Arab Emirates':'AE','United Kingdom':'GB'};
+    return {id:codes[country] || 'global',label:area || country,southPunjab:false,country};
+  }
+  function regionMatches(recordRegion, context) {
+    const selected = typeof context === 'string' ? context : (context && context.id) || regionContext().id;
+    if (!recordRegion || recordRegion === 'global') return true;
+    if (recordRegion === selected) return true;
+    let parent=REGION_BY_ID.get(selected)?.parent||'';
+    while(parent) {
+      if(parent===recordRegion) return true;
+      parent=REGION_BY_ID.get(parent)?.parent||'';
+    }
+    return false;
+  }
+  function scheduleFor(value, context) {
+    const c = crop(value), tpl = c && c.calendar_template;
+    if (!tpl) return null;
+    const ctx = context || regionContext();
+    // A calendar belongs to the selected region only when its declared region matches
+    // that region or one of its parents. South Punjab is the default, not a global gate.
+    const local = !!regionMatches(tpl.region, ctx);
+    return Object.assign({}, tpl, {locallyApplicable:local, displayOnly:!local});
+  }
+  function guidesForCrop(value) { const c=crop(value); return c ? (GUIDE_BY_CROP.get(c.id) || []).slice() : []; }
+  function guidesForDomain(value) { return (GUIDE_BY_DOMAIN.get(String(value)) || []).slice(); }
+  function chooseGuide(list, context) {
+    if (!list || !list.length) return null;
+    const ctx=context || regionContext();
+    return list.slice().sort((a,b) => Number(regionMatches(b.region,ctx))-Number(regionMatches(a.region,ctx)))[0];
+  }
+  function guideForCrop(value, context) { return chooseGuide(guidesForCrop(value),context); }
+  function guideForDomain(value, context) { return chooseGuide(guidesForDomain(value),context); }
+  function getSources(ids) { return (ids || []).map(id => SOURCES.get(id)).filter(Boolean); }
+  function getPlaybooks(context) {
+    const ctx=context || {};
+    const id=ctx.cropId || cropId(ctx.crop);
+    const domain=ctx.domainId || '';
+    return (DATA.playbooks || []).filter(p => {
+      const direct = (p.crop_ids || []).includes(id) || (p.domain_ids || []).includes(domain);
+      const generic = p.scope === 'cross_crop' || p.scope === 'all_crops' || (!(p.crop_ids || []).length && !(p.domain_ids || []).length);
+      return (direct || generic) && regionMatches(p.region, ctx.region || regionContext());
+    });
+  }
+  function getThresholds(value) {
+    const id = typeof value === 'object' ? value.cropId || cropId(value.crop) : cropId(value);
+    return (DATA.thresholds || []).filter(t => t.crop_id === id);
+  }
+  function getPractices(context) {
+    const ctx=context || {}, id=ctx.cropId || cropId(ctx.crop), profile=ctx.soil || {};
+    return (DATA.practiceCards || []).filter(p => {
+      const cropFit = p.crop === '*' || p.crop === id;
+      const regionFit = regionMatches(p.region, ctx.region || regionContext());
+      const textureSelectors=[profile.texture,profile.textureClassId,profile.textureGroup,profile.textureGroup==='loamy'?'loamy':profile.textureGroup==='clayey'?'clay':profile.textureGroup==='sandy'?'sandy':''].filter(Boolean);
+      const textureFit = !profile.texture || !(p.textures || []).length || (p.textures||[]).some(value=>textureSelectors.includes(value)) || p.textures.includes('unknown');
+      const constraints = new Set(profile.constraints || []);
+      const constraintFit = !constraints.size || !(p.constraints || []).length || p.constraints.some(x => constraints.has(x) || x === 'unknown');
+      return cropFit && regionFit && textureFit && constraintFit;
+    });
+  }
+  function getEntries(context, today) {
+    const ctx=context || {}, id=ctx.cropId || cropId(ctx.crop), date=today || (new Date()).toISOString().slice(0,10);
+    return (DATA.entries || []).filter(e => e.status === 'active' && e.valid_from && e.valid_until && e.valid_from <= date && e.valid_until >= date
+      && (!e.crop || e.crop === id) && regionMatches(e.region, ctx.region || regionContext()));
+  }
+  function getPriceKey(id) { return (DATA.priceKeys || []).find(x => x.id === id) || null; }
+  function getCalendarRules() { return (DATA.calendarRules || []).slice(); }
+  function getPriceKeys(guide) { return ((guide && guide.market_price_keys) || []).map(getPriceKey).filter(Boolean); }
+  function sourceFor(id) { return SOURCES.get(id) || null; }
+  const SOIL_TAXONOMY=DATA.soilTaxonomy||{};
+  const SOIL_TEXTURES=new Map((SOIL_TAXONOMY.texture_classes||[]).map(x=>[String(x.id),x]));
+  const SOIL_SALINITY=new Map((SOIL_TAXONOMY.salinity_classes||[]).map(x=>[String(x.id),x]));
+  const SOIL_SODICITY=new Map((SOIL_TAXONOMY.sodicity_classes||[]).map(x=>[String(x.id),x]));
+  const TEXTURE_ALIASES={loamy:'loam','good loamy':'loam',loam:'loam','silty loam':'silt_loam','sandy loam':'sandy_loam','loamy sand':'loamy_sand','sandy clay loam':'sandy_clay_loam','clay loam':'clay_loam','silty clay loam':'silty_clay_loam','sandy clay':'sandy_clay','silty clay':'silty_clay',clay:'clay',sand:'sand'};
+  function soilTextureId(raw) {
+    const value=String(raw||'').toLowerCase().replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();
+    const direct=value.replace(/\s+/g,'_');
+    if(SOIL_TEXTURES.has(direct))return direct;
+    if(TEXTURE_ALIASES[value])return TEXTURE_ALIASES[value];
+    const candidates=Object.keys(TEXTURE_ALIASES).sort((a,b)=>b.length-a.length);
+    const hit=candidates.find(name=>value.includes(name));
+    return hit?TEXTURE_ALIASES[hit]:'unknown';
+  }
+  function soilProfile(field) {
+    if (!field) return {texture:'unknown',textureGroup:'unknown',salinityClass:'unknown',sodicityClass:'unknown',constraints:['unknown'],label:'No field selected'};
+    const raw = [field.textureClassId,field.soilTextureClass,field.soilProfile,field.soilType,field.soil,field.soilTexture].filter(Boolean).join(' ').toLowerCase();
+    const texture=soilTextureId(raw);
+    const textureRecord=SOIL_TEXTURES.get(texture)||{};
+    const salRaw=String(field.salinityClass||field.soilSalinityClass||'').toLowerCase();
+    const salinityClass=SOIL_SALINITY.has(salRaw)?salRaw:(field.saline||/salin|salt/.test(raw)||/salin|salt/.test(String(field.salinityProfile||''))?'concern_ungraded':'unknown');
+    const sodicRaw=String(field.sodicityClass||field.soilSodicityClass||'').toLowerCase();
+    const sodicityClass=SOIL_SODICITY.has(sodicRaw)?sodicRaw:(field.sodicity===true?'suspected':'unknown');
+    const constraints=[];
+    if (salinityClass==='concern_ungraded'||['slight_tested','moderate_tested','strong_tested'].includes(salinityClass)) constraints.push('salinity');
+    if (['suspected','confirmed_tested'].includes(sodicityClass)) constraints.push('sodicity');
+    if (/waterlog|poor drainage/.test(raw) || field.poorDrainage === true) constraints.push('poor_drainage');
+    if (field.waterlogging === true) constraints.push('waterlogging');
+    if (field.compaction === true) constraints.push('compaction');
+    if (!constraints.length) constraints.push('unknown');
+    const salinityLabel=(SOIL_SALINITY.get(salinityClass)||{}).label;
+    const sodicityLabel=(SOIL_SODICITY.get(sodicityClass)||{}).label;
+    const labels=[textureRecord.label||'Soil texture not tested'];
+    if(salinityClass!=='unknown'&&salinityClass!=='none_reported')labels.push(salinityLabel||'Salinity concern');
+    if(['suspected','confirmed_tested'].includes(sodicityClass))labels.push(sodicityLabel||'Sodicity concern');
+    if(constraints.includes('poor_drainage'))labels.push('Poor drainage');
+    if(constraints.includes('waterlogging'))labels.push('Waterlogging');
+    return {texture,textureClassId:texture,textureGroup:textureRecord.group||'unknown',salinityClass,sodicityClass,constraints,label:labels.join(' · '),tests:field.soilTests||{}};
+  }
+  function matchFieldMoments(context) {
+    const ctx=context||{},cropId=String(ctx.cropId||cropIdFrom(ctx.crop)||''),domainId=String(ctx.domainId||'');
+    const profile=ctx.soil||{},region=ctx.region||regionContext(),stageId=String(ctx.stageId||'');
+    return (DATA.fieldMoments||[]).filter(moment=>{
+      if(moment.status==='quarantined'||moment.status==='pending_local_review')return false;
+      if(moment.scope==='production_domain'?(moment.domain_id!==domainId&&!(moment.related_domain_ids||[]).includes(domainId)):moment.crop_id!==cropId)return false;
+      if(!(moment.stage_ids||[]).includes('*')&&stageId&&!(moment.stage_ids||[]).includes(stageId))return false;
+      if(!(moment.stage_ids||[]).includes('*')&&!stageId)return false;
+      if((moment.region_ids||[]).length&&!moment.region_ids.includes('*')&&!(moment.region_ids||[]).some(id=>regionMatches(id,region)))return false;
+      if((moment.soil_texture_ids||[]).length&&!moment.soil_texture_ids.includes('*')&&!(moment.soil_texture_ids||[]).some(value=>value===profile.texture||value===profile.textureGroup))return false;
+      if((moment.salinity_class_ids||[]).length&&!moment.salinity_class_ids.includes('*')&&!(moment.salinity_class_ids||[]).includes(profile.salinityClass||'unknown'))return false;
+      if((moment.sodicity_class_ids||[]).length&&!moment.sodicity_class_ids.includes('*')&&!(moment.sodicity_class_ids||[]).includes(profile.sodicityClass||'unknown'))return false;
+      return true;
+    });
+  }
+  function cropIdFrom(value){const key=NORMALIZE(value);return CROP_INDEX.get(key)||'';}
+  function storyForMoment(id){return (DATA.farmerStories||[]).find(story=>story.id===id)||null;}
+  function isCalendarLocal(value, context) { const tpl=scheduleFor(value,context); return !!(tpl && tpl.locallyApplicable); }
+  function monthDay(dateStr) { return String(dateStr || '').slice(5,10); }
+  function inWindow(mdStr, from, to) { return from <= to ? mdStr >= from && mdStr <= to : mdStr >= from || mdStr <= to; }
+  function sowingStatus(value,dateStr,mode) {
+    const c=get(value); if(!c) return null;
+    const tpl=scheduleFor(value);
+    const windows=(tpl && tpl.locallyApplicable && tpl.sowing[mode]) || [];
+    const md=monthDay(dateStr);
+    const hit=windows.filter(w=>inWindow(md,w.from,w.to));
+    if(hit.length) return Object.assign({open:true},hit.find(w=>w.grade==='best') || hit[0]);
+    return {open:false,windows,regionUnavailable:!tpl || !tpl.locallyApplicable,modeUnavailable:!!(tpl&&tpl.locallyApplicable&&!tpl.sowing[mode]),mode};
+  }
+  function nextWindow(value,dateStr,mode) {
+    const tpl=scheduleFor(value); if(!tpl || !tpl.locallyApplicable) return null;
+    const windows=tpl.sowing[mode] || [];
+    if(!windows.length) return null;
+    const y=new Date(dateStr+'T00:00:00').getFullYear(); let best=null;
+    windows.forEach(w=>[y,y+1].forEach(yy=>{
+      const start=new Date(`${yy}-${w.from}T00:00:00`),d=Math.ceil((start-new Date(dateStr+'T00:00:00'))/86400000);
+      if(d>0&&(!best||d<best.inDays)) best={inDays:d,window:w};
+    }));
+    return best;
+  }
+  function fertilizerPlan(value,soil,variety) {
+    const c=get(value); if(!c||!c.npk) return null;
+    const tpl=scheduleFor(c.id);
+    const evidence={status:tpl?.status||'reference_only',region:tpl?.region||'global',locallyApplicable:!!tpl?.locallyApplicable,requiresLocalReview:tpl?.status!=='active',sourceIds:tpl?.source_ids||[]};
+    if(c.fixedFert) return {...evidence,fixed:c.fixedFert,note:c.fertNote};
+    const table=c.npk; let v=table[soil]||table[c.npkDefault]||table[Object.keys(table)[0]]||null;
+    if(variety&&table[variety])v=table[variety];
+    if(!Array.isArray(v))return null;
+    const bags=bagsFromNPK(v[0],v[1],v[2]);
+    return {...evidence,npk:v,bags,note:c.fertNote||'',zinc:c.zinc||''};
+  }
+  function bagsFromNPK(n,p,k) {
+    const dap=p/23,nFromDap=dap*9,urea=Math.max(0,(n-nFromDap)/23),sop=k/25,q=x=>Math.round(x*4)/4;
+    return {dap:q(dap),urea:q(urea),sop:q(sop)};
+  }
+  function varietiesFor(value,dateStr) {
+    const c=get(value); if(!c||!c.varietyTable)return [];
+    const md=dateStr?monthDay(dateStr):null;
+    return c.varietyTable.filter(v=>!v.sow||!md||inWindow(md,v.sow[0],v.sow[1])).slice();
+  }
+  function engineStagesFor(value) {
+    const c=get(value); if(!c)return [];
+    const tpl=scheduleFor(value);
+    if(!tpl || !tpl.locallyApplicable)return [];
+    if(tpl.engine_stages && tpl.engine_stages.length)return tpl.engine_stages.slice();
+    return (tpl.stages || []).map(s=>({label:s.label,start:Number(s.from),end:Number(s.to),icon:'🌱',color:'var(--gm)'}));
+  }
+  function irrigationIntervalsFor(value) {
+    const c=get(value),tpl=scheduleFor(value);
+    if(!c || !tpl || !tpl.locallyApplicable || tpl.status !== 'active')return null;
+    const result={};
+    (tpl.irrigation_profiles || []).forEach(x=>{
+      const stage=x.stage || x.label || x.name;
+      const days=Number(x.every || x.interval || x.days);
+      if(stage && days>0)result[stage]=days;
+      else if(days>0)result.default=days;
+    });
+    return Object.keys(result).length ? result : null;
+  }
+  function fertilizerTimelineFor(value) {
+    const c=get(value),tpl=scheduleFor(value);
+    if(!c || !tpl || !tpl.locallyApplicable || tpl.status !== 'active')return [];
+    return (tpl.tasks || []).filter(t=>t.kind==='fertilizer').map(t=>({day:Number(t.from)||0,item:t.title,category:'Fertilizer',critical:!!t.critical,detail:t.detail||'',sourceIds:tpl.source_ids||[]}));
+  }
+  let fullDataPromise=null;
+  async function loadFullData() {
+    if (!fullDataPromise) fullDataPromise = Promise.resolve().then(()=>{
+      try { const cached=JSON.parse(global.localStorage.getItem('villicus_knowledge_full_cache_v1')||'null');if(cached&&String(cached.dataset?.version)===String(DATA.dataset?.version))return cached; } catch(_) {}
+      const urls=[DATA.fullTextUrl,DATA.bundledFullTextUrl].filter((value,index,list)=>value&&list.indexOf(value)===index);
+      return urls.reduce((promise,url)=>promise.catch(()=>fetch(url,{cache:'force-cache'}).then(r=>{if(!r.ok)throw new Error('Knowledge source file could not be opened.');return r.json();}).then(db=>{if(String(db.dataset?.version)!==String(DATA.dataset?.version))throw new Error('Full-text source version does not match the active knowledge data.');return db;})),Promise.reject(new Error('Knowledge source file could not be opened.')));
+    });
+    return fullDataPromise;
+  }
+  function searchRegionContext(regionId) {
+    const record=REGION_BY_ID.get(String(regionId||''));
+    if(!record) return regionContext();
+    return {id:record.id,label:record.name||record.id,southPunjab:record.id.startsWith('PK-PB-SP'),country:record.country||'',status:record.status||'reference_only',operationalAdvice:!!record.operational_advice};
+  }
+  function searchRegionMatch(row, source, context) {
+    const declared=[row.region_id,row.region,source?.region_id,source?.region].filter(Boolean);
+    if(declared.length) return declared.some(value=>regionMatches(value,context));
+    const geo=String(row.geography||row.geographic_scope||source?.geography||'').trim();
+    if(!geo || context.id==='global') return {match:true,uncertain:!geo};
+    const text=geo.toLowerCase();
+    const countryMatches=[
+      ['Pakistan',/pakistan|pakistani|\bpk\b/],['India',/india|indian/],['United States',/united states|\busa\b|\bus\b/],
+      ['Canada',/canada|canadian/],['Australia',/australia|australian/],['United Kingdom',/united kingdom|\buk\b|britain|england/],
+      ['United Arab Emirates',/united arab emirates|\buae\b/],['Bangladesh',/bangladesh/],['Sri Lanka',/sri lanka/]
+    ].filter(([,re])=>re.test(text)).map(([country])=>country);
+    const countryName=({PK:'Pakistan',IN:'India',US:'United States',CA:'Canada',AU:'Australia',GB:'United Kingdom',AE:'United Arab Emirates',BD:'Bangladesh',LK:'Sri Lanka'})[String(context.country||'').toUpperCase()]||context.country;
+    if(countryName && countryMatches.length && !countryMatches.includes(countryName)) return {match:false,uncertain:false};
+    if(context.id.startsWith('PK-PB-SP')) {
+      if(/south\s*punjab|taunsa|dera ghazi khan|d\.?\s*g\.?\s*khan|multan|rajanpur|layyah|bahawalpur/.test(text)) return {match:true,uncertain:false};
+      if(countryMatches.includes('Pakistan')) return {match:true,uncertain:false};
+      return {match:true,uncertain:true};
+    }
+    if(context.id==='PK-PB' && /punjab/.test(text) && (!countryMatches.length||countryMatches.includes('Pakistan'))) return {match:true,uncertain:false};
+    if(context.id==='IN-PB' && /punjab/.test(text) && (!countryMatches.length||countryMatches.includes('India'))) return {match:true,uncertain:false};
+    if(countryName && countryMatches.length) return {match:true,uncertain:false};
+    return {match:true,uncertain:true};
+  }
+  async function searchKnowledge(query,limit,scope) {
+    const terms=NORMALIZE(query).split(' ').filter(Boolean);
+    if (!terms.length) return [];
+    const cropIds=new Set((scope?.cropIds||[]).map(String)), domainIds=new Set((scope?.domainIds||[]).map(String));
+    const scoped=cropIds.size>0||domainIds.size>0;
+    const region=searchRegionContext(scope?.regionId);
+    const matchesScope=row=>{
+      if(!scoped) return true;
+      const crops=[...(row.related_crops||[]),...(row.crop_ids||[])].map(String);
+      if(row.crop_id) crops.push(String(row.crop_id));
+      const domains=[...(row.related_domains||[]),...(row.domain_ids||[])].map(String);
+      if(row.domain_id) domains.push(String(row.domain_id));
+      return crops.some(id=>cropIds.has(id))||domains.some(id=>domainIds.has(id));
+    };
+    const db=await loadFullData(), rows=[];
+    (db.source_documents || []).forEach(doc=>{
+      if(!matchesScope(doc)) return;
+      const source=sourceFor(doc.source_id), regionResult=searchRegionMatch(doc,source,region);
+      if(regionResult===false||regionResult?.match===false) return;
+      const text=[doc.title,doc.summary,doc.content_text].filter(Boolean).join('\n'), hay=NORMALIZE(text);
+      if (!terms.every(t=>hay.includes(t))) return;
+      const lower=text.toLowerCase(), at=lower.indexOf(terms[0]), start=Math.max(0,at-110), excerpt=text.slice(start,start+260).replace(/\s+/g,' ').trim();
+      rows.push({id:doc.source_id,title:doc.title,summary:doc.summary||'',excerpt,source,scopeNotice:regionResult?.uncertain?`Geographic scope is not tagged precisely for ${region.label}; verify before transferring this information.`:''});
+    });
+    (db.source_claims || []).forEach(claim=>{
+      if(!matchesScope(claim)) return;
+      const source=sourceFor(claim.source_id), regionResult=searchRegionMatch(claim,source,region);
+      if(regionResult===false||regionResult?.match===false) return;
+      const text=[claim.statement,claim.period,claim.geography].filter(Boolean).join(' '),hay=NORMALIZE(text);
+      if (!terms.every(t=>hay.includes(t))) return;
+      rows.push({id:claim.id,title:`Source claim · ${claim.status}`,summary:text,excerpt:text,source,scopeNotice:regionResult?.uncertain?`Geographic scope is not tagged precisely for ${region.label}; verify before transferring this information.`:''});
+    });
+    return rows.slice(0,Math.max(1,Number(limit)||20));
+  }
+
+  const API={
+    DATA,CROPS,SOIL,MONTH_FOCUS,LOCAL_RULES:EMPTY_LOCAL_RULES,canonical,get,crop,getCropRecord:crop,cropId,cropCatalog:()=>CROP_LIST.map(x=>({...x})),
+    operationTemplate,operationLibrary:()=>DATA.operationLibrary||null,fieldGuide,fieldGuideForDomain,cycleAnchor,
+    getGuide:guideForCrop,getGuidesForCrop:guidesForCrop,getGuideForDomain:guideForDomain,getGuidesForDomain:guidesForDomain,
+    getSources,sourceFor,getPlaybooks,getThresholds,getPractices,getEntries,getPriceKey,getPriceKeys,getCalendarRules,regionContext,regionMatches,soilProfile,matchFieldMoments,storyForMoment,
+    scheduleFor,isCalendarLocal,engineStagesFor,irrigationIntervalsFor,fertilizerTimelineFor,sowingStatus,nextWindow,monthDay,inWindow,
+    fertilizerPlan,bagsFromNPK,varietiesFor,searchKnowledge,loadFullData,
+    md:monthDay,
+    getDataUpdateStatus:()=>Object.assign({},updateState,{datasetVersion:DATA.dataset?.version||'unknown'}),
+  };
+  return API;
+  }
+
+  const initialData=global.VILLICUS_KNOWLEDGE_DATA;
+  let API=createKnowledgeApi(initialData);
+  const bundledVersion=String(initialData?.dataset?.version||'0.0.0');
+  const schemaMajor=String(initialData?.schemaVersion||'1').split('.')[0];
+
+  function compareVersions(a,b) {
+    const pa=String(a||'0').split('.').map(x=>parseInt(x,10)||0),pb=String(b||'0').split('.').map(x=>parseInt(x,10)||0);
+    for(let i=0;i<3;i++){if((pa[i]||0)!==(pb[i]||0))return (pa[i]||0)>(pb[i]||0)?1:-1;}
+    return 0;
+  }
+  function runtimeFromCanonical(db,operationLibrary) {
+    const updateUrl=String(API?.DATA?.knowledgeUpdateUrl||DATA_UPDATE_URL);
+    return {
+      schemaVersion:db.schema_version,dataset:db.dataset,ontology:db.ontology,regions:db.regions||[],crops:db.crops||[],
+      productionDomains:db.production_domains||[],guides:db.farm_intelligence_guides||[],fieldGuides:db.field_guides||[],
+      soilTaxonomy:db.soil_taxonomy||{},fieldMoments:db.field_moments||[],farmerStories:db.farmer_stories||[],
+      playbooks:db.decision_playbooks||[],thresholds:db.economic_thresholds||[],planLessons:db.plan_lessons||[],
+      operationLibrary:operationLibrary||API?.DATA?.operationLibrary||{},priceKeys:db.price_key_catalog||[],
+      priceContract:db.market_price_contract||{},retrievalContract:db.retrieval_contract||{},thresholdModel:db.economic_threshold_model||{},
+      entries:db.entries||[],calendarRules:db.calendar_rules||[],practiceCards:db.practice_cards||[],
+      sourceDocuments:(db.source_documents||[]).map(({content_text,...doc})=>doc),
+      localSources:(db.local_sources||[]).map(row=>Object.assign({kind:'local'},Object.fromEntries((db.local_source_columns||[]).map((column,index)=>[column,row[index]])))).map(source=>Object.assign({title:source.file_name||source.source_id},source)),
+      externalSources:db.external_sources||[],
+      knownGaps:db.known_gaps||[],fullTextUrl:updateUrl,bundledFullTextUrl:'knowledge/crop-intelligence-database/villicus-crop-knowledge.json',
+      knowledgeUpdateUrl:updateUrl,operationLibraryUpdateUrl:OPERATION_UPDATE_URL,
+    };
+  }
+  function validateCanonical(db) {
+    if(!db||!db.dataset||!/^\d+\.\d+\.\d+$/.test(String(db.dataset.version||''))) throw new Error('Knowledge file has no valid dataset version.');
+    if(String(db.schema_version||'').split('.')[0]!==schemaMajor) throw new Error('Knowledge schema major version is not compatible with this app.');
+    for(const key of ['crops','regions','production_domains','field_guides','field_moments','farmer_stories','external_sources','source_documents','local_sources','local_source_columns','price_key_catalog']) if(!Array.isArray(db[key])) throw new Error(`Knowledge file is missing ${key}.`);
+    if(!db.soil_taxonomy||!Array.isArray(db.soil_taxonomy.texture_classes)||!Array.isArray(db.soil_taxonomy.salinity_classes)||!Array.isArray(db.soil_taxonomy.sodicity_classes)) throw new Error('Knowledge file has an incomplete soil taxonomy.');
+    const ids=items=>{const set=new Set();for(const row of items){if(!row?.id||set.has(row.id))throw new Error('Knowledge file has a missing or duplicate record ID.');set.add(row.id);}return set;};
+    const crops=ids(db.crops),domains=ids(db.production_domains),regions=ids(db.regions),guideIds=ids(db.field_guides),momentIds=ids(db.field_moments),storyIds=ids(db.farmer_stories),priceIds=ids(db.price_key_catalog);
+    const textures=ids(db.soil_taxonomy.texture_classes),salinity=ids(db.soil_taxonomy.salinity_classes),sodicity=ids(db.soil_taxonomy.sodicity_classes);
+    const sourceIds=new Set([...(db.external_sources||[]).map(row=>row.id),...(db.source_documents||[]).map(row=>row.source_id)]);
+    const localSourceIndex=(db.local_source_columns||[]).indexOf('source_id');
+    if(localSourceIndex>=0)(db.local_sources||[]).forEach(row=>sourceIds.add(row[localSourceIndex]));
+    if(sourceIds.size!==new Set(sourceIds).size)throw new Error('Knowledge file contains duplicate source IDs.');
+    const stageIndex=new Map();
+    for(const guide of db.field_guides){
+      const isCrop=guide.scope==='crop',entity=isCrop?guide.crop_id:guide.domain_id;
+      if((isCrop&&!crops.has(entity))||(!isCrop&&!domains.has(entity)))throw new Error(`Field guide ${guide.id} references an unknown crop or production domain.`);
+      const stageRows=guide.scope==='crop'?(guide.stages||[]):(guide.management_stages||[]);
+      const stages=new Set(stageRows.map(stage=>stage.id));stageIndex.set(`${guide.scope}:${entity}`,stages);
+      for(const source of guide.sources||[])if(!sourceIds.has(source))throw new Error(`Field guide ${guide.id} references unknown source ${source}.`);
+      for(const region of guide.region_ids||[])if(!regions.has(region))throw new Error(`Field guide ${guide.id} references unknown region ${region}.`);
+    }
+    for(const story of db.farmer_stories){
+      if(story.crop_id?!crops.has(story.crop_id):!domains.has(story.domain_id))throw new Error(`Farmer story ${story.id} has an invalid crop/domain link.`);
+      for(const source of story.source_ids||[])if(!sourceIds.has(source))throw new Error(`Farmer story ${story.id} references unknown source ${source}.`);
+      for(const region of story.region_ids||[])if(region!=='*'&&!regions.has(region))throw new Error(`Farmer story ${story.id} references unknown region ${region}.`);
+    }
+    for(const moment of db.field_moments){
+      const isCrop=moment.scope==='crop',entity=isCrop?moment.crop_id:moment.domain_id;
+      if((isCrop&&!crops.has(entity))||(!isCrop&&!domains.has(entity)))throw new Error(`Field moment ${moment.id} has an invalid crop/domain link.`);
+      if(moment.story_id&&!storyIds.has(moment.story_id))throw new Error(`Field moment ${moment.id} references an unknown story.`);
+      for(const source of moment.source_ids||[])if(!sourceIds.has(source))throw new Error(`Field moment ${moment.id} references unknown source ${source}.`);
+      for(const region of moment.region_ids||[])if(region!=='*'&&!regions.has(region))throw new Error(`Field moment ${moment.id} references unknown region ${region}.`);
+      for(const texture of moment.soil_texture_ids||[])if(texture!=='*'&&!textures.has(texture)&&!new Set((db.soil_taxonomy.texture_classes||[]).map(row=>row.group)).has(texture))throw new Error(`Field moment ${moment.id} references unknown texture ${texture}.`);
+      for(const id of moment.salinity_class_ids||[])if(id!=='*'&&!salinity.has(id))throw new Error(`Field moment ${moment.id} references unknown salinity class ${id}.`);
+      for(const id of moment.sodicity_class_ids||[])if(id!=='*'&&!sodicity.has(id))throw new Error(`Field moment ${moment.id} references unknown sodicity class ${id}.`);
+      for(const id of moment.price_keys||[])if(!priceIds.has(id))throw new Error(`Field moment ${moment.id} references unknown Market Prices key ${id}.`);
+      const knownStages=new Set(stageIndex.get(`${moment.scope}:${entity}`)||[]);
+      for(const relatedDomainId of moment.related_domain_ids||[]){
+        if(!domains.has(relatedDomainId))throw new Error(`Field moment ${moment.id} references unknown related production domain ${relatedDomainId}.`);
+        (stageIndex.get(`production_domain:${relatedDomainId}`)||new Set()).forEach(stage=>knownStages.add(stage));
+      }
+      for(const stage of moment.stage_ids||[])if(stage!=='*'&&knownStages.size&&!knownStages.has(stage))throw new Error(`Field moment ${moment.id} references unknown crop stage ${stage}.`);
+      const quality=moment.quality_screen||{};
+      for(const key of ['reliable','relevant','cost_saving','real_or_actual'])if(!quality[key]?.status||!quality[key]?.note)throw new Error(`Field moment ${moment.id} is missing its ${key} quality check.`);
+    }
+    return true;
+  }
+  function persistDataPackage(data) {
+    try {
+      const json=JSON.stringify(data);
+      global.localStorage.setItem(DATA_CACHE_KEY,json);
+      updateState.cacheSaved=true;
+      return true;
+    } catch(_) { updateState.cacheSaved=false; return false; }
+  }
+  function persistFullDatabase(db) {
+    try { global.localStorage.setItem('villicus_knowledge_full_cache_v1',JSON.stringify(db));return true; }
+    catch(_) { updateState.cacheSaved=false;return false; }
+  }
+  function installDataPackage(data,origin,allowSameVersion) {
+    const next=createKnowledgeApi(data);
+    const currentVersion=String(API.DATA?.dataset?.version||bundledVersion),nextVersion=String(data.dataset?.version||'0.0.0');
+    const comparison=compareVersions(nextVersion,currentVersion);
+    if(comparison<0||(!allowSameVersion&&comparison===0)) throw new Error(comparison<0?'Older knowledge package rejected.':'Knowledge package version is unchanged; increment dataset.version before publishing new data.');
+    Object.assign(API,next);
+    global.FARM_KB=API;
+    updateState.origin=origin;updateState.error='';updateState.lastUpdated=new Date().toISOString();
+    try {
+      const advisor=global.FARM_ADVISOR||(typeof FARM_ADVISOR!=='undefined'?FARM_ADVISOR:null);
+      if(advisor){advisor.renderIntelligencePage();advisor.renderDashStrip();}
+    } catch(_) {}
+    return {updated:true,version:nextVersion,origin};
+  }
+  function restoreCachedPackage() {
+    try {
+      const raw=global.localStorage.getItem(DATA_CACHE_KEY);if(!raw)return false;
+      const data=JSON.parse(raw);
+      if(compareVersions(data.dataset?.version,bundledVersion)<=0)return false;
+      installDataPackage(data,'cached',true);return true;
+    } catch(_) { return false; }
+  }
+  async function readJson(url) {
+    const controller=global.AbortController?new global.AbortController():null;
+    const timeout=controller?global.setTimeout(()=>controller.abort(),10000):null;
+    try {
+      const response=await global.fetch(url,{cache:'no-store',credentials:'omit',signal:controller?.signal});
+      if(!response.ok)throw new Error(`Knowledge server returned ${response.status}.`);
+      return await response.json();
+    } finally { if(timeout)global.clearTimeout(timeout); }
+  }
+  async function refreshLatest() {
+    updateState.lastChecked=new Date().toISOString();updateState.error='';
+    try {
+      const [db,opLib]=await Promise.all([readJson(DATA_UPDATE_URL),readJson(OPERATION_UPDATE_URL).catch(()=>null)]);
+      validateCanonical(db);
+      const payload=runtimeFromCanonical(db,opLib||API.DATA.operationLibrary);
+      const comparison=compareVersions(payload.dataset?.version,API.DATA.dataset?.version);
+      if(comparison<0)throw new Error('Remote knowledge file is older than the installed data; update ignored.');
+      if(comparison===0){updateState.origin=updateState.origin==='packaged'?'current':'cached/current';return {updated:false,version:payload.dataset?.version,origin:updateState.origin};}
+      const result=installDataPackage(payload,'online',false);
+      const fullSaved=persistFullDatabase(db);
+      persistDataPackage(payload);
+      updateState.cacheSaved=fullSaved&&updateState.cacheSaved;
+      return result;
+    } catch(error) {
+      updateState.error=String(error?.message||error);
+      return {updated:false,version:API.DATA.dataset?.version||'unknown',origin:updateState.origin,error:updateState.error};
+    }
+  }
+  async function importDatabaseText(text) {
+    let db;try{db=JSON.parse(String(text||''));}catch(_){throw new Error('That file is not valid JSON.');}
+    validateCanonical(db);
+    const payload=runtimeFromCanonical(db,API.DATA.operationLibrary);
+    const result=installDataPackage(payload,'imported',false);
+    const fullSaved=persistFullDatabase(db);
+    persistDataPackage(payload);
+    updateState.cacheSaved=fullSaved&&updateState.cacheSaved;
+    return result;
+  }
+  API.refreshLatest=refreshLatest;
+  API.importDatabaseText=importDatabaseText;
+  API.getDataUpdateStatus=()=>Object.assign({},updateState,{datasetVersion:API.DATA.dataset?.version||'unknown'});
+  restoreCachedPackage();
+  global.FARM_KB=API;
+  function scheduleKnowledgeRefresh(){
+    if(global.__villicusKnowledgeRefreshScheduled)return;
+    global.__villicusKnowledgeRefreshScheduled=true;
+    global.setTimeout(()=>{if(global.navigator?.onLine!==false)refreshLatest();},1800);
+  }
+  if(global.document?.readyState==='complete')scheduleKnowledgeRefresh();
+  else global.addEventListener?.('load',scheduleKnowledgeRefresh,{once:true});
+})(typeof window !== 'undefined' ? window : globalThis);

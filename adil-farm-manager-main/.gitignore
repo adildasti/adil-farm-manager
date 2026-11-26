@@ -1,0 +1,10 @@
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+node_modules/
+www/
+/farm-knowledge-data.js
+/tmp/
+# Retain the earlier standalone v0.4 copy locally; the integrated v0.5 source is under /knowledge.
+/crop-intelligence-database/

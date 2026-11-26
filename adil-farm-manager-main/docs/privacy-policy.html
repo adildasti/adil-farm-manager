@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Villicus – Privacy Policy</title>
+<!--
+  DRAFT prepared from the app's actual behaviour (see docs/PLAY_DATA_SAFETY.md for the evidence).
+  Before publishing: replace every [PLACEHOLDER], re-read it against any feature you add later,
+  and have it reviewed by someone qualified. This is not legal advice.
+  Host this file at a public HTTPS URL (e.g. GitHub Pages) and paste that URL into Google Play Console.
+-->
+<style>
+  :root { --bg:#f7f8f4; --fg:#1b2b24; --muted:#56655d; --brand:#1f4a3a; --gold:#d4b038; --card:#ffffff; --line:#dde3dc; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0e1a15; --fg:#e8efe9; --muted:#9db0a5; --brand:#8ed67a; --card:#15251e; --line:#27392f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 18px 64px; }
+  header { border-bottom: 3px solid var(--gold); margin-bottom: 24px; padding-bottom: 14px; }
+  h1 { margin:0 0 4px; color:var(--brand); font-size: 1.8rem; }
+  h2 { color:var(--brand); margin-top: 2rem; font-size: 1.25rem; }
+  p.meta { color:var(--muted); margin:0; font-size:.95rem; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin:14px 0; }
+  .table-wrap { overflow-x:auto; }
+  table { border-collapse: collapse; width:100%; min-width:560px; background:var(--card); }
+  th, td { text-align:left; vertical-align:top; padding:9px 10px; border:1px solid var(--line); font-size:.93rem; }
+  th { background:color-mix(in srgb, var(--brand) 12%, var(--card)); }
+  code { background:color-mix(in srgb, var(--brand) 10%, var(--card)); padding:1px 5px; border-radius:4px; }
+  .todo { background:#fff3cd; color:#5b4400; padding:0 4px; border-radius:3px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Villicus Privacy Policy</h1>
+  <p class="meta">Villicus – Agritech Solutions &nbsp;·&nbsp; Last updated: <span class="todo">[DATE]</span></p>
+</header>
+
+<p>Villicus is an offline-first app for managing farm operations: fields, crops, activities, a ledger, partner settlements, loans and receivables (“Khata”), crop records, market prices and reports. This policy explains what information the app handles, where it goes, and what choices you have. It is operated by <span class="todo">[YOUR NAME / COMPANY]</span> (“we”, “us”).</p>
+
+<div class="card"><strong>In short:</strong> farm records are stored on your phone by default, and the app works offline without an account. If you configure a Supabase project and use cloud sync, the app sends a farm snapshot to that project. Weather and map features also contact the services listed below. Villicus shows no ads and contains no analytics or tracking tools.</div>
+
+<h2>1. Information stored on your device</h2>
+<p>Everything you enter is stored in the app’s local storage on your phone unless you choose a feature that sends it elsewhere. This includes:</p>
+<ul>
+  <li>Farm profile, fields (names, locations, acreage, soil), crops, seasons and crop cycles.</li>
+  <li>Activities, costs, yields, ledger entries, partner shares and settlement payments.</li>
+  <li>Khata records: names of lenders, borrowers, suppliers and customers, loans, receivables, due dates and payments.</li>
+  <li>Photos you attach to records, market price entries, your settings, and a local error log.</li>
+</ul>
+<p>The app does not require an account or sign-in.</p>
+
+<h2>2. Optional features that contact other services</h2>
+<p>These run when you use them or enable them. Farm records leave your phone only through cloud sync or a file/export you choose to share.</p>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Feature</th><th>What is sent</th><th>To whom</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Farm Intelligence</strong></td><td>The current version uses the in-house crop knowledge bundled with the app. It does not send farm records or prompts to an AI provider. Legacy AI-key fields from older versions are not used.</td><td>No AI provider</td></tr>
+    <tr><td><strong>Weather</strong></td><td>The configured farm latitude and longitude are sent when weather is loaded.</td><td>Open-Meteo (api.open-meteo.com)</td></tr>
+    <tr><td><strong>Market Prices</strong></td><td>Prices are entered by you and kept in farm data. Villicus does not fetch mandi, fuel or exchange-rate quotes. If cloud sync is enabled, the price book is included in the farm snapshot.</td><td>No price-data service. The Supabase project receives the price book only as part of optional cloud sync.</td></tr>
+    <tr><td><strong>GeoMeasure</strong> (field measuring map)</td><td>Map services receive requests for tiles covering the area you view. Nominatim receives place-search text or coordinates for reverse geocoding. If you save farm coordinates and enable cloud sync, those coordinates are included in the farm snapshot.</td><td>Esri/ArcGIS, OpenStreetMap, OpenTopoMap and Nominatim (OpenStreetMap)</td></tr>
+    <tr><td><strong>Cloud sync</strong> (optional, when enabled)</td><td>After you configure a project, sign in and choose Sync, Villicus sends the complete farm state, crop tracker, selected profile settings and farm coordinates. Farm state can include field/crop records, Khata entries, settlements, the manual price book, activities and attached photos. Authentication tokens remain on this device.</td><td>The Supabase project configured by you: <span class="todo">[describe operator and hosting region]</span></td></tr>
+    <tr><td><strong>Sharing and export</strong></td><td>Files (PDF, Excel, CSV, images, backups) you create. They are saved to your device and passed on only through the app or contact you choose, such as WhatsApp.</td><td>The recipient you choose</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>3. Permissions the app asks for</h2>
+<ul>
+  <li><strong>Camera / photos</strong> – to attach pictures to records.</li>
+  <li><strong>Location</strong> – for GeoMeasure and for local weather, only while you use those features.</li>
+  <li><strong>Storage</strong> – to save exports and backups on your phone.</li>
+  <li><strong>Internet</strong> – for the optional features in section 2.</li>
+</ul>
+<p>You can refuse any permission; the related feature will not work but the rest of the app will.</p>
+
+<h2>4. How we protect information, and its limits</h2>
+<ul>
+  <li>Connections to other services use HTTPS.</li>
+  <li>The app currently has no PIN or biometric lock of its own. Please protect your phone with a screen lock, because anyone who can open your phone can open your records.</li>
+  <li>Legacy AI-key fields saved by older app versions are not used or sent by the current version. They are excluded from backups and cloud snapshots.</li>
+  <li>Backup files are plain, unencrypted files. Keep them somewhere safe and do not share them with people you do not trust. Automatic backups are saved to <code>Documents/AdilFarm</code> (or app storage if the phone does not allow that folder).</li>
+</ul>
+
+<h2>5. Keeping and deleting your information</h2>
+<ul>
+  <li>On-device data stays until you delete records, clear the app’s data, or uninstall the app. Backup files you exported or that the app saved in <code>Documents</code> are not removed by uninstalling; delete them yourself.</li>
+  <li>If you use cloud sync, email <span class="todo">[YOUR EMAIL]</span> to request deletion of your account and stored snapshot.</li>
+  <li>Requests already sent to Open-Meteo, map providers, Nominatim, or your configured Supabase project are subject to those services’ policies.</li>
+</ul>
+
+<h2>6. Sharing</h2>
+<p>We do not sell your information, and we do not use it for advertising. It is shared only as described in section 2, because you used the feature, or if the law requires it.</p>
+
+<h2>7. Children</h2>
+<p>Villicus is a business tool for adults and is not directed at children.</p>
+
+<h2>8. Changes to this policy</h2>
+<p>If the app’s behaviour changes (for example, a new service is added), we will update this page and the date above.</p>
+
+<h2>9. Contact</h2>
+<p><span class="todo">[YOUR NAME / COMPANY]</span> · <span class="todo">[YOUR EMAIL]</span></p>
+</main>
+</body>
+</html>

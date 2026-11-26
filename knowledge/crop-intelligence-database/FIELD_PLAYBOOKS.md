@@ -48,3 +48,29 @@ For all thresholds, a quote update may change economic value, but it cannot on i
 | Livestock feed | Weigh, reduce spoilage, measure refusals and dry matter, safe local forage/byproduct | Feed processing or mechanization after cost per usable nutrient/gain is demonstrated |
 
 There is no cost amount in these tables. All cost and sale assumptions must come from the current local Market Prices module or a dated farm quote.
+
+
+## Salt-affected land: diagnose, adapt, and compare before spending
+
+A new selectable Salt-affected land guide starts with field zones and current soil plus irrigation-water tests. It keeps salinity, sodicity, waterlogging, texture, drainage and water quality separate. The local labs and Punjab's Soil Salinity Research Institute provide site-specific analysis/advice; their institute pages are not substitutes for a dated lab result or treatment design.
+
+The low-capital sequence is: map unlike patches; get the correct tests; check drainage and a safe discharge route; compare a locally supported crop/variety or small strip; then price any amendment, water, labor and custom-hire requirement. Gypsum is linked only to diagnosed sodicity and a current lab requirement. Do not leach saline-sodic land without an amendment/drainage plan, or infer a rate from a white crust or old threshold.
+
+Trees and shrubs are a pilot option for some marginal land, not a universal salinity cure. The user-supplied Pakistan handbook's five-site trial reported 12-month overall forage-shrub survival ranging from 89% at Bhawani to 8% at Sadhoke. The handbook attributes the variation to site and species differences, including flooding and waterlogging. The result is historical and does not predict a current nursery lot. A 2007 ACIAR assessment found limited adoption outside funded development and a long wait for returns; its 1.12 benefit-cost ratio at a 5% discount rate is for a research/development portfolio in 2002 Australian dollars, not a farm plantation budget.
+
+For cotton, PARC's 2023-24 annual report reports 1,803 kg/ha on flatbed ridges, 1,476 kg/ha by drill and 1,025 kg/ha by broadcast in a saline-soil farmer-field evaluation near Bahawalpur. The cited passage does not report cultivar, field tests, replication, uncertainty, method costs or grades. The app therefore shows the values as a reason for a matched local strip and a current-price comparison only.
+
+For goats and sheep, ACIAR's Pakistan saltbush review supports a possible supplement role, while highlighting high salt/ash, digestibility, species and waterlogging constraints. Saltbush is not a sole ration. Do not reuse the handbook's historical one-third example as a universal formula; measure feed dry matter and get current local ration advice.
+
+Sources: [ACIAR Saline Agriculture handbook](https://www.aciar.gov.au/publication/books-and-manuals/saline-agriculture-irrigated-land-pakistan), [ACIAR tree impact assessment](https://www.aciar.gov.au/publication/technical-publications/growing-trees-salt-affected-land), [ACIAR ASSIB final report](https://www.aciar.gov.au/publication/lwr-2017-027-final-report), [ACIAR saltbush project report](https://www.aciar.gov.au/sites/default/files/project-page-docs/final_report_lps-2016-022.pdf), [ACIAR Southern Indus tree/shrub project](https://www.aciar.gov.au/project/wac-2021-136), [PARC Annual Report 2023-24](https://www.parc.gov.pk/SiteImage/Misc/files/PARC%20Annual%20Report%202023-24_compressed.pdf), [Punjab Soil Salinity Research Institute](https://agripunjab.gov.pk/ssri-overview).
+
+
+## Stage guides for vegetables, oilseeds and forage
+
+Version 0.14.0 adds source-linked, six-stage field guides for carrot, cabbage, cauliflower, bitter gourd, muskmelon, canola, mustard, sunflower, lucerne and sorghum. The guides turn crop phases into inspectable calendar prompts with practical checks, avoid cues, overlooked details, soil considerations and low-capital options. Observed crop stage and field condition control use; the guide does not override local extension, current labels, a soil/water diagnosis or competent veterinary/feed-safety advice.
+
+Punjab Agriculture sources provide the Pakistan-region variety and production references for oilseeds and the current institutional research context. PAU's 2025 vegetable package and Punjab's 2024-25 winter plan inform transferable establishment and crop-care checks; their regional dates and rates are not copied as Pakistan prescriptions. The remaining staged-guide gaps are oilseed-unspecified, beetroot, eggplant, cucumber, turmeric, lettuce, pumpkin, blackgram, sesame and linseed.
+
+Two research cases add useful decisions without turning trials into promises. The two-season Faisalabad lucerne experiment highlights that forage mass and quality can favor different cutting treatments, so weigh local cuts and consider feed value and regrowth. The Rawalpindi rain-fed sorghum experiment found HCN varied by cultivar, growth stage and post-cut interval; its numeric result is not a safe-feeding threshold or a South Punjab delay rule. Check the actual forage and consult competent local feed-safety support where risk exists. Both remain reference-only, region-bound evidence.
+
+Guide decisions use current local Market Prices for variable costs; study-era prices and yields are not forecasts. Sources: [PAU Package of Practices for Vegetables 2025](https://www.pau.edu/content/ccil/pf/pp_veg.pdf), [Punjab winter vegetable production plan 2024-25](https://agripunjab.gov.pk/system/files/Prod%20Plan%20Winter%20Veg.pdf), [Punjab rapeseed and mustard reference](https://agripunjab.gov.pk/node/9623), [Punjab sunflower reference](https://agripunjab.gov.pk/aari-cvoriSunflower), [UAF lucerne cutting trial](https://psa.pastic.gov.pk/article/109930/forage-yield-potential-and-quality-attributes-of-alfalfa-medicago-sativa-l-under), [Pakistan Journal of Botany sorghum HCN study](https://www.pakbs.org/pjbot/PDFs/44%283%29/17.pdf).

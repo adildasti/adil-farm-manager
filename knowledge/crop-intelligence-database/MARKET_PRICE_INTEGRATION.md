@@ -1,6 +1,6 @@
 # Local Market Prices integration contract
 
-Dataset version 0.5.0 defines how advisory economics read from the integrated Villicus Local Market / Price Book. Prices are still entered by the farmer; the app does not retrieve a live market feed.
+Dataset version 0.14.0 defines how advisory economics read from the integrated Villicus Local Market / Price Book. Prices are still entered by the farmer; the app does not retrieve a live market feed.
 
 ## Existing app interface inspected
 
@@ -34,7 +34,7 @@ The migration retains old unscoped `S.priceBook.items` and legacy mandi override
 
 ## Stable package keys
 
-The canonical JSON `price_key_catalog` is the stable key list. Crop output keys use `output.crop.<crop_id>`; seed/planting stock uses `input.seed.<crop_id>`. Shared keys cover DAP, urea, potash, Rhizobium, gypsum, compost/manure, water, diesel, electricity, labor, machinery hire/ownership, IPM traps/biocontrol, legal crop protection, harvest, curing, storage, packaging, transport, market fees, land and finance. Livestock keys cover feed, veterinary services and bedding. Production-domain outputs use `output.domain.<domain_id>`.
+The version 0.14.0 catalog contains 103 stable keys in `price_key_catalog`. Crop output keys use `output.crop.<crop_id>`; seed/planting stock uses `input.seed.<crop_id>`. Shared keys cover DAP, urea, potash, Rhizobium, gypsum, compost/manure, water, diesel, electricity, labor, machinery hire/ownership, IPM traps/biocontrol, legal crop protection, harvest, curing, storage, packaging, transport, market fees, land and finance. Livestock keys cover feed, veterinary services and bedding. Production-domain outputs use `output.domain.<domain_id>`.
 
 Use existing built-in app IDs only where product and unit match:
 
@@ -51,6 +51,7 @@ Use existing built-in app IDs only where product and unit match:
 | Diesel, labor day, tractor hour | `diesel`, `labour_day`, `tractor_hour` | Tractor-hour key applies only to an hourly quote |
 
 Canola, mustard and linseed commodity IDs also exist in the Price Book. Other crop grades, seed lots, fertilizers, test services, chemicals, bioinputs, machinery services, animal feed and animal outputs need distinct custom items. Do not map a similarly named or branded input unless its formulation is the same. The complete, versioned mappings live in JSON; do not make the table above the source of truth.
+The version 0.14.0 saltland guide also links `input.seedling.salt_tolerant_tree` and `output.landuse.fuelwood` as custom quote items. Record exact species/provenance, delivered seedling unit, wood grade/moisture, weight or bundle unit, buyer and transport separately; these are not built-in market items and must never receive historical study values.
 
 ## Runtime contract
 
