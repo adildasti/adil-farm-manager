@@ -177,6 +177,11 @@
     const id = typeof value === 'object' ? value.cropId || cropId(value.crop) : cropId(value);
     return (DATA.thresholds || []).filter(t => t.crop_id === id);
   }
+  function getClimateProfiles(value, context) {
+    const id = typeof value === 'object' ? value.cropId || cropId(value.crop) : cropId(value);
+    const region = context || regionContext();
+    return (DATA.climateProfiles || []).filter(profile => profile.crop_id === id && regionMatches(profile.region_id, region));
+  }
   function getPractices(context) {
     const ctx=context || {}, id=ctx.cropId || cropId(ctx.crop), profile=ctx.soil || {};
     return (DATA.practiceCards || []).filter(p => {
@@ -395,7 +400,7 @@
 
   const API={
     DATA,CROPS,SOIL,MONTH_FOCUS,LOCAL_RULES:EMPTY_LOCAL_RULES,canonical,get,crop,getCropRecord:crop,cropId,cropCatalog:()=>CROP_LIST.map(x=>({...x})),
-    operationTemplate,operationLibrary:()=>DATA.operationLibrary||null,fieldGuide,fieldGuideForDomain,cycleAnchor,
+    operationTemplate,operationLibrary:()=>DATA.operationLibrary||null,fieldGuide,fieldGuideForDomain,cycleAnchor,getClimateProfiles,
     getGuide:guideForCrop,getGuidesForCrop:guidesForCrop,getGuideForDomain:guideForDomain,getGuidesForDomain:guidesForDomain,
     getSources,sourceFor,getPlaybooks,getThresholds,getPractices,getEntries,getPriceKey,getPriceKeys,getCalendarRules,regionContext,regionMatches,soilProfile,matchFieldMoments,storyForMoment,
     scheduleFor,isCalendarLocal,engineStagesFor,irrigationIntervalsFor,fertilizerTimelineFor,sowingStatus,nextWindow,monthDay,inWindow,
@@ -423,7 +428,7 @@
       productionDomains:db.production_domains||[],guides:db.farm_intelligence_guides||[],fieldGuides:db.field_guides||[],
       soilTaxonomy:db.soil_taxonomy||{},fieldMoments:db.field_moments||[],farmerStories:db.farmer_stories||[],
       livestockSchedules:db.livestock_lifecycle_templates||[],
-      playbooks:db.decision_playbooks||[],thresholds:db.economic_thresholds||[],planLessons:db.plan_lessons||[],
+      playbooks:db.decision_playbooks||[],thresholds:db.economic_thresholds||[],planLessons:db.plan_lessons||[],climateProfiles:db.climate_profiles||[],
       operationLibrary:operationLibrary||API?.DATA?.operationLibrary||{},priceKeys:db.price_key_catalog||[],
       priceContract:db.market_price_contract||{},retrievalContract:db.retrieval_contract||{},thresholdModel:db.economic_threshold_model||{},
       entries:db.entries||[],calendarRules:db.calendar_rules||[],practiceCards:db.practice_cards||[],
@@ -498,6 +503,26 @@
         if(template.schedule_type==='rolling'&&(!Number.isInteger(Number(task.offset_days))||!Number.isInteger(Number(task.repeat_every_days))||Number(task.repeat_every_days)<1||!Number.isInteger(Number(task.repeat_count))||Number(task.repeat_count)<1))throw new Error(`Livestock task ${template.id}/${task.id} has an invalid recurrence.`);
         for(const source of task.source_ids||[])if(!sourceIds.has(source))throw new Error(`Livestock task ${template.id}/${task.id} references unknown source ${source}.`);
         for(const key of ['title','action','check','avoid','small_win'])if(!String(task[key]||'').trim())throw new Error(`Livestock task ${template.id}/${task.id} is missing ${key}.`);
+      }
+    }
+    if(compareVersions(db.dataset.version,'0.16.0')>=0&&!Array.isArray(db.climate_profiles))throw new Error('This knowledge version must include its climate_profiles collection.');
+    if(db.climate_profiles!==undefined&&!Array.isArray(db.climate_profiles))throw new Error('Climate profiles must be a list.');
+    const climateProfiles=db.climate_profiles||[];
+    ids(climateProfiles);
+    for(const profile of climateProfiles){
+      if(!crops.has(profile.crop_id))throw new Error(`Climate profile ${profile.id} references an unknown crop.`);
+      if(!regions.has(profile.region_id))throw new Error(`Climate profile ${profile.id} references an unknown region.`);
+      for(const source of profile.source_ids||[])if(!sourceIds.has(source))throw new Error(`Climate profile ${profile.id} references unknown source ${source}.`);
+      const trials=profile.sowing_trials||[];ids(trials);
+      for(const trial of trials){
+        for(const field of ['title','finding','context','transfer_limit'])if(!String(trial[field]||'').trim())throw new Error(`Climate sowing trial ${profile.id}/${trial.id} is missing ${field}.`);
+        for(const source of trial.source_ids||[])if(!sourceIds.has(source))throw new Error(`Climate sowing trial ${profile.id}/${trial.id} references unknown source ${source}.`);
+      }
+      const models=profile.thermal_models||[];ids(models);
+      for(const model of models){
+        if(!String(model.name||'').trim()||!Number.isFinite(Number(model.base_c))||!Number.isFinite(Number(model.ceiling_c))||Number(model.ceiling_c)<=Number(model.base_c))throw new Error(`Climate thermal model ${profile.id}/${model.id} has invalid temperatures.`);
+        if(!['daily_mean_minus_base_zero_if_max_above_ceiling','daily_mean_clamped_to_base_ceiling'].includes(model.method))throw new Error(`Climate thermal model ${profile.id}/${model.id} has an unsupported method.`);
+        for(const source of model.source_ids||[])if(!sourceIds.has(source))throw new Error(`Climate thermal model ${profile.id}/${model.id} references unknown source ${source}.`);
       }
     }
     return true;

@@ -238,6 +238,16 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   const wg = d.getElementById('engine-page-content').textContent;
   check('wheat guide is crop-scoped and shows its reference status', /Wheat/.test(wg)&&/reference|region|source/i.test(wg));
   check('India-only wheat threshold is not promoted as a local weather-triggered treatment', !/Watch now: (Powdery mildew|Leaf spot|Karnal bunt)/.test(wg));
+  let climateArchiveCalls=0;
+  const climateFetch=w.fetch;
+  w.fetch=(url,options)=>{if(String(url).startsWith('https://archive-api.open-meteo.com/'))climateArchiveCalls++;return climateFetch(url,options);};
+  ev(`FARM_SETTINGS.setAll({latitude:29.4,longitude:71.7,locationName:'Climate test farm'});showPage('engine');FARM_ADVISOR.showTab('climate')`);
+  check('Climate Timing tab renders with the historical source and explicit location-data notice', /Climate timing and historical field context/.test(d.getElementById('engine-page-content').textContent)&&/Open-Meteo/.test(d.getElementById('engine-page-content').textContent)&&/coordinates are sent/.test(d.getElementById('engine-page-content').textContent));
+  ev(`FARM_CLIMATE_TIMING.setCrop('wheat')`);
+  const climateText=d.getElementById('engine-page-content').textContent;
+  check('South Punjab wheat climate view shows the sourced Bahawalpur trial and its one-season transfer limit', /Bahawalpur wheat sowing-date field trial/.test(climateText)&&/one Bahawalpur season/i.test(climateText)&&/PASTIC|Pakistan Journal of Agricultural Sciences/i.test(climateText));
+  check('thermal profiles stay scoped: South Punjab gets no Pothwar GDD model, while Pothwar keeps its three sourced phases',ev(`FARM_KB.getClimateProfiles('wheat',{id:'PK-PB-SP'}).length===1&&FARM_KB.getClimateProfiles('wheat',{id:'PK-PB-SP'})[0].thermal_models.length===0&&FARM_KB.getClimateProfiles('wheat',{id:'PK-PB-POTHWAR'})[0].thermal_models.length===3`));
+  check('opening Climate Timing and selecting a crop does not fetch history until the user taps the button',climateArchiveCalls===0,String(climateArchiveCalls));
   ev(`FARM_ADVISOR.guide('Rice')`); check('rice guide is crop-scoped and carries its local review caveat', /Rice/.test(d.getElementById('engine-page-content').textContent)&&/reference|region|source/i.test(d.getElementById('engine-page-content').textContent));
   ev(`FARM_PLAN.setPlan('crop','Wheat'); FARM_PLAN.setPlan('date','2026-11-25'); FARM_PLAN.tab('plan')`);
   check('wheat plan for 25 Nov lists the crop-specific varieties from its current reference record', /variet|Wheat|reference/i.test(d.getElementById('cal-body').textContent));

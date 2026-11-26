@@ -104,6 +104,69 @@ function _cspQuote(key) {
   catch(_) { return null; }
 }
 
+function _cspInputQuote(itemId) {
+  try { return itemId&&typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.getPriceItemQuote?MARKET_INTEL.getPriceItemQuote('input',itemId):null; }
+  catch(_) { return null; }
+}
+
+function _cspCostRowQuote(row) {
+  return row?.marketItemId ? _cspInputQuote(row.marketItemId) : row?.knowledgePriceKey ? _cspQuote(row.knowledgePriceKey) : null;
+}
+
+function _cspCostCoverage(rows) {
+  const active=(rows||[]).filter(r=>!r.skip&&(Number(r._dosePerAc??r.dosePerAc)||0)>0);
+  if(!active.length) return {ratio:0,percent:0,pricedValue:0,estimatedValue:0,knownCost:0,notEnough:true};
+  const usable=active.filter(r=>['current','manual'].includes(r._priceStatus)&&Number(r._ratePerUnit)>0);
+  const knownCost=usable.reduce((sum,r)=>sum+(Number(r._dosePerAc??r.dosePerAc)||0)*(Number(r._ratePerUnit)||0),0);
+  const referenceRates=active.map(r=>{
+    const saved=Number(r._priceSnapshot?.price);
+    const current=Number(r._ratePerUnit);
+    if(['current','manual'].includes(r._priceStatus)&&current>0) return {row:r,rate:current};
+    if(saved>0) return {row:r,rate:saved};
+    return {row:r,rate:null};
+  });
+  const fallbackRates=referenceRates.filter(x=>x.rate>0).map(x=>x.rate).sort((a,b)=>a-b);
+  const median=fallbackRates.length?fallbackRates[Math.floor(fallbackRates.length/2)]:0;
+  let estimatedValue=0,pricedValue=0,unvalued=false;
+  active.forEach(r=>{
+    const entry=referenceRates.find(x=>x.row===r);
+    const rate=entry?.rate||median;
+    const value=(Number(r._dosePerAc??r.dosePerAc)||0)*rate;
+    if(!(rate>0)){unvalued=true;return;}
+    estimatedValue+=value;
+    if(['current','manual'].includes(r._priceStatus)&&Number(r._ratePerUnit)>0) pricedValue+=value;
+  });
+  const ratio=unvalued||!(estimatedValue>0)?0:Math.min(1,pricedValue/estimatedValue);
+  return {ratio,percent:Math.round(ratio*100),pricedValue,estimatedValue,knownCost,notEnough:ratio<0.6,estimateApproximate:referenceRates.some(x=>!(x.rate>0))};
+}
+
+function _cspCostPriceSummary(rows) {
+  const active=(rows||[]).filter(r=>!r.skip);
+  const priced=active.filter(r=>(Number(r._dosePerAc??r.dosePerAc)||0)>0&&Number(r._ratePerUnit)>0&&['current','manual'].includes(r._priceStatus));
+  const stale=active.filter(r=>{
+    const quote=_cspCostRowQuote(r);
+    return quote?.status==='stale'||r._priceStatus==='stale';
+  }).length;
+  let low=0,high=0,rangeItems=0;
+  active.forEach(r=>{
+    const dose=Number(r._dosePerAc??r.dosePerAc)||0; if(!(dose>0)) return;
+    const quote=_cspCostRowQuote(r);
+    const history=(quote?.recentQuotes||[]).filter(q=>Number(q.price)>0&&_cspUnitsMatch(q.unit||quote.unit,r.unit));
+    let rates=history.map(q=>Number(q.price));
+    if(!rates.length&&Number(r._ratePerUnit)>0) rates=[Number(r._ratePerUnit)];
+    if(!rates.length) return;
+    rates=rates.slice(0,3);
+    low+=dose*Math.min(...rates); high+=dose*Math.max(...rates);
+    if(history.length>1) rangeItems++;
+  });
+  return {priced:priced.length,total:active.length,stale,low,high,rangeItems,hasRange:rangeItems>0};
+}
+
+function _cspCostPriceSummaryHtml(summary) {
+  const range=summary.hasRange?` · last 1–3 comparable quotes: ${fmtRs(summary.low)}–${fmtRs(summary.high)} / ac`:'';
+  return `${summary.priced} of ${summary.total} active cost lines priced${summary.stale?` · ${summary.stale} linked quote(s) stale`:''}${range}`;
+}
+
 function _cspPriceItemQuote(itemId) {
   try { return itemId&&typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.getPriceItemQuote?MARKET_INTEL.getPriceItemQuote('commodity',itemId):null; }
   catch(_) { return null; }
@@ -147,6 +210,7 @@ function cspRefreshRevenueEstimate() {
   const rows=_csp.rows.filter(r=>!r.skip);
   const costPerAc=rows.reduce((s,r)=>s+(parseFloat(r._dosePerAc)||0)*(parseFloat(r._ratePerUnit)||0),0);
   const e=_cspRevenueEconomics(costPerAc), output=e.output, q=output.quote;
+  if(_cspCostCoverage(rows).ratio<0.6) e.margin=null;
   const status=document.getElementById('csp-output-price-status');
   const marketStatus=q?.status==='current'?`Market Prices quote: ${q.currency||afmCurrencyLabel()} ${Number(q.price).toLocaleString('en-US')} / ${q.unit} · ${q.date||'date not recorded'}`:q?.status==='stale'?`Market Prices quote is stale (${q.date||'date unknown'}); update it or enter a plan-only override.`:q?.status==='currency_mismatch'?`Saved quote is in ${q.previousCurrency}; update it in ${afmCurrencyLabel()} or enter a plan-only override.`:'No current linked sale quote. Add one in Market Prices or enter a plan-only override.';
   if(status) status.textContent=output.hasOverride?`Plan-only override: ${afmCurrencyLabel()} ${Number(output.price).toLocaleString('en-US')} / ${output.unit}. ${marketStatus}`:marketStatus;
@@ -185,7 +249,7 @@ function _cspTotalAcres() {
 function _cspLoadCrop(cropName) {
   const data=CROP_SEASON_DATA[cropName]; if(!data) return [];
   return (data.stages||[]).map((s,i)=>{
-    const quote=s.knowledgePriceKey?_cspQuote(s.knowledgePriceKey):null;
+    const quote=s.marketItemId?_cspInputQuote(s.marketItemId):(s.knowledgePriceKey?_cspQuote(s.knowledgePriceKey):null);
     const current=quote?.status==='current'&&_cspUnitsMatch(quote.unit,s.unit);
     const status=quote?.status==='current'&&!current?'unit_mismatch':quote?.status||'missing';
     return {...s,id:s.id||uid(),skip:!!s.skipByDefault,_dosePerAc:Number(s.dosePerAc)||0,_ratePerUnit:current?Number(quote.price)||0:'',_rateIsLive:current,_priceStatus:status,_priceSnapshot:_cspQuoteSnapshot(quote),_priceUnit:quote?.unit||s.unit||'unit'};
@@ -200,7 +264,9 @@ function renderCropSeasonPlan() {
   const cropData = CROP_SEASON_DATA[_csp.crop] || {};
   const regionNotice = cropData.locallyApplicable ? '' : `<div class="card" style="border-left:4px solid #1570a6;font-size:12px;margin:12px">No dated crop schedule is validated for ${esc(FARM_KB.regionContext().label)}. The budget lines are editable planning categories; enter local quantities and current prices.</div>`;
   const reviewNotice = cropData.reviewNote ? `<div class="card" style="border-left:4px solid #e6a700;font-size:12px;margin:12px">${esc(cropData.reviewNote)}</div>` : '';
-  const scheduleWarning = `${regionNotice}${reviewNotice}`;
+  const roundStatus=typeof INPUT_PURCHASES!=='undefined'?INPUT_PURCHASES.marketRoundStatus():{stale:false,missed:0};
+  const roundNotice=roundStatus.stale?`<div class="card" style="border-left:4px solid #e6a700;font-size:12px;margin:12px">Price Round missed ${roundStatus.missed} times. Market-dependent forecast inputs are marked stale; verify local prices in Market Prices before relying on totals.</div>`:'';
+  const scheduleWarning = `${regionNotice}${reviewNotice}${roundNotice}`;
 
   const totalAcres = _cspTotalAcres();
   const selectedSoils=S.fields.filter(f=>_csp.selectedFields[f.id]).map(f=>({field:f,profile:FARM_KB.soilProfile(f)}));
@@ -286,11 +352,17 @@ function renderCropSeasonPlan() {
 
       <input class="csp-card-item${r.skip ? ' csp-item-muted' : ''}" style="width:100%;border:0;background:transparent;padding:4px 0;font-family:inherit;font-size:16px;font-weight:700;color:inherit" value="${esc(r.item)}" oninput="cspUpdateRow(${i},'item',this.value)" ${r.skip ? 'disabled' : ''}>
         <div class="csp-card-note">${esc(r.note)}${r.requiresReview?` <b style="color:#a16207">· Review before use</b>`:''}${r.referenceDosePerAc?` <span>Archived amount: ${esc(r.referenceDosePerAc)} ${esc(r.unit)} / acre</span>`:''}</div>
-        <label class="csp-edit-label" style="display:block;margin:6px 0 3px">Exact Local Market price link</label>
+        <label class="csp-edit-label" style="display:block;margin:6px 0 3px">In-house advisory price key</label>
         <select class="fsel" style="font-size:11px;padding:7px" onchange="cspLinkRowPrice(${i},this.value)" ${r.skip ? 'disabled' : ''}>
           <option value="">No linked price key · enter rate manually</option>
           ${(CROP_SEASON_DATA[_csp.crop]?.costPriceKeys||[]).map(k=>`<option value="${esc(k.id)}" ${r.knowledgePriceKey===k.id?'selected':''}>${esc(k.title)}</option>`).join('')}
         </select>
+        <label class="csp-edit-label" style="display:block;margin:7px 0 3px">Exact Market Prices input ID</label>
+        <select class="fsel" style="font-size:11px;padding:7px" onchange="cspLinkRowInput(${i},this.value)" ${r.skip ? 'disabled' : ''}>
+          <option value="">No catalog input ID · use advisory key or plan override</option>
+          ${(typeof MARKET_INTEL!=='undefined'?MARKET_INTEL.listPriceItems('input'):[]).map(x=>`<option value="${esc(x.id)}" ${String(r.marketItemId||'')===String(x.id)?'selected':''}>${esc(x.label)} · ${esc(x.unit||'')}</option>`).join('')}
+        </select>
+        ${r.marketItemId?`<div style="font-size:10px;color:${r._priceStatus==='current'?'var(--gm)':r._priceStatus==='unit_mismatch'||r._priceStatus==='stale'?'#b45309':'var(--g4)'};margin-top:3px">Catalog ID ${esc(r.marketItemId)} · ${r._priceStatus==='unit_mismatch'?`Quote unit (${esc(r._priceUnit||'unknown')}) does not match this quantity unit (${esc(r.unit||'unknown')}); no quote applied.`:r._priceStatus==='current'?`Current exact-ID quote · ${esc(r._priceUnit||'')}`:r._priceStatus==='stale'?'Saved catalog quote is stale.':'No current catalog quote.'}</div>`:''}
         ${r.knowledgePriceKey?`<div style="font-size:10px;color:${r._priceStatus==='current'?'var(--gm)':r._priceStatus==='unit_mismatch'||r._priceStatus==='stale'?'#b45309':'var(--g4)'};margin-top:3px">${r._priceStatus==='current'?`Current ${esc(afmCurrencyLabel())} quote · ${esc(r._priceUnit||'')}`:r._priceStatus==='manual'?'Using a manually entered rate; the exact price-key link is retained.':r._priceStatus==='unit_mismatch'?`Quote unit (${esc(r._priceUnit||'unknown')}) does not match this line (${esc(r.unit||'unknown')}); quote not used.`:r._priceStatus==='stale'?'Saved quote is stale; update it before using this cost estimate.':`No current quote · enter a rate or update it in Local Market.`}</div>`:''}
 
         <!-- EDIT ROW: dose + rate inputs side by side -->
@@ -345,8 +417,11 @@ function renderCropSeasonPlan() {
   // Summary
   const activeRows = _csp.rows.filter(r => !r.skip);
   const totalCostPerAc = activeRows.reduce((s, r) => s + (parseFloat(r._dosePerAc) || 0) * (parseFloat(r._ratePerUnit) || 0), 0);
-  const grandTotal = totalCostPerAc * totalAcres;
+  const costCoverage=_cspCostCoverage(activeRows), enoughPriceCoverage=costCoverage.ratio>=0.6;
+  const costPriceSummary=_cspCostPriceSummary(_csp.rows);
+  const grandTotal = enoughPriceCoverage ? totalCostPerAc * totalAcres : null;
   const revenueEconomics=_cspRevenueEconomics(totalCostPerAc);
+  if(!enoughPriceCoverage) revenueEconomics.margin=null;
   const outputEconomics=revenueEconomics.output;
   const incompleteRows=activeRows.filter(r=>!r.skip&&(!r.conditional&&!(Number(r._dosePerAc)>0)||!(Number(r._ratePerUnit)>0)||r.knowledgePriceKey&&!['current','manual'].includes(r._priceStatus)));
   const marketCommodityItems=typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.listPriceItems?MARKET_INTEL.listPriceItems('commodity'):[];
@@ -434,15 +509,17 @@ function renderCropSeasonPlan() {
       <div id="csp-tbody">${cardRows}</div>
 
       <!-- SUMMARY CARDS -->
+      <div class="hf-owe" id="csp-price-coverage" style="margin-top:8px">${esc(_cspCostPriceSummaryHtml(costPriceSummary))}</div>
+      ${!enoughPriceCoverage?`<div class="hf-owe" style="margin-top:8px">Not enough prices for a reliable season total: about ${costCoverage.percent}% of estimated input cost value has a current Market Prices quote or plan override. Add or verify prices until coverage reaches 60%.</div>`:''}
       <div style="margin-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <div style="background:var(--g1);border-radius:12px;padding:14px">
           <div style="font-size:11px;color:var(--g4);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Cost per Acre</div>
-          <div style="font-size:26px;font-weight:800;color:var(--gm)" id="csp-val-cpa">${fmtRs(totalCostPerAc)}</div>
+          <div style="font-size:22px;font-weight:800;color:var(--gm)" id="csp-val-cpa">${enoughPriceCoverage?fmtRs(totalCostPerAc):'Not enough prices'}</div>
           <div style="font-size:11px;color:var(--g4);margin-top:2px">${activeRows.length} active inputs / ${_csp.rows.length} total</div>
         </div>
         <div style="background:var(--gll);border-radius:12px;padding:14px;border:1.5px solid var(--gm)">
           <div style="font-size:11px;color:var(--gm);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Total Season Cost</div>
-          <div style="font-size:26px;font-weight:800;color:var(--gm)" id="csp-val-gt">${fmtRs(grandTotal)}</div>
+          <div style="font-size:22px;font-weight:800;color:var(--gm)" id="csp-val-gt">${enoughPriceCoverage?fmtRs(grandTotal):'Not enough prices'}</div>
           <div style="font-size:11px;color:var(--gm);margin-top:2px">${totalAcres.toFixed(2)} acres</div>
         </div>
       </div>
@@ -557,6 +634,7 @@ function cspUseMarketOutputPrice() {
 
 function cspLinkRowPrice(index, priceKeyId) {
   const row=_csp.rows[index]; if(!row) return;
+  row.marketItemId='';
   if(!priceKeyId) {
     row.knowledgePriceKey=''; row._priceStatus=String(row._ratePerUnit??'').trim()===''?'missing':'manual'; row._priceUnit=''; row._rateIsLive=false;
     renderCropSeasonPlan(); return;
@@ -574,6 +652,28 @@ function cspLinkRowPrice(index, priceKeyId) {
   renderCropSeasonPlan();
 }
 
+function cspLinkRowInput(index,itemId) {
+  const row=_csp.rows[index]; if(!row) return;
+  if(!itemId) {
+    row.marketItemId=''; row._priceStatus=String(row._ratePerUnit??'').trim()===''?'missing':'manual'; row._rateIsLive=false;
+    renderCropSeasonPlan(); return;
+  }
+  const quote=_cspInputQuote(itemId);
+  row.marketItemId=String(itemId); row.knowledgePriceKey='';
+  row._priceUnit=quote?.unit||'unit';
+  const target=String(quote?.unit||'').replace(/^per\s+/i,'').trim();
+  let unitMatch=_cspUnitsMatch(quote?.unit,row.unit);
+  if(quote?.status==='current'&&!unitMatch&&target&&(['unit','local unit',''].includes(String(row.unit||'').toLowerCase())||confirm(`This item is quoted ${quote.unit}. Change this line's quantity unit from ${row.unit||'unit'} to ${target}? The numeric dose stays the same; review it before saving.`))) {
+    row.unit=target; unitMatch=_cspUnitsMatch(quote.unit,row.unit);
+  }
+  const current=quote?.status==='current'&&unitMatch&&Number(quote.price)>0;
+  const manual=String(row._ratePerUnit??'').trim()!==''&&row._priceStatus==='manual';
+  row._priceStatus=manual?'manual':quote?.status==='current'&&!unitMatch?'unit_mismatch':quote?.status||'missing';
+  if(!manual) row._ratePerUnit=current?Number(quote.price):'';
+  row._rateIsLive=!manual&&current; row._priceSnapshot=_cspQuoteSnapshot(quote);
+  renderCropSeasonPlan();
+}
+
 // Fetch fresh market prices then re-apply to current plan rows
 async function cspRefreshMarketRates(silent) {
   if (typeof MARKET_INTEL === 'undefined') { toast('⚠️ Market intelligence not loaded'); return; }
@@ -584,7 +684,7 @@ async function cspRefreshMarketRates(silent) {
       let liveRate = null;
       const manualRate=r._priceStatus==='manual'&&String(r._ratePerUnit??'').trim()!==''&&Number.isFinite(Number(r._ratePerUnit))&&Number(r._ratePerUnit)>=0;
       try {
-        const q=r.knowledgePriceKey?MARKET_INTEL.getKnowledgeQuote(r.knowledgePriceKey):null;
+        const q=r.marketItemId?MARKET_INTEL.getPriceItemQuote('input',r.marketItemId):(r.knowledgePriceKey?MARKET_INTEL.getKnowledgeQuote(r.knowledgePriceKey):null);
         const unitMatch=!!(q?.status==='current'&&_cspUnitsMatch(q.unit,r.unit));
         liveRate=unitMatch?q.price:null;
         r._priceStatus=manualRate?'manual':q?.status==='current'&&!unitMatch?'unit_mismatch':liveRate!==null?'current':q?.status||'missing';
@@ -593,7 +693,7 @@ async function cspRefreshMarketRates(silent) {
       } catch(e) {}
       return {
         ...r,
-      _ratePerUnit: r.knowledgePriceKey ? (manualRate?r._ratePerUnit:liveRate!==null?liveRate:'') : r._ratePerUnit,
+      _ratePerUnit: (r.knowledgePriceKey||r.marketItemId) ? (manualRate?r._ratePerUnit:liveRate!==null?liveRate:'') : r._ratePerUnit,
         _rateIsLive: !manualRate&&liveRate !== null,
       };
     });
@@ -632,13 +732,16 @@ function cspRecalcTotals() {
   const totalAcres = _cspTotalAcres();
   const activeRows = _csp.rows.filter(r => !r.skip);
   const totalCostPerAc = activeRows.reduce((s, r) => s + (parseFloat(r._dosePerAc) || 0) * (parseFloat(r._ratePerUnit) || 0), 0);
-  const grandTotal = totalCostPerAc * totalAcres;
+  const coverage=_cspCostCoverage(activeRows), enough=coverage.ratio>=0.6;
+  const grandTotal = enough ? totalCostPerAc * totalAcres : null;
 
   // Update summary card values
   const elCpa = document.getElementById('csp-val-cpa');
   const elGt  = document.getElementById('csp-val-gt');
-  if (elCpa) elCpa.textContent = fmtRs(totalCostPerAc);
-  if (elGt)  elGt.textContent  = fmtRs(grandTotal);
+  const coverageEl=document.getElementById('csp-price-coverage');
+  if (elCpa) elCpa.textContent = enough ? fmtRs(totalCostPerAc) : 'Not enough prices';
+  if (elGt)  elGt.textContent  = enough ? fmtRs(grandTotal) : 'Not enough prices';
+  if(coverageEl) coverageEl.textContent=_cspCostPriceSummaryHtml(_cspCostPriceSummary(_csp.rows));
 
   // Update per-row card cost cells (avoid full re-render on every keystroke)
   _csp.rows.forEach((r, i) => {
@@ -673,6 +776,8 @@ function cspSavePlan() {
   const activeRows = _csp.rows.filter(r => !r.skip);
   const costPerAc = activeRows.reduce((s, r) => s + (parseFloat(r._dosePerAc) || 0) * (parseFloat(r._ratePerUnit) || 0), 0);
   const economics=_cspRevenueEconomics(costPerAc), output=economics.output;
+  const costCoverage=_cspCostCoverage(activeRows), enoughPriceCoverage=costCoverage.ratio>=0.6;
+  if(!enoughPriceCoverage) economics.margin=null;
   const plan = {
     id: uid(),
     crop: _csp.crop,
@@ -696,8 +801,10 @@ function cspSavePlan() {
     estimatedRevenueTotal:economics.revenue===null?null:economics.revenue*totalAcres,
     partialMarginTotal:economics.margin===null?null:economics.margin*totalAcres,
     rows: _csp.rows.map(r => ({ ...r })),
-    costPerAc,
-    grandTotal: costPerAc * totalAcres,
+    costCoverage:{ratio:costCoverage.ratio,percent:costCoverage.percent,estimatedValue:costCoverage.estimatedValue,pricedValue:costCoverage.pricedValue},
+    costPerAc:enoughPriceCoverage?costPerAc:null,
+    grandTotal:enoughPriceCoverage?costPerAc * totalAcres:null,
+    marketPriceRoundStatus:typeof INPUT_PURCHASES!=='undefined'?INPUT_PURCHASES.marketRoundStatus():null,
     date: todayStr(),
   };
   S.cropSeasonPlans.push(plan);
@@ -714,8 +821,10 @@ function cspShareWhatsApp() {
   const totalAcres = _cspTotalAcres();
   const activeRows = _csp.rows.filter(r => !r.skip);
   const costPerAc = activeRows.reduce((s, r) => s + (parseFloat(r._dosePerAc) || 0) * (parseFloat(r._ratePerUnit) || 0), 0);
-  const grandTotal = costPerAc * totalAcres;
+  const costCoverage=_cspCostCoverage(activeRows), enoughPriceCoverage=costCoverage.ratio>=0.6;
+  const grandTotal = enoughPriceCoverage ? costPerAc * totalAcres : null;
   const economics=_cspRevenueEconomics(costPerAc);
+  if(!enoughPriceCoverage) economics.margin=null;
 
   let msg = `🌾 *${_csp.crop} Season Plan*\n`;
   msg += `Fields: ${fieldNames.join(', ')} (${totalAcres.toFixed(2)} ac)\n`;
@@ -729,12 +838,12 @@ function cspShareWhatsApp() {
   });
 
   msg += `\n──────────────\n`;
-  msg += `💰 Total Cost/Acre: *${fmtRs(costPerAc)}*\n`;
+  msg += `💰 Total Cost/Acre: *${enoughPriceCoverage?fmtRs(costPerAc):'Not enough prices ('+costCoverage.percent+'% coverage)'}*\n`;
   if(economics.output.revenue!==null) msg += `🌾 Main harvest revenue/Acre: *${fmtRs(economics.output.revenue)}* (${afmCurrencyLabel()} ${economics.output.price}/${economics.output.unit}, ${economics.output.source==='plan_override'?'plan override':'Market Prices'})\n`;
   economics.rows.filter(x=>x.revenue!==null).forEach(x=>{ msg += `↳ ${x.row.name}: ${x.quantity} ${x.row.unit}/ac × ${afmCurrencyLabel()} ${x.rate}/${x.row._priceUnit||x.row.unit} = *${fmtRs(x.revenue)}/ac*\n`; });
   msg += `📈 Total expected revenue/Acre: *${economics.revenue===null?'Not priced':fmtRs(economics.revenue)}*\n`;
   msg += `🌾 Partial margin/Acre: *${economics.margin===null?'Not priced':fmtRs(economics.margin)}*\n`;
-  msg += `💰 Cost total (${totalAcres.toFixed(2)} ac): *${fmtRs(grandTotal)}*`;
+  msg += `💰 Cost total (${totalAcres.toFixed(2)} ac): *${enoughPriceCoverage?fmtRs(grandTotal):'Not enough prices'}*`;
 
   window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank');
 }
@@ -754,8 +863,8 @@ function renderSavedCspPlans() {
               ${fmtDate(p.date)} · ${Number(p.totalAcres||0).toFixed(2)} ac · ${(p.rows || []).filter(r => !r.skip).length} cost lines · ${(p.revenueRows||[]).length} revenue lines
             </div>
             <div style="display:flex;gap:10px;margin-top:5px">
-              <div style="font-size:12px;color:var(--g4)">Per acre: <strong style="color:var(--gl)">${fmtRs(p.costPerAc)}</strong></div>
-              <div style="font-size:12px;color:var(--g4)">Total: <strong style="color:var(--gm)">${fmtRs(p.grandTotal)}</strong></div>
+              <div style="font-size:12px;color:var(--g4)">Per acre: <strong style="color:var(--gl)">${p.costPerAc===null?'Not enough prices':fmtRs(p.costPerAc)}</strong></div>
+              <div style="font-size:12px;color:var(--g4)">Total: <strong style="color:var(--gm)">${p.grandTotal===null?'Not enough prices':fmtRs(p.grandTotal)}</strong></div>
             </div>
             ${p.outputPriceSnapshot&&p.expectedYieldPerAc?`<div style="font-size:11px;color:var(--g4);margin-top:5px">Yield estimate: ${Number(p.expectedYieldPerAc).toLocaleString()} ${esc(p.outputPriceSnapshot.unit)} / ac · Market quote: ${esc(p.outputPriceSnapshot.currency)} ${Number(p.outputPriceSnapshot.price||0).toLocaleString()} on ${esc(p.outputPriceSnapshot.date||'undated')} · Used rate: ${p.outputPriceUsed==null?'—':fmtRs(p.outputPriceUsed)} / ${esc(p.outputPriceSnapshot.unit)}${p.outputPriceSource==='plan_override'?' · plan override':''}</div>`:''}
             ${(p.revenueRows||[]).length?`<div style="font-size:11px;color:var(--g4);margin-top:5px">${(p.revenueRows||[]).map(r=>`${esc(r.name)}: ${Number(r.quantityPerAc||0).toLocaleString()} ${esc(r.unit||'unit')}/ac × ${fmtRs(r._ratePerUnit||0)} = ${fmtRs((Number(r.quantityPerAc)||0)*(Number(r._ratePerUnit)||0))}/ac`).join('<br>')}</div>`:''}
