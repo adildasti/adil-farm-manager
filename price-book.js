@@ -15,6 +15,14 @@ const MARKET_INTEL = (() => {
 
   function settings() { return typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {}; }
   function currency() { return String(settings().currency || 'PKR').trim(); }
+  function defaultFreshnessDays(kind,def) {
+    if(kind==='commodity') return 7;
+    const category=String(def?.category||'').toLowerCase();
+    if(category==='running cost') return 7;
+    if(category==='fertilizer'||category==='micronutrient'||category==='seed & treatment') return 30;
+    if(category==='pesticide') return 14;
+    return STALE_DAYS;
+  }
   function profileKey() {
     const s=settings();
     const norm=v=>String(v||'').trim().toLocaleLowerCase().replace(/\s+/g,' ');
@@ -139,25 +147,36 @@ const MARKET_INTEL = (() => {
     const a = h[h.length - 1].price, b = h[h.length - 2].price;
     return {dir: a > b ? 'up' : a < b ? 'down' : 'flat', delta: a - b};
   }
-  function pack(id, defs) {
+  function pack(id, defs, kind='input') {
     const e = entry(id); if(!e || !(e.price > 0)) return null;
     const def = defs.find(d => d.id === id) || {};
     const t = trend(e);
     const age = ageDays(e.date);
     const savedCurrency = e.currency || currency();
     const currentContext=marketContext();
-    return {price: e.price, unit: e.unit || def.unit || '', currency:savedCurrency, marketCountry:e.marketCountry||currentContext.marketCountry, marketRegion:e.marketRegion||currentContext.marketRegion, knowledgeRegionId:e.knowledgeRegionId||currentContext.knowledgeRegionId, marketProfileKey:e.marketProfileKey||currentContext.marketProfileKey, currencyMismatch:savedCurrency!==currency(), trend: t.dir, delta: t.delta, note: e.note || '', date: e.date, ageDays: age, stale: age === null || age > STALE_DAYS};
+    const freshnessDays=Math.max(1,Number(S.priceItemFreshness?.[id])||defaultFreshnessDays(kind,def));
+    const history=e.history||[];
+    const latestDate=e.date||'';
+    const recent=history.filter(h=>h.date&&latestDate&&Math.abs(ageDays(h.date)-ageDays(latestDate))<=7&&Number(h.price)>0);
+    const min=recent.length?Math.min(...recent.map(h=>Number(h.price))):0, max=recent.length?Math.max(...recent.map(h=>Number(h.price))):0;
+    const conflict=recent.length>1&&min>0&&((max-min)/min)>0.15;
+    const unit=e.unit||def.unit||'';
+    const unitKey=v=>String(v||'').trim().toLocaleLowerCase().replace(/^per\s+/,'').replace(/\s+/g,' ');
+    const recentQuotes=history.filter(h=>Number(h.price)>0&&unitKey(h.unit||unit)===unitKey(unit)&&(h.currency||savedCurrency)===savedCurrency)
+      .slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).slice(0,3).map(h=>({price:Number(h.price),date:h.date||'',source:h.source||'manual',currency:h.currency||savedCurrency,unit:h.unit||unit,supplierName:h.supplierName||''}));
+    return {price: e.price, unit, currency:savedCurrency, marketCountry:e.marketCountry||currentContext.marketCountry, marketRegion:e.marketRegion||currentContext.marketRegion, knowledgeRegionId:e.knowledgeRegionId||currentContext.knowledgeRegionId, marketProfileKey:e.marketProfileKey||currentContext.marketProfileKey, currencyMismatch:savedCurrency!==currency(), trend: t.dir, delta: t.delta, note: e.note || '', date: e.date, ageDays: age, freshnessDays, stale: age === null || age >= freshnessDays, source:e.source||history[history.length-1]?.source||'manual', supplierName:e.supplierName||'', conflict, competingQuotes:conflict?recent.slice().sort((a,b)=>Number(a.price)-Number(b.price)):[],recentQuotes};
   }
 
   // ---------------------------------------------------------- public data API (same shape as before)
-  function getPrice(id) { return pack(id, allDefs().commodities); }
-  function getInput(id) { return pack(id, allDefs().inputs); }
+  function getPrice(id) { return pack(id, allDefs().commodities, 'commodity'); }
+  function getInput(id) { return pack(id, allDefs().inputs, 'input'); }
   function quoteForItem(kind, id) {
     const isCommodity=kind==='commodity';
+    const resolvedKind=isCommodity?'commodity':'input';
     const defs=allDefs()[isCommodity?'commodities':'inputs'];
     const def=defs.find(d=>String(d.id)===String(id));
     if(!def) return null;
-    const p=pack(def.id,defs);
+    const p=pack(def.id,defs,resolvedKind);
     if(!p) return {...marketContext(),price:null,unit:def.unit||'',date:null,ageDays:null,stale:true,status:'missing',itemId:def.id,kind,label:def.label};
     const status=p.currencyMismatch?'currency_mismatch':p.stale?'stale':'current';
     return {...p,price:p.currencyMismatch?null:p.price,status,previousCurrency:p.currencyMismatch?p.currency:undefined,itemId:def.id,kind,label:def.label};
@@ -221,6 +240,86 @@ const MARKET_INTEL = (() => {
   }
   function priceCount() { return Object.values(book().items).filter(e => e.price > 0).length; }
 
+  function profileAt(key) {
+    const root=book();
+    const rootBook=S.priceBook;
+    const profileKeyValue=key||root.profileKey;
+    if(!rootBook.profiles[profileKeyValue]||typeof rootBook.profiles[profileKeyValue]!=='object') rootBook.profiles[profileKeyValue]={items:{}};
+    if(!rootBook.profiles[profileKeyValue].items||typeof rootBook.profiles[profileKeyValue].items!=='object') rootBook.profiles[profileKeyValue].items={};
+    return rootBook.profiles[profileKeyValue];
+  }
+  function rebuildHistoryItem(kind,id,profile) {
+    const list=profile?.items?.[id]?.history||[];
+    const priority=source=>kind==='commodity'?({realized_sale:3,manual:2,price_round:1}[source]||0):({price_round:3,own_purchase:2,manual:1}[source]||0);
+    list.sort((a,b)=>(a.date||'').localeCompare(b.date||'')||priority(a.source)-priority(b.source)||(a.createdAt||'').localeCompare(b.createdAt||''));
+    if(!list.length) { delete profile.items[id]; return; }
+    const last=list[list.length-1];
+    const def=allDefs()[kind==='commodity'?'commodities':'inputs'].find(d=>String(d.id)===String(id))||{};
+    profile.items[id]={...last,price:last.price,date:last.date,note:last.note||'',currency:last.currency||currency(),unit:last.unit||def.unit||'',marketCountry:last.marketCountry||settings().marketCountry||'Pakistan',marketRegion:last.marketRegion||settings().marketRegion||'',knowledgeRegionId:last.knowledgeRegionId||settings().knowledgeRegionId||'',marketProfileKey:profile.profileKey||profileKey(),history:list.slice(-100)};
+  }
+  function recordSourceQuote(kind,id,quote) {
+    const profile=profileAt(quote.marketProfileKey);
+    profile.profileKey=quote.marketProfileKey||profileKey();
+    const prev=profile.items[id]||{history:[]};
+    const history=(prev.history||[]).filter(h=>h.sourceRecordId!==quote.sourceRecordId);
+    history.push({...quote,kind,itemId:id,createdAt:quote.createdAt||new Date().toISOString()});
+    profile.items[id]={...prev,history};
+    rebuildHistoryItem(kind,id,profile);
+  }
+  function recordInputPurchaseQuote(id,purchase) {
+    const def=allDefs().inputs.find(d=>String(d.id)===String(id)); if(!def||!(Number(purchase.marketUnitRate)>0)) return false;
+    const s=settings();
+    recordSourceQuote('input',id,{date:purchase.date,price:Number(purchase.marketUnitRate),currency:purchase.currency||currency(),unit:def.unit||`per ${purchase.marketUnit||purchase.baseUnit}`,
+      source:'own_purchase',sourceRecordId:purchase.id,supplierId:purchase.supplierId||'',supplierName:purchase.supplierName||'',quantity:purchase.quantity??null,purchaseUnit:purchase.unitLabel||'',baseQuantity:purchase.baseQuantity??null,baseUnit:purchase.baseUnit||'',
+      marketCountry:purchase.marketCountry||s.marketCountry||'Pakistan',marketRegion:purchase.marketRegion||s.marketRegion||'',knowledgeRegionId:purchase.knowledgeRegionId||s.knowledgeRegionId||'',marketProfileKey:purchase.marketProfileKey||profileKey(),note:'Own purchase'});
+    return true;
+  }
+  function recordRoundQuote(id,quote) {
+    const def=allDefs().inputs.find(d=>String(d.id)===String(id));
+    if(!def||!(Number(quote.price)>0)) return false;
+    const s=settings();
+    recordSourceQuote('input',id,{date:quote.date||todayS(),price:Number(quote.price),currency:currency(),unit:quote.unit||def.unit||'',source:'price_round',sourceRecordId:quote.sourceRecordId||`round-${id}-${quote.date||todayS()}`,
+      supplierId:quote.supplierId||'',supplierName:quote.supplierName||'',marketCountry:s.marketCountry||'Pakistan',marketRegion:s.marketRegion||'',knowledgeRegionId:s.knowledgeRegionId||'',marketProfileKey:profileKey(),note:quote.note||'Weekly local price round'});
+    return true;
+  }
+  function recordHarvestSaleQuote(sale) {
+    const crop=String(sale.crop||'').trim().toLocaleLowerCase();
+    const matches=COMMODITY_DEFS.filter(d=>String(d.cropKey||'').trim().toLocaleLowerCase()===crop||String(d.label||'').trim().toLocaleLowerCase()===crop);
+    if(matches.length!==1||!(Number(sale.rate)>0)) return false;
+    const def=matches[0];
+    const s=settings();
+    recordSourceQuote('commodity',def.id,{date:sale.date,price:Number(sale.rate),currency:currency(),unit:def.unit||'per Maund',source:'realized_sale',sourceRecordId:sale.sourceRecordId||sale.id,
+      quantity:Number(sale.quantity)||null,purchaseUnit:'Maund',marketCountry:s.marketCountry||'Pakistan',marketRegion:s.marketRegion||'',knowledgeRegionId:s.knowledgeRegionId||'',marketProfileKey:profileKey(),note:'Realized farm sale'});
+    return true;
+  }
+  function removeSourceQuote(sourceRecordId) {
+    if(!S.priceBook?.profiles) return false;
+    let removed=false;
+    Object.values(S.priceBook.profiles).forEach(profile=>{
+      if(!profile?.items) return;
+      Object.keys(profile.items).forEach(id=>{
+        const entry=profile.items[id]; const before=(entry.history||[]).length;
+        entry.history=(entry.history||[]).filter(h=>h.sourceRecordId!==sourceRecordId);
+        if(entry.history.length!==before) { removed=true; rebuildHistoryItem(entry.kind||((allDefs().commodities.some(d=>d.id===id))?'commodity':'input'),id,profile); }
+      });
+    });
+    return removed;
+  }
+  function ensureInputItem(item) {
+    const b=book();
+    if(b.custom.some(x=>x.kind==='input'&&String(x.id)===String(item.id))) return item.id;
+    const id=String(item.id||('custom_input_'+Math.random().toString(36).slice(2,9)));
+    const collision=b.custom.find(x=>x.id===id);
+    if(collision) return collision.id;
+    b.custom.push({id,kind:'input',label:String(item.label||id),unit:String(item.unit||'per local purchase unit'),emoji:item.emoji||'🧪',category:item.category||'Other',inputCatalogId:item.inputCatalogId||'',planItemMatch:[]});
+    return id;
+  }
+  function setFreshnessDays(id,days) {
+    const n=Number(days); if(!Number.isFinite(n)||n<1||n>365) return false;
+    if(!S.priceItemFreshness||typeof S.priceItemFreshness!=='object') S.priceItemFreshness={};
+    S.priceItemFreshness[String(id)]=Math.round(n); save(); afterChange(); return true;
+  }
+
   // ---------------------------------------------------------- activity form hint
   function enrichActivityModal(type) {
     const el = document.getElementById('market-price-hint');
@@ -279,10 +378,10 @@ const MARKET_INTEL = (() => {
     if(!exactUnit) { toast('Enter the exact sale or purchase unit for this market price.'); return; }
     if(customDef&&unit) customDef.unit=unit;
     const b = book(), prev = b.items[_edit.id] || {history: []};
-    const hist = (prev.history || []).filter(h => h.date !== date || (h.currency && h.currency !== currency()));
-    hist.push({date, price, currency:currency(),unit:exactUnit,marketCountry:s.marketCountry||'Pakistan',marketRegion:s.marketRegion||'',knowledgeRegionId:s.knowledgeRegionId||''}); hist.sort((x, y) => x.date.localeCompare(y.date));
+    const hist = (prev.history || []).filter(h => h.date !== date || (h.currency && h.currency !== currency()) || (h.source && h.source !== 'manual'));
+    hist.push({date, price, currency:currency(),unit:exactUnit,source:'manual',marketCountry:s.marketCountry||'Pakistan',marketRegion:s.marketRegion||'',knowledgeRegionId:s.knowledgeRegionId||''}); hist.sort((x, y) => x.date.localeCompare(y.date));
     const last = hist[hist.length - 1];
-    b.items[_edit.id] = {price: last.price, date: last.date, note, currency:currency(), marketCountry:s.marketCountry||'Pakistan',marketRegion:s.marketRegion||'',knowledgeRegionId:s.knowledgeRegionId||'',marketProfileKey:b.profileKey,unit:exactUnit, history: hist.slice(-30)};
+    b.items[_edit.id] = {price: last.price, date: last.date, note, currency:currency(), source:'manual', marketCountry:s.marketCountry||'Pakistan',marketRegion:s.marketRegion||'',knowledgeRegionId:s.knowledgeRegionId||'',marketProfileKey:b.profileKey,unit:exactUnit, history: hist.slice(-100)};
     _edit = null; save(); closeGenericModal(); afterChange(); toast('Price saved');
   }
   function clearPrice() {
@@ -329,12 +428,14 @@ const MARKET_INTEL = (() => {
     const arrow = p ? (p.trend === 'up' ? '▲' : p.trend === 'down' ? '▼' : '•') : '';
     const col = p ? (p.trend === 'up' ? '#2e7d32' : p.trend === 'down' ? '#c62828' : 'var(--g4)') : 'var(--g4)';
     const hist = e && e.history && e.history.length > 1 ? e.history.slice(-5).map(h => `${short(h.date)} ${Number(h.price).toLocaleString('en-US')}`).join(' · ') : '';
+    const competing=p?.conflict?`<div style="font-size:10px;color:#9a6700;margin-top:3px"><b>Price spread over 15% in 7 days:</b> ${p.competingQuotes.map(q=>`${ESC(q.currency||currency())} ${Number(q.price).toLocaleString()} · ${ESC(q.source==='own_purchase'?'own purchase':q.source==='realized_sale'?'realized sale':q.source||'manual')}${q.supplierName?' · '+ESC(q.supplierName):''} · ${ESC(q.date)}`).join(' | ')}</div>`:'';
+    const sourceLine=p?`<br>Source: ${ESC(p.source==='own_purchase'?'own purchase':p.source==='realized_sale'?'realized sale':p.source||'manual')}${p.supplierName?' · '+ESC(p.supplierName):''}`:'';
     return `<div class="hf-card" style="border-left-color:${p ? (p.stale ? '#f9a825' : '#2e7d32') : 'var(--g2)'}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <div style="min-width:0"><h4>${def.emoji || ''} ${ESC(def.label)}</h4><div class="sub">${p ? `Updated ${ageText(p.date)}${p.stale ? ' <b style="color:#e65100">- update it, the market has moved on</b>' : ''}${p.note ? '<br>' + ESC(p.note) : ''}` : 'No price yet'}${hist ? '<br><span style="opacity:.7">' + ESC(hist) + '</span>' : ''}</div></div>
+        <div style="min-width:0"><h4>${def.emoji || ''} ${ESC(def.label)}</h4><div class="sub">${p ? `Updated ${ageText(p.date)}${p.stale ? ' <b style="color:#e65100">- update it, the market has moved on</b>' : ''}${p.note ? '<br>' + ESC(p.note) : ''}${sourceLine}` : 'No price yet'}${hist ? '<br><span style="opacity:.7">' + ESC(hist) + '</span>' : ''}${competing}</div></div>
         <div style="text-align:right;flex-shrink:0">${p ? `<div style="font-size:20px;font-weight:900;color:var(--g7)">${ESC(p.currency||currency())} ${Number(p.price).toLocaleString('en-US')}</div><div style="font-size:10px;color:var(--g4)">${ESC(p.unit)}</div>${p.currencyMismatch?`<div style="font-size:10px;color:#b45309">Saved in ${ESC(p.currency)} · update before using</div>`:''}<div style="font-size:11px;font-weight:800;color:${col}">${arrow} ${p.delta ? (p.delta > 0 ? '+' : '') + Number(p.delta).toLocaleString('en-US') : ''}</div>` : ''}</div>
       </div>
-      <div class="btns"><button class="edit-btn" onclick="MARKET_INTEL.openPrice('${kind}','${def.id}')">${p ? 'Update price' : 'Set price'}</button>${String(def.id).indexOf('c_') === 0 ? `<button class="del-btn" onclick="MARKET_INTEL.removeItem('${def.id}')">Remove</button>` : ''}</div></div>`;
+      <div class="btns"><button class="edit-btn" onclick="MARKET_INTEL.openPrice('${kind}','${def.id}')">${p ? 'Update price' : 'Set price'}</button>${String(def.id).indexOf('c_') === 0 ? `<button class="del-btn" onclick="MARKET_INTEL.removeItem('${def.id}')">Remove</button>` : ''}</div>${kind==='input'?`<div style="font-size:10px;color:var(--g4);margin-top:6px">Quote freshness limit <select class="fsel" style="display:inline-block;width:auto;padding:3px 6px;font-size:10px" onchange="MARKET_INTEL.setFreshnessDays('${def.id}',this.value)">${[7,14,30,60,90].map(n=>`<option value="${n}" ${(p?.freshnessDays||defaultFreshnessDays(kind,def))===n?'selected':''}>${n} days</option>`).join('')}</select></div>`:''}</div>`;
   }
   function short(d) { return new Date(d + 'T00:00:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'short'}); }
 
@@ -342,15 +443,16 @@ const MARKET_INTEL = (() => {
     const el = document.getElementById(elId || 'market-page-body'); if(!el) return;
     const defs = allDefs();
     const activeBook=book();
-    const stale = Object.keys(activeBook.items).filter(id => ageDays(activeBook.items[id].date) > STALE_DAYS).length;
+    const stale = defs.commodities.filter(d=>activeBook.items[d.id]&&quoteForItem('commodity',d.id)?.stale).length + defs.inputs.filter(d=>activeBook.items[d.id]&&quoteForItem('input',d.id)?.stale).length;
     const legacyCount=Object.keys(activeBook.legacy?.items||{}).length+Object.keys(activeBook.legacy?.mandiOverrides?.global||{}).length+Object.values(activeBook.legacy?.mandiOverrides?.byProfile||{}).reduce((n,v)=>n+(v&&typeof v==='object'?Object.keys(v).length:0),0);
     const s=settings();
     const scope=[s.marketCountry||'Pakistan',s.marketRegion||s.knowledgeRegionId||'Unspecified market',currency()].join(' · ');
     const cats = {};
     defs.inputs.forEach(d => { (cats[d.category || 'Other'] = cats[d.category || 'Other'] || []).push(d); });
     el.innerHTML = `<div style="padding:0 12px 24px">
-      <div class="hf-owe" style="background:var(--gp);border-color:var(--gl);color:var(--gm)">📒 Prices here are the ones <b>you</b> type. Nothing is fetched. Active price scope: <b>${ESC(scope)}</b>. Quotes are kept separate by market and currency; the advisor and Season Planner use only this selected profile.${stale ? `<br><b style="color:#e65100">${stale} price(s) are older than ${STALE_DAYS} days.</b>` : ''}${legacyCount ? `<br><b style="color:#9a6700">${legacyCount} old price item(s) had no saved market region. They remain in your backup history and are not used in this profile; enter a current local quote before using them.</b>` : ''}</div>
+      <div class="hf-owe" style="background:var(--gp);border-color:var(--gl);color:var(--gm)">📒 Prices here are the ones <b>you</b> type. Nothing is fetched. Active price scope: <b>${ESC(scope)}</b>. Quotes are kept separate by market and currency; the advisor and Season Planner use only this selected profile.${stale ? `<br><b style="color:#e65100">${stale} price(s) are older than their item freshness limits.</b>` : ''}${legacyCount ? `<br><b style="color:#9a6700">${legacyCount} old price item(s) had no saved market region. They remain in your backup history and are not used in this profile; enter a current local quote before using them.</b>` : ''}</div>
       <button class="btn-s" onclick="MARKET_INTEL.openAddItem()">+ Add a crop or input</button>
+      ${typeof INPUT_PURCHASES!=='undefined'?INPUT_PURCHASES.renderPriceRound()+INPUT_PURCHASES.renderLegacyBackfill()+INPUT_PURCHASES.renderPurchaseLedger():''}
       <div class="hf-sect">Crop sale prices</div>
       ${defs.commodities.map(d => priceCard(d, 'commodity')).join('')}
       ${Object.keys(cats).map(c => `<div class="hf-sect">${ESC(c)}</div>${cats[c].map(d => priceCard(d, 'input')).join('')}`).join('')}
@@ -366,6 +468,7 @@ const MARKET_INTEL = (() => {
 
   return {
     getPrice, getInput, getPriceItemQuote:quoteForItem, listPriceItems, getMandiPrices, enrichPlanRow, enrichActivityModal, getKnowledgeQuote, openKnowledgePrice,
+    currency, getMarketContext:marketContext, ensureInputItem, recordInputPurchaseQuote, recordRoundQuote, recordHarvestSaleQuote, removeSourceQuote, setFreshnessDays, defaultFreshnessDays,
     renderDashStrip, renderFullPage,
     forceRefresh: async function(elId) { renderFullPage(elId || 'market-page-body'); return true; },   // nothing to fetch: just redraw
     refresh: async function() { return true; },

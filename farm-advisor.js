@@ -556,7 +556,7 @@ const FARM_ADVISOR = (() => {
   // ---------------------------------------------------------- page + dashboard
   function tabsHtml() {
     const t = (k, l) => `<div class="section-tab ${_tab === k ? 'active' : ''}" data-tab="${k}" onclick="FARM_ADVISOR.showTab('${k}')">${l}</div>`;
-    return t('today', '🧭 Today') + t('sow', '🌱 Sow Now') + t('guide', '📘 Crop Guide');
+    return t('today', '🧭 Today') + t('sow', '🌱 Sow Now') + t('guide', '📘 Crop Guide') + t('climate', '🌦 Climate Timing');
   }
   function ensureTabs() {
     const bar = document.getElementById('engine-tabs'); if(!bar) return;
@@ -577,9 +577,9 @@ const FARM_ADVISOR = (() => {
   function renderIntelligencePage() {
     const el = document.getElementById('engine-page-content'); if(!el) return;
     ensureTabs();
-    if(!['today', 'sow', 'guide'].includes(_tab)) { _tab = 'today'; }
+    if(!['today', 'sow', 'guide', 'climate'].includes(_tab)) { _tab = 'today'; }
     document.querySelectorAll('#engine-tabs .section-tab').forEach(t => t.classList.toggle('active', t.getAttribute('data-tab') === _tab));
-    try { _tab === 'today' ? renderToday(el) : _tab === 'sow' ? renderSowNow(el) : renderGuide(el); }
+    try { _tab === 'today' ? renderToday(el) : _tab === 'sow' ? renderSowNow(el) : _tab === 'guide' ? renderGuide(el) : FARM_CLIMATE_TIMING.renderPage(el); }
     catch(e) { el.innerHTML = '<div style="padding:20px;font-size:13px;color:var(--rd)">The advisor could not read this farm data: ' + ESC(e.message) + '</div>'; }
   }
   async function checkKnowledgeUpdate(){

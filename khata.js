@@ -1549,6 +1549,24 @@ function khRecordPurchase(o) {
   if(o.paid > 0) S.khataEntries.push(mk({date:o.date, sign:1, mode:'money', amount:khR2(Math.min(o.paid, o.total)), note:`Paid at purchase${o.item ? ' - ' + o.item : ''}`}));
   return buy.id;
 }
+// Detailed input purchase link: use an already-selected stable Khata party ID.
+// This intentionally does not find or merge suppliers by a typed name.
+function khSyncInputPurchase(purchase, purchaseId) {
+  khEnsure();
+  const id=String(purchaseId||purchase?.id||'');
+  if(!id) return [];
+  S.khataEntries=(S.khataEntries||[]).filter(e=>e.inputPurchaseId!==id);
+  if(!purchase||purchase.status!=='complete'||!purchase.supplierId||!(Number(purchase.total)>0)) return [];
+  const party=khParty(String(purchase.supplierId));
+  if(!party) return [];
+  const now=new Date().toISOString();
+  const common={partyId:party.id,date:purchase.date,method:'',ref:'',attachments:[],createdAt:now,inputPurchaseId:id};
+  const goods={...common,id:uid(),sign:-1,mode:'goods',amount:khR2(purchase.total),item:purchase.itemName||'Input purchase',qty:purchase.quantity||'',unit:purchase.unitLabel||'',rate:purchase.rate||'',dueDate:Number(purchase.paidAmount)<Number(purchase.total)?(purchase.dueDate||''):'',note:'Input purchase',farm:null};
+  S.khataEntries.push(goods);
+  const paid=Math.min(Number(purchase.total)||0,Math.max(0,Number(purchase.paidAmount)||0));
+  if(paid>0) S.khataEntries.push({...common,id:uid(),sign:1,mode:'money',amount:khR2(paid),note:`Paid at input purchase · ${purchase.itemName||''}`.trim(),dueDate:''});
+  return S.khataEntries.filter(e=>e.inputPurchaseId===id).map(e=>e.id);
+}
 function khInvPayChange(pre) {
   const v = (document.getElementById(pre + '-pay') || {}).value;
   const more = document.getElementById(pre + '-pay-more'), pw = document.getElementById(pre + '-paid-wrap');

@@ -36,6 +36,11 @@ function defaultState() {
     reminders: [],
     tasks: [],
     inventory: [],
+    inputCatalog: [],
+    inputPurchases: [],
+    priceRounds: [],
+    priceRoundMeta: {enabled:false,startedAt:'',frequencyDays:7},
+    priceItemFreshness: {},
     tubewells: [],
     tubewellLogs: [],
     harvestLogs: [],
@@ -68,7 +73,7 @@ const AFM_STATE_STORE = 'state';
 const AFM_STATE_ID = 'farm';
 const AFM_ARRAY_KEYS = ['activities','cycles','fields','partners','crops','fertPlans','irrPlans',
   'pestPlans','cropSeasonPlans','loans','repayments','receivables','receivablePayments','settlements','notes',
-  'reminders','tasks','inventory','tubewells','tubewellLogs','harvestLogs','harvestDist',
+  'reminders','tasks','inventory','inputCatalog','inputPurchases','priceRounds','tubewells','tubewellLogs','harvestLogs','harvestDist',
   'harvestSacLogs','cottonPickings','cottonPickerPayments','harvestSales','harvestLots','khataParties','khataEntries',
   'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail'];
 let _afmDbPromise = null;
@@ -85,6 +90,8 @@ function normalizeStateShape(data) {
   if(!next.harvestSacSeq || typeof next.harvestSacSeq !== 'object') next.harvestSacSeq = {prefixA:'ABCD', prefixB:'ABCD', nextNo:1};
   if(!next.dataMeta || typeof next.dataMeta !== 'object' || Array.isArray(next.dataMeta)) next.dataMeta = {};
   if(!next.grainRates || typeof next.grainRates !== 'object' || Array.isArray(next.grainRates)) next.grainRates = {};
+  if(!next.priceRoundMeta || typeof next.priceRoundMeta !== 'object' || Array.isArray(next.priceRoundMeta)) next.priceRoundMeta = {enabled:false,startedAt:'',frequencyDays:7};
+  if(typeof next.priceItemFreshness !== 'object' || Array.isArray(next.priceItemFreshness) || !next.priceItemFreshness) next.priceItemFreshness = {};
   if(!next.dataMeta.migrations || typeof next.dataMeta.migrations !== 'object') next.dataMeta.migrations = {};
   // Livestock keeps groups, animals and an event log in one object (see livestock-core.js)
   if(!next.livestock || typeof next.livestock !== 'object' || Array.isArray(next.livestock)) next.livestock = { v: 1, groups: [], animals: [], events: [] };
@@ -2541,6 +2548,12 @@ function renderDash() {
   if(alertEl) {
     const alerts = [];
     const today = new Date(); today.setHours(0,0,0,0);
+    if(typeof INPUT_PURCHASES!=='undefined') {
+      const incompletePurchases=INPUT_PURCHASES.listIncomplete();
+      if(incompletePurchases) alerts.push({type:'info',text:`${incompletePurchases} input purchase detail${incompletePurchases===1?'':'s'} incomplete`,sub:'Add quantity and price details in Market Prices. Incomplete entries do not affect stock or price quotes.',page:'market',filter:''});
+      const priceRound=INPUT_PURCHASES.marketRoundStatus();
+      if(priceRound.stale) alerts.push({type:'danger',text:'Market Price Round overdue — forecasts may be stale',sub:`${priceRound.missed} weekly round(s) were missed. Verify prices for upcoming plans in Market Prices.`,page:'market',filter:''});
+    }
 
     // Last irrigation per field
     S.fields.forEach(f => {
@@ -5008,11 +5021,14 @@ function renderLedger(filter) {
       const wxBadge = (a.weatherTrigger || a.weatherActionType || a.type === 'Weather Action')
         ? `<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--bll);color:var(--bl)">weather log</span>`
         : '';
+      const inputDetailsBadge = typeof INPUT_PURCHASES!=='undefined' && ['Seed','Fertilizer','Spray'].includes(a.type)
+        ? `<button onclick="event.stopPropagation();INPUT_PURCHASES.openActivityDetails('${a.id}')" style="font-size:10px;padding:3px 7px;border-radius:10px;border:0;background:${a.inputPurchaseDetails?.status==='incomplete'?'var(--al)':'var(--bll)'};color:${a.inputPurchaseDetails?.status==='incomplete'?'#856404':'var(--bl)'};cursor:pointer">${a.inputPurchaseDetails?.status==='complete'?'purchase details':a.inputPurchaseDetails?'complete details':'＋ Add details'}</button>`
+        : '';
       const distBtn = (a.type==='Harvest' && isYield)
         ? `<div style="margin-top:6px"><button onclick="event.stopPropagation();openHarvestDistModal()" style="background:var(--gp);color:var(--gm);border:none;border-radius:7px;padding:5px 12px;font-size:11px;font-weight:600;cursor:pointer">⚖️ Log Distribution</button></div>`
         : '';
       const attStrip = activityAttachmentStrip(a);
-      html += `<div class="card-sm" data-id="${a.id}"><div class="act-header"><span class="act-badge ${badge}">${esc(a.type)}</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop?`<span style="font-size:11px;color:var(--g4)">${esc(a.crop)}</span>`:''}${cycleBadge}${wxBadge}</div><div class="act-amounts"><span class="act-total${isYield?' yield':''}">${amt}</span>${paidBadge}<div class="act-shares">${shares}</div></div>${a.note?`<div style="font-size:11px;color:var(--g4);margin-top:3px">${esc(a.note)}</div>`:''}${attStrip}${distBtn}</div>`;
+      html += `<div class="card-sm" data-id="${a.id}"><div class="act-header"><span class="act-badge ${badge}">${esc(a.type)}</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop?`<span style="font-size:11px;color:var(--g4)">${esc(a.crop)}</span>`:''}${cycleBadge}${wxBadge}${inputDetailsBadge}</div><div class="act-amounts"><span class="act-total${isYield?' yield':''}">${amt}</span>${paidBadge}<div class="act-shares">${shares}</div></div>${a.note?`<div style="font-size:11px;color:var(--g4);margin-top:3px">${esc(a.note)}</div>`:''}${attStrip}${distBtn}</div>`;
     });
   });
   feed.innerHTML = html;
@@ -5149,6 +5165,7 @@ function saveEditAct(id) {
     sourceId: prev.sourceId,
     attachments: editActivityAttachmentDraft.slice(),
   };
+  if(prev.realizedSaleRate && Number(prev.realizedSaleQty)>0) updated.realizedSaleRate=afmRoundMoney(_eaAmt/Number(prev.realizedSaleQty));
   if(!updated.cycleId) {
     const inferred = findCycleForActivity(updated);
     if(inferred) updated.cycleId = inferred.id;
@@ -5156,6 +5173,10 @@ function saveEditAct(id) {
   syncCycleFromActivity(updated);
   recordAuditTrail('activity', id, 'update', prev, updated);
   S.activities = S.activities.map(a => a.id===id ? updated : a);
+  if(prev.realizedSaleRate && typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.recordHarvestSaleQuote) {
+    MARKET_INTEL.removeSourceQuote(id);
+    MARKET_INTEL.recordHarvestSaleQuote({id,sourceRecordId:id,crop:updated.crop,quantity:updated.realizedSaleQty,rate:updated.realizedSaleRate,date:updated.date});
+  }
   refreshCycleHarvestState();
   save(); closeGenericModal(); renderLedger(); renderDash(); renderLedgerDerivedViewsIfActive(); toast('✅ Activity updated'); _cplReturnIfAny();
 }
@@ -5170,6 +5191,7 @@ function deleteAct(id) {
   if(target && REGISTER_MANAGED_SOURCES.includes(target.source)) { toast(`This entry is managed by ${managedWhere(target.source)}. Delete it there so both stay in sync.`); return; }
   const stockNote = target && target.inventoryUse ? `\n\n${target.inventoryUse.qty} ${target.inventoryUse.unit || ''} of ${target.inventoryUse.name} will go back into stock.` : '';
   if(!confirm('Delete this activity? This cannot be undone.' + stockNote)) return;
+  if(target?.realizedSaleRate && typeof MARKET_INTEL!=='undefined') MARKET_INTEL.removeSourceQuote(target.id);
   if(target && target.inventoryUse) restoreInventory(target);
   S.activities = S.activities.filter(a => a.id !== id);
   refreshCycleHarvestState();
@@ -5358,6 +5380,7 @@ function selectActType(t) {
     if(at) at.value = 'Field note';
   }
   toggleActWeatherFields(isWeather);
+  if(typeof INPUT_PURCHASES !== 'undefined') INPUT_PURCHASES.renderActivityFields(t);
 }
 
 function rebuildFieldChips() {
@@ -5435,6 +5458,9 @@ function updateSharePreview() {
 }
 
 function saveActivity() {
+  if(typeof INPUT_PURCHASES !== 'undefined' && INPUT_PURCHASES.isInputType(actType) && INPUT_PURCHASES.activityDraft(actType)) {
+    return INPUT_PURCHASES.saveActivityPurchase();
+  }
   const fields = Object.keys(selFields);
   if(!fields.length) { toast('⚠️ Select at least one field'); return; }
   const isH = actType==='Harvest', isLP = actType==='Labor (Partner)', isLO = actType==='Labor (Owner)', isIrr = actType==='Irrigation', isWeather = actType==='Weather Action';
@@ -5514,6 +5540,7 @@ function saveActivity() {
         cycleId: newAct.cycleId || '',
         amount: afmRoundMoney(amount * harvestPrice),
         unit: 'money', isMoney: true,
+        realizedSaleRate: harvestPrice, realizedSaleQty: amount, sourceHarvestActivityId: newAct.id,
         date: document.getElementById('act-date')?.value || todayStr(),
         note: `${amount} Mnd @ ${fmtRs(harvestPrice)}/Mnd`,
         ownerPct: op, partnerPct: 100-op,
@@ -5527,6 +5554,7 @@ function saveActivity() {
       ['harvest-buyer','harvest-received','harvest-due'].forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
       syncCycleFromActivity(saleAct);
       S.activities.unshift(saleAct);
+      if(typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.recordHarvestSaleQuote) MARKET_INTEL.recordHarvestSaleQuote({id:saleAct.id,sourceRecordId:saleAct.id,crop:saleAct.crop,quantity:amount,rate:harvestPrice,date:saleAct.date});
     }
   }
   save(); closeModalAct(); toast('✅ Activity saved'); showPage(newAct && newAct.type === 'Harvest' ? 'harvest-ledger' : 'ledger'); renderDash();
@@ -7043,13 +7071,19 @@ function renderReminders() {
 
 function toggleReminderDone(id) {
   const r=S.reminders.find(x=>x.id===id); if(!r) return;
-  r.done=!r.done; save(); renderReminders(); renderDash();
-  toast(r.done?'✅ Marked done':'↩️ Marked undone');
+  r.done=!r.done;
+  const completed=r.done;
+  if(completed&&r.priceRoundReminder&&typeof INPUT_PURCHASES!=='undefined') INPUT_PURCHASES.onPriceReminderDone(r.id);
+  save(); renderReminders(); renderDash();
+  toast(r.priceRoundReminder&&completed?'✅ Next Price Round reminder scheduled':r.done?'✅ Marked done':'↩️ Marked undone');
 }
 
 function deleteReminder(id) {
   if(!confirm('Delete this reminder?')) return;
-  S.reminders=S.reminders.filter(x=>x.id!==id); save(); renderReminders(); renderDash(); toast('Reminder deleted');
+  const reminder=S.reminders.find(x=>x.id===id);
+  if(reminder?.priceRoundReminder&&typeof INPUT_PURCHASES!=='undefined') INPUT_PURCHASES.disablePriceRounds();
+  else S.reminders=S.reminders.filter(x=>x.id!==id);
+  save(); renderReminders(); renderDash(); toast(reminder?.priceRoundReminder?'Weekly Price Round paused and reminder deleted':'Reminder deleted');
 }
 
 let _editRemId=null;
@@ -8292,15 +8326,17 @@ function openInventoryModal(id) {
   const item = id ? (S.inventory||[]).find(x=>x.id===id) : null;
   document.getElementById('generic-modal-title').textContent = id?'Edit Item':'Add Inventory Item';
   document.getElementById('generic-modal-body').innerHTML = `
+    ${!id?`<div class="hf-owe" style="margin:0 0 8px">Use <b>Record Purchase</b> for seed, fertilizer and spray bought now. This form is for equipment, other items, or an opening stock balance already on hand.</div>`:''}
     <div class="fg"><label class="fl">Item Name</label><input class="fi" id="iv-name" value="${item?.name||''}" placeholder="e.g. Imidacloprid 200SL"></div>
     <div class="frow">
-      <div class="fg"><label class="fl">Category</label><select class="fsel" id="iv-cat" onchange="toggleEqFields(this.value)">
+      <div class="fg"><label class="fl">Category</label><select class="fsel" id="iv-cat" onchange="toggleEqFields(this.value);toggleInputOpeningFields(this.value)">
         ${['Pesticide','Fertilizer','Seed','Equipment','Other'].map(c=>`<option ${(item?.category||'Pesticide')===c?'selected':''}>${c}</option>`).join('')}
       </select></div>
       <div class="fg"><label class="fl">Status</label><select class="fsel" id="iv-status">
         ${['active','finished'].map(s=>`<option value="${s}" ${(item?.status||'active')===s?'selected':''}>${s==='active'?'In Stock / Active':'Finished / Retired'}</option>`).join('')}
       </select></div>
     </div>
+    ${!id?`<div class="fg" id="iv-opening-stock-wrap" style="display:${['Seed','Fertilizer','Pesticide'].includes(item?.category||'Pesticide')?'':'none'}"><label style="display:flex;align-items:center;gap:7px;font-size:12px"><input type="checkbox" id="iv-opening-stock"> This is stock already on hand, not a new purchase</label><div style="font-size:10px;color:var(--g4);margin-top:3px">The value is only a starting inventory valuation; it does not create a cash expense, Khata entry or market quote.</div></div>`:''}
     <div class="frow">
       <div class="fg"><label class="fl">Quantity</label><input class="fi" type="number" id="iv-qty" value="${item?.qty??''}" placeholder="e.g. 5"></div>
       <div class="fg"><label class="fl">Unit</label><input class="fi" id="iv-unit" value="${item?.unit||''}" placeholder="L / Kg / Bag / Unit"></div>
@@ -8346,10 +8382,14 @@ function saveInventoryItem() {
   if(!name) { toast('⚠️ Enter item name'); return; }
   const existingItem = _editInvId ? (S.inventory || []).find(x => x.id === _editInvId) : null;
   const newQty = _numOrNull(document.getElementById('iv-qty').value);
+  const category=document.getElementById('iv-cat').value;
+  const isInputCategory=['Seed','Fertilizer','Pesticide'].includes(category);
+  const openingStock=!!document.getElementById('iv-opening-stock')?.checked;
+  if(!existingItem&&isInputCategory&&!openingStock) { toast('Record new seed, fertilizer or spray purchases through Record Purchase. For stock you already owned, mark it as an opening balance.'); return; }
   const item = {
     ...(existingItem || {}),
     id: _editInvId||uid(),
-    name, category: document.getElementById('iv-cat').value,
+    name, category,
     status: document.getElementById('iv-status').value,
     qty: newQty,
     paidBy: document.getElementById('iv-paidby')?.value || existingItem?.paidBy || 'owner',
@@ -8366,18 +8406,19 @@ function saveInventoryItem() {
     eqOwnership: document.getElementById('iv-eq-own')?.value||null,
     eqNextService: document.getElementById('iv-eq-svc')?.value||null,
     eqDepreciation: parseFloat(document.getElementById('iv-eq-dep')?.value)||null,
+    openingBalance:!!existingItem?.openingBalance||!existingItem&&isInputCategory&&openingStock,
   };
   if(!S.inventory) S.inventory=[];
   if(existingItem) {
     const delta = (newQty || 0) - (existingItem.qty || 0);
     if(newQty !== null && delta !== 0) item.moves.push({id:uid(), date:todayStr(), type:'adjust', qty:delta, note:'Edited stock quantity'});
   } else if(newQty) {
-    item.moves.push({id:uid(), date:item.purchaseDate || todayStr(), type:'purchase', qty:newQty, unitCost:item.costPerUnit || 0, note:'Opening stock'});
+    item.moves.push({id:uid(), date:item.purchaseDate || todayStr(), type:isInputCategory&&openingStock?'opening_balance':'purchase', qty:newQty, unitCost:item.costPerUnit || 0, note:isInputCategory&&openingStock?'Opening stock balance':'Opening stock'});
   }
   if(item.qty !== null && item.qty <= 0) item.status = 'finished';
   if(_editInvId) S.inventory = S.inventory.map(x=>x.id===_editInvId?item:x);
   else S.inventory.push(item);
-  if(!existingItem && typeof khPurchaseFromForm === 'function') {
+  if(!existingItem && !item.openingBalance && typeof khPurchaseFromForm === 'function') {
     khPurchaseFromForm('iv', {supplier:item.supplier, date:item.purchaseDate || todayStr(), total:Math.round((item.qty||0)*(item.costPerUnit||0)*100)/100, item:item.name, qty:item.qty||'', unit:item.unit||'', rate:item.costPerUnit||'', invId:item.id});
   }
   save(); closeGenericModal(); renderInventory(); renderDashIfActive();
@@ -8386,6 +8427,7 @@ function saveInventoryItem() {
 
 function openRestockModal(id) {
   const item = (S.inventory||[]).find(x=>x.id===id); if(!item) return;
+  if(typeof INPUT_PURCHASES!=='undefined' && INPUT_PURCHASES.openRestock(id)) return;
   document.getElementById('generic-modal-title').textContent = `➕ Restock: ${item.name}`;
   document.getElementById('generic-modal-body').innerHTML = `
     <div style="background:var(--g1);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px">In stock: <strong>${item.qty ?? 0} ${esc(item.unit||'')}</strong>${item.costPerUnit ? ` at ${fmtRs(item.costPerUnit)}/${esc(item.unit||'unit')}` : ''}</div>
@@ -8543,6 +8585,11 @@ function deleteInventoryItem(id) {
 function toggleEqFields(cat) {
   const el = document.getElementById('iv-eq-fields');
   if(el) el.style.display = cat==='Equipment' ? '' : 'none';
+}
+
+function toggleInputOpeningFields(cat) {
+  const el=document.getElementById('iv-opening-stock-wrap');
+  if(el) el.style.display=['Seed','Fertilizer','Pesticide'].includes(cat)?'':'none';
 }
 
 // ================================================================

@@ -380,6 +380,11 @@ test('price book isolates knowledge quotes by market region and currency and ret
   market.savePrice();
   assert.equal(market.getKnowledgeQuote(priceKey.id).price,3200);
   assert.equal(market.getKnowledgeQuote(priceKey.id).unit,'per quintal');
+  controls['pb-date'].value='2026-10-25'; // Exactly 30 days before the test date.
+  controls['pb-unit'].value='per kg'; controls['pb-price'].value='1800';
+  market.openPrice('input','boron'); market.savePrice();
+  assert.equal(market.getInput('boron').freshnessDays,30);
+  assert.equal(market.getInput('boron').stale,true,'a quote is stale on the day its freshness limit is reached');
   settings.marketCountry='Pakistan';
   assert.equal(market.getKnowledgeQuote(priceKey.id).price,4100);
 });

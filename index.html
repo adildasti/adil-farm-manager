@@ -645,7 +645,8 @@
 <div class="page" id="page-inventory">
   <div class="ph">
     <div class="pt">🏪 Inventory</div>
-    <button style="background:var(--gm);color:#fff;border:none;padding:8px 16px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openInventoryModal()">+ Add</button>
+    <button style="background:var(--bll);color:var(--gm);border:1px solid var(--gl);padding:8px 12px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="INPUT_PURCHASES.openModal({destination:'store'})">+ Record Purchase</button>
+    <button style="background:var(--gm);color:#fff;border:none;padding:8px 16px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="INPUT_PURCHASES.openAddChoice()">+ Add</button>
   </div>
   <div class="ledger-filters" id="inv-filter-tabs">
     <div class="fp active" onclick="filterInventory(this,'all')">All</div>
@@ -934,10 +935,12 @@
       <div class="mhdr"><button class="back-btn" onclick="backToStep1()">←</button><div class="mttl" id="step2-title">Select Fields</div><button class="mclose" onclick="closeModalAct()">×</button></div>
       <div class="mbody">
         <!-- Field select -->
+        <div id="activity-field-context">
         <div class="fg"><div class="fl">Select Fields</div><div class="field-select-list" id="field-select-list"></div></div>
         <!-- Crop -->
         <div class="fg"><label class="fl">Crop</label><select class="fsel" id="act-crop-select" onchange="rebuildCycleSelectForAdd()"></select></div>
         <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="act-cycle-select" onchange="applyCycleShareDefault()"></select><div style="font-size:10px;color:var(--g4);margin-top:3px">Auto links by crop, fields and date. Select a cycle if needed.</div></div>
+        </div>
         <!-- Harvest converter -->
         <div id="harvest-section" class="hidden">
           <div class="converter-box">
@@ -967,6 +970,7 @@
         </div>
         <!-- Market price hint (injected by MARKET_INTEL.enrichActivityModal) -->
         <div id="market-price-hint" style="display:none"></div>
+        <div id="activity-input-purchase-fields" class="hidden"></div>
         <!-- Expense -->
         <div id="expense-section">
           <div id="stock-use-section" class="hidden" style="background:var(--gp);border-radius:10px;padding:10px 12px;margin-bottom:10px">
@@ -978,7 +982,7 @@
             </div>
             <div id="stock-hint" style="font-size:11px;color:var(--g4);margin-top:4px"></div>
           </div>
-          <div class="fg"><label class="fl">Total Amount (Rs)</label><input class="fi" type="number" inputmode="numeric" placeholder="0" id="total-cost" oninput="calcDistribution()"></div>
+          <div class="fg" id="amount-only-cost-row"><label class="fl">Total Amount</label><input class="fi" type="number" inputmode="decimal" placeholder="0" id="total-cost" oninput="calcDistribution()"></div>
           <div class="fg" id="paid-by-section">
             <label class="fl" id="paid-by-label">Paid By</label>
             <div class="pb-row" id="paid-by-row">
@@ -994,7 +998,7 @@
           </div>
         </div>
         <!-- Share override -->
-        <div class="share-override">
+        <div class="share-override" id="activity-share-override">
           <div class="so-title">Contribution Split</div>
           <div id="act-share-hint" style="font-size:11px;color:var(--gm);margin-bottom:6px"></div>
           <div class="so-row">
@@ -1016,7 +1020,7 @@
         <!-- Common -->
         <div class="frow">
           <div class="fg" style="margin:0"><label class="fl">Date</label><input class="fi" type="date" id="act-date" onchange="rebuildCycleSelectForAdd()" style="padding:10px"></div>
-          <div class="fg" style="margin:0"><label class="fl">Note</label><input class="fi" type="text" id="act-note" placeholder="optional" style="padding:10px"></div>
+          <div class="fg" id="act-note-wrap" style="margin:0"><label class="fl">Note</label><input class="fi" type="text" id="act-note" placeholder="optional" style="padding:10px"></div>
         </div>
         <div class="attachment-box">
           <div class="attachment-head"><span>Reference Photos</span><small>Receipts, purchase slips, dispute proof</small></div>
@@ -1157,6 +1161,7 @@ function filterTasks(el, filter) {
 <script src="settings.js"></script>
 <script src="farm-knowledge-data.js"></script>
 <script src="farm-knowledge.js"></script>
+<script src="climate-timing.js"></script>
 <script src="farm-operations.js"></script>
 <script src="livestock-core.js"></script>
 <script src="livestock-intelligence.js"></script>
@@ -1167,6 +1172,7 @@ function filterTasks(el, filter) {
 <script src="livestock.js"></script>
 <script src="engine.js"></script>
 <script src="price-book.js"></script>
+<script src="input-purchases.js"></script>
 <script src="farm-advisor.js"></script>
 <script src="crop-calendar.js"></script>
 <script>

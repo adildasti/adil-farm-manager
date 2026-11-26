@@ -46,6 +46,25 @@ function buildKnowledgeRuntime() {
     ...(db.external_sources || []).map(source => source.id),
     ...(db.source_documents || []).map(source => source.source_id),
   ]);
+  const regionIds = new Set((db.regions || []).map(region => region.id));
+  if (!Array.isArray(db.climate_profiles)) throw new Error('Canonical knowledge database is missing its climate_profiles collection.');
+  const climateProfiles = db.climate_profiles;
+  unique(climateProfiles, 'id', 'climate profile');
+  for (const profile of climateProfiles) {
+    if (!cropIds.has(profile.crop_id) || !regionIds.has(profile.region_id)) throw new Error(`Climate profile references an unknown crop or region: ${profile.id}`);
+    for (const sourceId of profile.source_ids || []) if (!sourceIds.has(sourceId)) throw new Error(`Climate profile references unknown source: ${profile.id}/${sourceId}`);
+    unique(profile.sowing_trials || [], 'id', `${profile.id} sowing trial`);
+    for (const trial of profile.sowing_trials || []) {
+      for (const field of ['title', 'finding', 'context', 'transfer_limit']) if (!String(trial[field] || '').trim()) throw new Error(`Climate sowing trial is missing ${field}: ${profile.id}/${trial.id}`);
+      for (const sourceId of trial.source_ids || []) if (!sourceIds.has(sourceId)) throw new Error(`Climate sowing trial references unknown source: ${profile.id}/${trial.id}/${sourceId}`);
+    }
+    unique(profile.thermal_models || [], 'id', `${profile.id} thermal model`);
+    for (const model of profile.thermal_models || []) {
+      if (!String(model.name || '').trim() || !Number.isFinite(Number(model.base_c)) || !Number.isFinite(Number(model.ceiling_c)) || Number(model.ceiling_c) <= Number(model.base_c)) throw new Error(`Climate thermal model has invalid temperatures: ${profile.id}/${model.id}`);
+      if (!['daily_mean_minus_base_zero_if_max_above_ceiling', 'daily_mean_clamped_to_base_ceiling'].includes(model.method)) throw new Error(`Climate thermal model has unsupported method: ${profile.id}/${model.id}`);
+      for (const sourceId of model.source_ids || []) if (!sourceIds.has(sourceId)) throw new Error(`Climate thermal model references unknown source: ${profile.id}/${model.id}/${sourceId}`);
+    }
+  }
   for (const guide of fieldGuides) {
     const id = guide.id;
     if (!guide || !['crop', 'production_domain'].includes(guide.scope)) throw new Error(`Invalid field guide scope: ${id}`);
@@ -120,6 +139,7 @@ function buildKnowledgeRuntime() {
     productionDomains: db.production_domains,
     guides: db.farm_intelligence_guides,
     fieldGuides,
+    climateProfiles,
     soilTaxonomy: db.soil_taxonomy,
     fieldMoments: db.field_moments,
     livestockSchedules,
@@ -152,6 +172,7 @@ function buildKnowledgeRuntime() {
     domains: db.production_domains.length,
     guides: db.farm_intelligence_guides.length,
     fieldGuides: fieldGuides.length,
+    climateProfiles: climateProfiles.length,
     fieldMoments: db.field_moments.length,
     livestockSchedules: livestockSchedules.length,
     farmerStories: db.farmer_stories.length,

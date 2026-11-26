@@ -89,6 +89,27 @@ test('same-name parties on the same account side are flagged for review without 
   assert.equal(k.khFlagSameSidePartyNameDuplicates(),false,'the review warning is idempotent');
 });
 
+test('input purchase Khata sync uses the selected party ID and replaces its own entries on edit', () => {
+  const S = { khataParties: [{id:'supplier-a',name:'Ali',type:'Supplier'},{id:'supplier-b',name:'Ali',type:'Supplier'}], khataEntries:[] };
+  let seq=0;
+  const k=load('khata.js',['khEnsure','khParty','khSyncInputPurchase'],{
+    statements:[/const khR2 = /],globals:{S,uid:()=>`entry-${++seq}`}
+  });
+  const purchase={id:'purchase-1',status:'complete',supplierId:'supplier-b',supplierName:'Ali',itemName:'DAP',date:'2026-11-26',quantity:2,unitLabel:'50 kg bag',rate:12500,total:25000,paidAmount:10000};
+  const first=k.khSyncInputPurchase(purchase);
+  assert.equal(first.length,2);
+  assert.ok(S.khataEntries.every(e=>e.partyId==='supplier-b'));
+  assert.equal(S.khataEntries.find(e=>e.mode==='goods').amount,25000);
+  assert.equal(S.khataEntries.find(e=>e.mode==='money').amount,10000);
+
+  k.khSyncInputPurchase({...purchase,total:30000,paidAmount:0});
+  assert.equal(S.khataEntries.length,1);
+  assert.equal(S.khataEntries[0].partyId,'supplier-b');
+  assert.equal(S.khataEntries[0].amount,30000);
+  k.khSyncInputPurchase(null,'purchase-1');
+  assert.equal(S.khataEntries.length,0);
+});
+
 test('migration: flat interest with no stated tenure is accrued daily, not guessed as 12 months', () => {
   const S = { khataParties: [], khataEntries: [],
     loans: [{ id: 'l1', lender: 'Dealer', type: 'Informal', principal: 100000, rate: 10, interestType: 'flat', startDate: '2026-01-01', status: 'active' }],
