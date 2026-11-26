@@ -11,7 +11,7 @@
 //   • Bumped cache name so old broken SW is evicted on first load.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const CACHE = 'villicus-shell-v21';
+const CACHE = 'villicus-shell-v22';
 
 // Inside the Capacitor Android app the page is served from https://localhost
 // (no port). The APK already contains every file, so a service worker there
@@ -40,6 +40,8 @@ const SHELL = [
   '/farm-knowledge-data.js',
   '/farm-knowledge.js',
   '/farm-operations.js',
+  '/livestock-core.js',
+  '/livestock.js',
   '/farm-advisor.js',
   '/crop-calendar.js',
   '/knowledge/crop-intelligence-database/villicus-crop-knowledge.json',

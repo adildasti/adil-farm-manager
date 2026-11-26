@@ -232,8 +232,12 @@
     <button class="erp-hub-card" onclick="showPage('harvest-register')"><span>Harvest Register</span><small>Yield capture, picking logs, bags, and distribution</small></button>
     <button class="erp-hub-card" onclick="showPage('tracker')"><span>Crop Execution</span><small>Milestones and crop-stage variance tracking</small></button>
     <button class="erp-hub-card" onclick="showPage('plans')"><span>Season Planning</span><small>Crop season setup and agronomic plan templates</small></button>
+    <button class="erp-hub-card" onclick="showPage('livestock')"><span>Livestock</span><small>Groups, animals, feed, health records, and result per batch</small></button>
   </div>
 </div>
+
+<!-- ===== LIVESTOCK ===== -->
+<div class="page" id="page-livestock"><div id="ls-root"></div></div>
 
 <!-- ===== FINANCE HUB ===== -->
 <div class="page" id="page-finance">
@@ -1154,10 +1158,12 @@ function filterTasks(el, filter) {
 <script src="farm-knowledge-data.js"></script>
 <script src="farm-knowledge.js"></script>
 <script src="farm-operations.js"></script>
+<script src="livestock-core.js"></script>
 <script src="cloud-sync.js"></script>
 <script src="app.js"></script>
 <script src="khata.js"></script>
 <script src="harvest-flow.js"></script>
+<script src="livestock.js"></script>
 <script src="engine.js"></script>
 <script src="price-book.js"></script>
 <script src="farm-advisor.js"></script>

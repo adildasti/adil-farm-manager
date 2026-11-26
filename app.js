@@ -52,6 +52,7 @@ function defaultState() {
     cycleCostLog: [],
     fieldObservations: [],
     auditTrail: [],
+    livestock: { v: 1, groups: [], animals: [], events: [] },
     season: afmDefaultSeason(),
     mandiOverridesByProfile: {},
   };
@@ -85,6 +86,9 @@ function normalizeStateShape(data) {
   if(!next.dataMeta || typeof next.dataMeta !== 'object' || Array.isArray(next.dataMeta)) next.dataMeta = {};
   if(!next.grainRates || typeof next.grainRates !== 'object' || Array.isArray(next.grainRates)) next.grainRates = {};
   if(!next.dataMeta.migrations || typeof next.dataMeta.migrations !== 'object') next.dataMeta.migrations = {};
+  // Livestock keeps groups, animals and an event log in one object (see livestock-core.js)
+  if(!next.livestock || typeof next.livestock !== 'object' || Array.isArray(next.livestock)) next.livestock = { v: 1, groups: [], animals: [], events: [] };
+  ['groups','animals','events'].forEach(k => { if(!Array.isArray(next.livestock[k])) next.livestock[k] = []; });
   return next;
 }
 
@@ -1719,7 +1723,7 @@ function showPage(p) {
   if(pg) pg.classList.add('active');
   const navParent = {
     ledger:'operations', cycles:'operations', tasks:'operations', plans:'operations',
-    tracker:'operations', 'harvest-register':'operations', 'harvest-ledger':'operations', inventory:'admin',
+    tracker:'operations', livestock:'operations', 'harvest-register':'operations', 'harvest-ledger':'operations', inventory:'admin',
     analytics:'intelligence', weather:'intelligence', market:'intelligence',
     engine:'intelligence', 'crop-calendar':'intelligence', 'wx-action-log':'intelligence',
     cashflow:'finance', receivables:'finance', liab:'finance', khata:'finance', 'khata-party':'finance', settlement:'finance',
@@ -1727,12 +1731,13 @@ function showPage(p) {
     crops:'admin', mgmt:'admin', tubewell:'admin',
     datasync:'admin', settings:'admin', nb:'admin'
   };
-  const _fab = document.querySelector('.fab'); if(_fab) _fab.style.display = (p === 'khata' || p === 'khata-party') ? 'none' : '';
+  const _fab = document.querySelector('.fab'); if(_fab) _fab.style.display = (p === 'khata' || p === 'khata-party' || p === 'livestock') ? 'none' : '';
   const nb = document.getElementById('nav-'+(navParent[p] || p));
   if(nb) nb.classList.add('active');
   window.scrollTo(0,0);
   if(p==='dash') renderDash();
   if(p==='operations') renderOperationsHub();
+  if(p==='livestock' && typeof LIVESTOCK_UI !== 'undefined') LIVESTOCK_UI.renderPage();
   if(p==='finance') renderFinanceHub();
   if(p==='intelligence') renderIntelligenceHub();
   if(p==='admin') renderAdminHub();
