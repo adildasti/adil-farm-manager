@@ -1,8 +1,8 @@
 # Villicus Source Register
 
-Dataset version: 0.14.0<br>
+Dataset version: 0.15.0<br>
 Local files: 47 supplied, 44 unique source contents<br>
-Web sources: 146; source documents: 177; source claims: 143; farm-intelligence guides: 39
+Web sources: 157; source documents: 177; source claims: 143; farm-intelligence guides: 39; livestock schedules: 12; livestock scheduled tasks: 38
 
 ## User-supplied web pages
 
@@ -159,6 +159,17 @@ Web sources: 146; source documents: 177; source claims: 143; farm-intelligence g
 | uaf-lucerne-forage-management-2016 | [Forage yield and quality of alfalfa under cutting, seeding-rate and sowing-method treatments](https://psa.pastic.gov.pk/article/109930/forage-yield-potential-and-quality-attributes-of-alfalfa-medicago-sativa-l-under) | 2016 | A2 | reviewed_reference | Two Faisalabad growing seasons (2011-12 and 2012-13) tested treatment combinations and measured yield/quality. The reported outcome is a comparison trial, not a universal lucerne prescription; match soil, stand age, irrigation and feed objective. | Funding/conflict statement not available in the abstract record reviewed. |
 | pakbs-sorghum-hcn-rainfed-2012 | [Effect of cutting and post-cutting intervals on hydrogen cyanide in rain-fed sorghum forage](https://www.pakbs.org/pjbot/PDFs/44%283%29/17.pdf) | 2012 | A2 | reviewed_reference | One rain-fed research location and season tested three cultivars, three growth stages and four post-cut intervals. Results show within-study cultivar/stage variation; they are not a universal safe-feed guarantee or substitute for current feed testing and local veterinary/nutrition advice. | No funding/conflict statement identified in the article text reviewed. |
 | punjab-winter-vegetables-plan-2024-25 | [Winter Vegetables Production Plan 2024-25](https://agripunjab.gov.pk/system/files/Prod%20Plan%20Winter%20Veg.pdf) | 2024-25 | A1 | reviewed_reference | Season-specific 2024-25 plan in Urdu. Reuse general checks on nursery hygiene, fine root-crop seedbeds, timely scouting, irrigation by crop need and grading/packing only; do not carry its dates, rates or chemical recommendations into a future season. | Government extension publication; funding/conflict disclosure not stated in the PDF reviewed. |
+| penn-state-calf-colostrum-2026 | [Colostrum: Your Calf's Health Depends on It!](https://extension.psu.edu/colostrum-your-calfs-health-depends-on-it) |  | B1 | source_reviewed |  | Not stated in reviewed metadata; unknown. |
+| penn-state-calf-feeding-newborn | [Feeding the Newborn Dairy Calf](https://extension.psu.edu/feeding-the-newborn-dairy-calf) |  | B1 | source_reviewed |  | Not stated in reviewed metadata; unknown. |
+| penn-state-dairy-transition-2025 | [What Does Current Research Tell Us About Transition Cow Management?](https://extension.psu.edu/what-does-current-research-tell-us-about-transition-cow-management) |  | B1 | source_reviewed |  | Not stated in reviewed metadata; unknown. |
+| nddb-cow-buffalo-gestation-range | [Manual on Cow Comfort: Calving pointers](https://beta.nddb.coop/wp-content/uploads/2025/11/manual-cow-comfort-english.pdf) |  | B1 | source_reviewed |  | Not stated in reviewed metadata; unknown. |
+| penn-state-cow-gestation-range | [So You Want to Raise Beef Cattle?](https://extension.psu.edu/so-you-want-to-raise-beef-cattle) |  | B1 | source_reviewed |  | Not stated in reviewed metadata; unknown. |
+| penn-state-goat-gestation-range | [Dairy Goat Production](https://extension.psu.edu/dairy-goat-production) |  | B1 | source_reviewed |  | Not stated in reviewed metadata; unknown. |
+| penn-state-sheep-gestation-range | [Preparing for Lambing Season](https://extension.psu.edu/preparing-for-lambing-season) |  | B1 | source_reviewed |  | Not stated in reviewed metadata; unknown. |
+| penn-state-dairy-heat-stress-2025 | [Heat Stress Abatement Techniques for Dairy Cattle](https://extension.psu.edu/heat-stress-abatement-techniques-for-dairy-cattle) |  | B1 | source_reviewed |  | Not stated in reviewed metadata; unknown. |
+| nddb-buffalo-heat-comfort | [Manual on Cow Comfort: Heat stress pointers](https://beta.nddb.coop/wp-content/uploads/2025/11/manual-cow-comfort-english.pdf) |  | B1 | source_reviewed |  | Not stated in reviewed metadata; unknown. |
+| umn-layer-brooding-2026 | [Raising Layer Chicks and Pullets](https://extension.umn.edu/agriculture/animals-and-livestock/poultry/raising-layer-chicks-and-pullets) |  | B1 | source_reviewed |  | Not stated in reviewed metadata; unknown. |
+| journal-dairy-science-thi-formula | [Predicting rectal temperature and respiration rate responses in lactating dairy cows exposed to heat stress](https://www.journalofdairyscience.org/article/S0022-0302(20)30249-6/fulltext) |  | B1 | source_reviewed |  | Not stated in reviewed metadata; unknown. |
 
 ## Local files
 

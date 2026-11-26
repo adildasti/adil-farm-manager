@@ -2,9 +2,9 @@
   "schema_version": "1.5.0",
   "dataset": {
     "id": "villicus-crop-knowledge",
-    "version": "0.14.0",
+    "version": "0.15.0",
     "published_at": "2026-11-26",
-    "purpose": "Versioned, searchable crop and farm-production knowledge with source-text preservation, provenance, review status, soil context, and calendar inputs for Villicus Farm Intelligence. Version 0.3.0 adds source-reviewed economic, soil, IPM, livestock and postharvest decision guides for every catalog crop and production domain. Version 0.4.0 adds source- and region-specific thresholds, evidence-backed low-capital playbooks, a retrieval/display contract, a Local Market price-key contract, and reusable lessons from both preserved Taunsa plans. Version 0.6.0 adds staged farmer field guides for the supplied crop advisories and production enterprises, with explicit do/avoid cues, overlooked checks, source links, and field-correctable calendar prompts. Version 0.7.0 adds independent texture/salinity/sodicity axes, sourced stage-triggered field moments, farmer story provenance, and a cacheable data-only update path. Version 0.8.0 adds primary-source-checked farmer cases from Pakistan, India and Ethiopia; source-limited wheat field prompts for water, weed resistance, nutrient diagnosis, heat and harvest; and exact Market Prices keys for variable wheat straw and soil-test costs. Version 0.9.0 adds stage-triggered field moments for smallholder livestock, poultry, silage and preservation; shared goat/sheep evidence, Pakistan field/program comparisons, rice water-management research, and four explicit evidence/economics checks on every field moment. Version 0.10.0 adds eleven stage-linked crop prompts, five method-qualified Punjab threshold records, lower-capital postharvest/residue comparisons, a named Multan mango field trial, and a documented FAO maize scouting case. Values without full sample protocols remain monitoring references, never automatic treatment triggers. Version 0.11.0 adds a current Punjab soil/water testing directory, soil-conditioned potato/onion/citrus/maize field moments, a method-specific potato salinity reference, more actionable newborn-calf intake records, and a dynamic Punjab vaccine-notice lookup without hardcoded doses or dates. Version 0.12.0 adds newborn lamb/kid checks, locally grounded diarrhea and PPR triage, a low-cost silage dry-matter measurement prompt, and a corrected two-trial Pakistan creep-feeding evidence story with design, health, labor and historic cost caveats. The same release adds a Pakistan-calibrated calf water/starter/growth-record prompt that exposes source timing differences rather than making them universal. Version 0.13.0 adds the user-supplied ACIAR Pakistan salinity handbook and tree impact report as page-labelled searchable sources, a selectable salt-affected-land guide, current southern-Indus salinity research, a South Punjab cotton field-comparison prompt with design limits, and saltbush site/feed safeguards for goats and sheep. Version 0.14.0 adds ten source-linked stage guides and ten field moments for winter vegetables, oilseeds and forages; preserves a Faisalabad lucerne yield-quality trial and a Rawalpindi sorghum HCN trial with site, stage and transfer limits; and tightens Farm Intelligence citations so crop/domain cards link only to relevant evidence.",
+    "purpose": "Versioned, searchable crop and farm-production knowledge with source-text preservation, provenance, review status, soil context, and calendar inputs for Villicus Farm Intelligence. Version 0.3.0 adds source-reviewed economic, soil, IPM, livestock and postharvest decision guides for every catalog crop and production domain. Version 0.4.0 adds source- and region-specific thresholds, evidence-backed low-capital playbooks, a retrieval/display contract, a Local Market price-key contract, and reusable lessons from both preserved Taunsa plans. Version 0.6.0 adds staged farmer field guides for the supplied crop advisories and production enterprises, with explicit do/avoid cues, overlooked checks, source links, and field-correctable calendar prompts. Version 0.7.0 adds independent texture/salinity/sodicity axes, sourced stage-triggered field moments, farmer story provenance, and a cacheable data-only update path. Version 0.8.0 adds primary-source-checked farmer cases from Pakistan, India and Ethiopia; source-limited wheat field prompts for water, weed resistance, nutrient diagnosis, heat and harvest; and exact Market Prices keys for variable wheat straw and soil-test costs. Version 0.9.0 adds stage-triggered field moments for smallholder livestock, poultry, silage and preservation; shared goat/sheep evidence, Pakistan field/program comparisons, rice water-management research, and four explicit evidence/economics checks on every field moment. Version 0.10.0 adds eleven stage-linked crop prompts, five method-qualified Punjab threshold records, lower-capital postharvest/residue comparisons, a named Multan mango field trial, and a documented FAO maize scouting case. Values without full sample protocols remain monitoring references, never automatic treatment triggers. Version 0.11.0 adds a current Punjab soil/water testing directory, soil-conditioned potato/onion/citrus/maize field moments, a method-specific potato salinity reference, more actionable newborn-calf intake records, and a dynamic Punjab vaccine-notice lookup without hardcoded doses or dates. Version 0.12.0 adds newborn lamb/kid checks, locally grounded diarrhea and PPR triage, a low-cost silage dry-matter measurement prompt, and a corrected two-trial Pakistan creep-feeding evidence story with design, health, labor and historic cost caveats. The same release adds a Pakistan-calibrated calf water/starter/growth-record prompt that exposes source timing differences rather than making them universal. Version 0.13.0 adds the user-supplied ACIAR Pakistan salinity handbook and tree impact report as page-labelled searchable sources, a selectable salt-affected-land guide, current southern-Indus salinity research, a South Punjab cotton field-comparison prompt with design limits, and saltbush site/feed safeguards for goats and sheep. Version 0.14.0 adds ten source-linked stage guides and ten field moments for winter vegetables, oilseeds and forages; preserves a Faisalabad lucerne yield-quality trial and a Rawalpindi sorghum HCN trial with site, stage and transfer limits; and tightens Farm Intelligence citations so crop/domain cards link only to relevant evidence. Version 0.15.0 adds event-anchored livestock schedules for calves, dairy, goats, sheep and poultry; sourced gestation date windows; explicit transfer limits; species-aware weather checks; and Market Prices-linked liveweight target scenarios. These data-only schedules and prompts can be expanded without changing retrieval or calendar code.",
     "scope": "Multi-region structured knowledge with detailed South Punjab/Pakistan priority; India research is included as region-bound reference evidence, not transplanted operational advice. The package is a source-backed decision library, not a complete local prescription or live price feed.",
     "unit_policy": "Every quantity has an agronomic unit. No currency is present. Do not infer that a quantity is money from its unit label.",
     "global_salinity_threshold_basis": "global-ec-* entries reproduce crop thresholds from the saturated-paste ECe table in UC ANR Publication 8550 (2015), citing Ayers and Westcott (1985). The table describes ECe levels associated with yield loss; these are historical global references, not local yield guarantees, irrigation-water EC limits, or treatment rates.",
@@ -9138,6 +9138,138 @@
       "status": "reviewed_reference",
       "funding_or_conflict_statement": "Government extension publication; funding/conflict disclosure not stated in the PDF reviewed.",
       "limit": "Season-specific 2024-25 plan in Urdu. Reuse general checks on nursery hygiene, fine root-crop seedbeds, timely scouting, irrigation by crop need and grading/packing only; do not carry its dates, rates or chemical recommendations into a future season."
+    },
+    {
+      "id": "penn-state-calf-colostrum-2026",
+      "title": "Colostrum: Your Calf's Health Depends on It!",
+      "publisher": "Penn State Extension",
+      "type": "extension_or_government_source",
+      "geography": "Newborn dairy calves; early timing and hygiene principles transfer, while quantities and methods require local veterinary adaptation.",
+      "url": "https://extension.psu.edu/colostrum-your-calfs-health-depends-on-it",
+      "accessed": "2026-11-26",
+      "evidence": "B1",
+      "status": "source_reviewed",
+      "summary": "Used for dated observation and preparation prompts. It does not provide a local diagnosis, medicine dose, guaranteed performance result or current farm-gate price."
+    },
+    {
+      "id": "penn-state-calf-feeding-newborn",
+      "title": "Feeding the Newborn Dairy Calf",
+      "publisher": "Penn State Extension",
+      "type": "extension_or_government_source",
+      "geography": "United States dairy calves; use as a physiology and management reference, not a Pakistan-specific ration.",
+      "url": "https://extension.psu.edu/feeding-the-newborn-dairy-calf",
+      "accessed": "2026-11-26",
+      "evidence": "B1",
+      "status": "source_reviewed",
+      "summary": "Used for dated observation and preparation prompts. It does not provide a local diagnosis, medicine dose, guaranteed performance result or current farm-gate price."
+    },
+    {
+      "id": "penn-state-dairy-transition-2025",
+      "title": "What Does Current Research Tell Us About Transition Cow Management?",
+      "publisher": "Penn State Extension",
+      "type": "extension_or_government_source",
+      "geography": "Northeast United States dairy systems; prompts review of local transition planning, not imported feed recipes.",
+      "url": "https://extension.psu.edu/what-does-current-research-tell-us-about-transition-cow-management",
+      "accessed": "2026-11-26",
+      "evidence": "B1",
+      "status": "source_reviewed",
+      "summary": "Used for dated observation and preparation prompts. It does not provide a local diagnosis, medicine dose, guaranteed performance result or current farm-gate price."
+    },
+    {
+      "id": "nddb-cow-buffalo-gestation-range",
+      "title": "Manual on Cow Comfort: Calving pointers",
+      "publisher": "National Dairy Development Board (NDDB), India",
+      "type": "extension_or_government_source",
+      "geography": "Indian cattle and buffalo; gestation range is an estimate and should be checked against local breed and veterinary context.",
+      "url": "https://beta.nddb.coop/wp-content/uploads/2025/11/manual-cow-comfort-english.pdf",
+      "accessed": "2026-11-26",
+      "evidence": "B1",
+      "status": "source_reviewed",
+      "summary": "Used for dated observation and preparation prompts. It does not provide a local diagnosis, medicine dose, guaranteed performance result or current farm-gate price."
+    },
+    {
+      "id": "penn-state-cow-gestation-range",
+      "title": "So You Want to Raise Beef Cattle?",
+      "publisher": "Penn State Extension",
+      "type": "extension_or_government_source",
+      "geography": "United States cattle; typical range is a planning reference, with breed and sire variation.",
+      "url": "https://extension.psu.edu/so-you-want-to-raise-beef-cattle",
+      "accessed": "2026-11-26",
+      "evidence": "B1",
+      "status": "source_reviewed",
+      "summary": "Used for dated observation and preparation prompts. It does not provide a local diagnosis, medicine dose, guaranteed performance result or current farm-gate price."
+    },
+    {
+      "id": "penn-state-goat-gestation-range",
+      "title": "Dairy Goat Production",
+      "publisher": "Penn State Extension",
+      "type": "extension_or_government_source",
+      "geography": "United States dairy goat breeds; retain breed and system variation.",
+      "url": "https://extension.psu.edu/dairy-goat-production",
+      "accessed": "2026-11-26",
+      "evidence": "B1",
+      "status": "source_reviewed",
+      "summary": "Used for dated observation and preparation prompts. It does not provide a local diagnosis, medicine dose, guaranteed performance result or current farm-gate price."
+    },
+    {
+      "id": "penn-state-sheep-gestation-range",
+      "title": "Preparing for Lambing Season",
+      "publisher": "Penn State Extension",
+      "type": "extension_or_government_source",
+      "geography": "United States sheep; local breed and management differences remain.",
+      "url": "https://extension.psu.edu/preparing-for-lambing-season",
+      "accessed": "2026-11-26",
+      "evidence": "B1",
+      "status": "source_reviewed",
+      "summary": "Used for dated observation and preparation prompts. It does not provide a local diagnosis, medicine dose, guaranteed performance result or current farm-gate price."
+    },
+    {
+      "id": "penn-state-dairy-heat-stress-2025",
+      "title": "Heat Stress Abatement Techniques for Dairy Cattle",
+      "publisher": "Penn State Extension",
+      "type": "extension_or_government_source",
+      "geography": "Productive United States dairy cattle; THI threshold is not locally calibrated, especially for buffalo.",
+      "url": "https://extension.psu.edu/heat-stress-abatement-techniques-for-dairy-cattle",
+      "accessed": "2026-11-26",
+      "evidence": "B1",
+      "status": "source_reviewed",
+      "summary": "Used for dated observation and preparation prompts. It does not provide a local diagnosis, medicine dose, guaranteed performance result or current farm-gate price."
+    },
+    {
+      "id": "nddb-buffalo-heat-comfort",
+      "title": "Manual on Cow Comfort: Heat stress pointers",
+      "publisher": "National Dairy Development Board (NDDB), India",
+      "type": "extension_or_government_source",
+      "geography": "Indian cattle and buffalo; use animal signs and adapt housing to local conditions.",
+      "url": "https://beta.nddb.coop/wp-content/uploads/2025/11/manual-cow-comfort-english.pdf",
+      "accessed": "2026-11-26",
+      "evidence": "B1",
+      "status": "source_reviewed",
+      "summary": "Used for dated observation and preparation prompts. It does not provide a local diagnosis, medicine dose, guaranteed performance result or current farm-gate price."
+    },
+    {
+      "id": "umn-layer-brooding-2026",
+      "title": "Raising Layer Chicks and Pullets",
+      "publisher": "University of Minnesota Extension",
+      "type": "extension_or_government_source",
+      "geography": "United States layers; chick behavior and measurement principles only, not equipment prescriptions.",
+      "url": "https://extension.umn.edu/agriculture/animals-and-livestock/poultry/raising-layer-chicks-and-pullets",
+      "accessed": "2026-11-26",
+      "evidence": "B1",
+      "status": "source_reviewed",
+      "summary": "Used for dated observation and preparation prompts. It does not provide a local diagnosis, medicine dose, guaranteed performance result or current farm-gate price."
+    },
+    {
+      "id": "journal-dairy-science-thi-formula",
+      "title": "Predicting rectal temperature and respiration rate responses in lactating dairy cows exposed to heat stress",
+      "publisher": "Journal of Dairy Science",
+      "type": "extension_or_government_source",
+      "geography": "US dairy-cow heat-stress study; THI equation is an environmental screen and does not include solar load, shade, airflow, coat, breed or individual response.",
+      "url": "https://www.journalofdairyscience.org/article/S0022-0302(20)30249-6/fulltext",
+      "accessed": "2026-11-26",
+      "evidence": "B1",
+      "status": "source_reviewed",
+      "summary": "Used for dated observation and preparation prompts. It does not provide a local diagnosis, medicine dose, guaranteed performance result or current farm-gate price."
     }
   ],
   "field_guides": [
@@ -36451,6 +36583,768 @@
           "note": "A documented trial supplies context, not a safe dose, cultivar guarantee or universal wait interval."
         }
       }
+    }
+  ],
+  "livestock_lifecycle_templates": [
+    {
+      "id": "calf-arrival-adaptation",
+      "domain_ids": [
+        "calf-fattening"
+      ],
+      "class_ids": [
+        "calf"
+      ],
+      "schedule_type": "event",
+      "anchor_event_type": "arrival",
+      "max_anchor_age_days": 45,
+      "status": "active_reference",
+      "evidence": "Pakistan calf research plus institutional extension sources.",
+      "transferability_note": "Isolation length, feeding targets, vaccines and treatment belong to a local veterinary plan; no medicine dose is generated.",
+      "tasks": [
+        {
+          "id": "arrival-baseline",
+          "offset_days": 0,
+          "title": "Arrival: baseline, source and separation",
+          "action": "Record seller/source, claimed age, sex, purchase value, starting weight or repeatable tape estimate, body condition and visible signs. Keep newcomers separate while a local veterinarian assesses risk.",
+          "check": "Check count and weight basis on the receipt; note manure, breathing, gait, mouth/teeth and water access.",
+          "avoid": "Do not accept age or weight claims as verified, mix unknown stock immediately or medicate the whole batch by calendar.",
+          "small_win": "A tape, notebook and clean separate pen can catch a bad purchase before it spreads risk.",
+          "source_ids": [
+            "aciar-pakistan-calf-growth-2022",
+            "icar-calf-care-package-2026"
+          ],
+          "stage": "Arrival"
+        },
+        {
+          "id": "arrival-day3",
+          "offset_days": 3,
+          "title": "Day 3: feed change and refusals",
+          "action": "Measure feed offered/refused and introduce new feeds gradually under a local ration plan.",
+          "check": "Check mold, heating, contamination, water and changes in dung or appetite.",
+          "avoid": "Do not make sudden high-grain changes or compare wet tonnes with dry-matter intake.",
+          "small_win": "Weigh one scoop and one day of refusals before buying a supplement.",
+          "source_ids": [
+            "aciar-pakistan-calf-growth-2022",
+            "fao-farm-business-school-budgeting"
+          ],
+          "stage": "Feed adaptation"
+        },
+        {
+          "id": "arrival-day7",
+          "offset_days": 7,
+          "title": "Day 7: repeat weight and compare",
+          "action": "Weigh the same sample with the same scale/tape method and compare gain with feed, health and purchase costs.",
+          "check": "Check the same animals and date range; use current Market Prices for feed/liveweight if entered.",
+          "avoid": "Do not treat one noisy tape reading as true growth or promise a study target.",
+          "small_win": "A repeatable sample can reveal poor feed conversion before the batch is finished.",
+          "source_ids": [
+            "aciar-pakistan-calf-growth-2022",
+            "fao-farm-business-school-budgeting"
+          ],
+          "stage": "Growth review"
+        },
+        {
+          "id": "arrival-day14",
+          "offset_days": 14,
+          "title": "Day 14: health and margin review",
+          "action": "Review illness, mortality, treatments, withdrawal dates, feed quantities and cost per measured kg gain.",
+          "check": "Check that feed cost includes refusals, labor, transport and vet visits.",
+          "avoid": "Do not count unknown treatment cost as zero or sell products before withdrawal ends.",
+          "small_win": "Use this review to decide whether feed is paying for measured output.",
+          "source_ids": [
+            "aciar-pakistan-calf-growth-2022",
+            "fao-farm-business-school-budgeting"
+          ],
+          "stage": "Adaptation review"
+        }
+      ]
+    },
+    {
+      "id": "calf-newborn-care",
+      "domain_ids": [
+        "calf-fattening",
+        "dairy-farming"
+      ],
+      "class_ids": [
+        "calf",
+        "dairy"
+      ],
+      "schedule_type": "event",
+      "anchor_event_type": "birth",
+      "anchor_animal_role": "offspring",
+      "max_anchor_age_days": 35,
+      "status": "active_reference",
+      "evidence": "Pakistan calf research plus university extension; prompts are not a clinical protocol.",
+      "transferability_note": "Colostrum timing is time-sensitive, but amounts, tests and feeding methods must fit calf size, supplies and veterinary guidance.",
+      "tasks": [
+        {
+          "id": "newborn-colostrum-now",
+          "offset_days": 0,
+          "title": "Newborn: record colostrum now",
+          "action": "Record birth time and whether clean colostrum was received promptly, how it was given and whether the calf swallowed. If weak, unable to suckle or missed early intake, contact a veterinarian immediately.",
+          "check": "Check identity, alertness, breathing, suckling and colostrum cleanliness.",
+          "avoid": "Do not wait for a routine check or copy a foreign volume/device instruction without local advice.",
+          "small_win": "Birth time plus first-feeding time expose a missed time-critical step.",
+          "source_ids": [
+            "penn-state-calf-colostrum-2026",
+            "penn-state-calf-feeding-newborn",
+            "icar-calf-care-package-2026",
+            "aciar-pakistan-calf-growth-2022"
+          ],
+          "stage": "First hours"
+        },
+        {
+          "id": "newborn-day1",
+          "offset_days": 1,
+          "title": "Day 1: calf, navel and housing check",
+          "action": "Observe vigor, nursing, navel condition and dry shelter protected from wind, rain and harsh sun. Record abnormalities and ask the vet when unsure.",
+          "check": "Check dam/calf identity and age-appropriate water or milk access.",
+          "avoid": "Do not apply unverified products or delay help for breathing difficulty, inability to stand/suckle or marked weakness.",
+          "small_win": "A clean dry place and short written check cost little.",
+          "source_ids": [
+            "icar-calf-care-package-2026",
+            "aciar-pakistan-calf-growth-2022"
+          ],
+          "stage": "Newborn"
+        },
+        {
+          "id": "newborn-day3",
+          "offset_days": 3,
+          "title": "Day 3: check water, starter and hygiene",
+          "action": "For a milk-rearing calf, check locally advised timing for clean water and fresh starter; remove stale feed and clean equipment.",
+          "check": "Record what was offered and eaten rather than assuming intake.",
+          "avoid": "Do not force weaning or substitute scraps/unbalanced home mix for an age-appropriate ration.",
+          "small_win": "A clean feed pot measures interest without automated equipment.",
+          "source_ids": [
+            "penn-state-calf-feeding-newborn",
+            "icar-calf-care-package-2026"
+          ],
+          "stage": "Early feeding"
+        },
+        {
+          "id": "newborn-day7",
+          "offset_days": 7,
+          "title": "Day 7: first-week intake and health review",
+          "action": "Review daily milk/feed/water notes, dung, appetite, navel and a weight baseline. Ask a vet about persistent scours, fever, dehydration or poor intake.",
+          "check": "Compare with this calf’s own record and log any illness/treatment.",
+          "avoid": "Do not diagnose from an internet symptom list.",
+          "small_win": "The first-week record helps separate feeding from disease problems.",
+          "source_ids": [
+            "aciar-pakistan-calf-growth-2022",
+            "icar-calf-care-package-2026"
+          ],
+          "stage": "First week"
+        },
+        {
+          "id": "newborn-day21",
+          "offset_days": 21,
+          "title": "Day 21: review growth and next stage",
+          "action": "Repeat the same weight method if practical; review hygiene, intake, starter and health, then set the next check date.",
+          "check": "Base transition on intake and growth with local advice, not age alone.",
+          "avoid": "Do not buy supplements before measuring intake, weight change and current feed cost.",
+          "small_win": "One repeat weight can show whether the routine needs attention.",
+          "source_ids": [
+            "penn-state-calf-feeding-newborn",
+            "aciar-pakistan-calf-growth-2022"
+          ],
+          "stage": "Growing calf"
+        }
+      ]
+    },
+    {
+      "id": "small-ruminant-arrival-adaptation",
+      "domain_ids": [
+        "goat-farming"
+      ],
+      "related_domain_ids": [
+        "sheep-farming"
+      ],
+      "class_ids": [
+        "goat",
+        "sheep"
+      ],
+      "schedule_type": "event",
+      "anchor_event_type": "arrival",
+      "max_anchor_age_days": 45,
+      "status": "active_reference",
+      "evidence": "Pakistan ACIAR/UVAS smallholder extension; parasite principles are source- and region-scoped.",
+      "transferability_note": "Isolation and health plans depend on disease prevalence, source, season and veterinary rules. This is not a vaccine or deworming prescription.",
+      "tasks": [
+        {
+          "id": "sr-arrival-day0",
+          "offset_days": 0,
+          "title": "Arrival: identify and separate new stock",
+          "action": "Tag animals or identify the batch; record source, seller age claim, body condition, weight estimate and signs. Keep newcomers separate pending local health assessment.",
+          "check": "Check appetite, manure, breathing, eyes/eyelids, coat/wool, feet and water.",
+          "avoid": "Do not mix unfamiliar animals immediately or assume thin animals need blanket deworming.",
+          "small_win": "A clean holding pen and separate containers reduce spread risk cheaply.",
+          "source_ids": [
+            "aciar-small-ruminants-pakistan-2022",
+            "aciar-aik-saath-extension-2022",
+            "uf-ifas-small-ruminant-tst-2025"
+          ],
+          "stage": "Arrival"
+        },
+        {
+          "id": "sr-arrival-day3",
+          "offset_days": 3,
+          "title": "Day 3: gradual feed transition",
+          "action": "Measure feed offered/refused; introduce new feeds gradually with suitable roughage and clean water. Check dry shelter and footing.",
+          "check": "Inspect feed for mold and note dung, appetite and body-condition changes.",
+          "avoid": "Do not abruptly increase grain or treat one feed as a complete ration.",
+          "small_win": "Weigh one feed container to replace guessed quantities.",
+          "source_ids": [
+            "aciar-aik-saath-extension-2022",
+            "fao-farm-business-school-budgeting"
+          ],
+          "stage": "Feed adaptation"
+        },
+        {
+          "id": "sr-arrival-day7",
+          "offset_days": 7,
+          "title": "Day 7: body condition, feet and parasite signs",
+          "action": "Score a consistent sample; check feet, coat/wool, appetite, dung and water. Record sample and concerns.",
+          "check": "Use locally trained scoring; ask a vet about anemia, bottle jaw, diarrhea or lameness.",
+          "avoid": "Do not apply a foreign threshold or deworm the whole flock without local evidence.",
+          "small_win": "A fixed sample route supports trend checks without scales for every animal.",
+          "source_ids": [
+            "aciar-aik-saath-bcs-2022",
+            "uf-ifas-small-ruminant-tst-2025"
+          ],
+          "stage": "Health review"
+        },
+        {
+          "id": "sr-arrival-day14",
+          "offset_days": 14,
+          "title": "Day 14: review health and feed cost",
+          "action": "Review deaths, illness, treatments, withdrawal, feed quantities and cost per measured gain/body-condition change.",
+          "check": "Compare the batch record with current local feed and buyer quotes.",
+          "avoid": "Do not use historic prices as today’s expected profit.",
+          "small_win": "A short cost review can prevent spending on feed without measured response.",
+          "source_ids": [
+            "aciar-small-ruminants-pakistan-2022",
+            "fao-farm-business-school-budgeting"
+          ],
+          "stage": "Economics review"
+        }
+      ]
+    },
+    {
+      "id": "small-ruminant-newborn-care",
+      "domain_ids": [
+        "goat-farming"
+      ],
+      "related_domain_ids": [
+        "sheep-farming"
+      ],
+      "class_ids": [
+        "goat",
+        "sheep"
+      ],
+      "schedule_type": "event",
+      "anchor_event_type": "birth",
+      "anchor_animal_role": "offspring",
+      "max_anchor_age_days": 35,
+      "status": "active_reference",
+      "evidence": "Pakistan small-ruminant extension and primary field research; these are visible checks, not diagnosis.",
+      "transferability_note": "Survival depends on dam, litter size, birth weight, weather and shelter. Get local veterinary help for weak, cold, injured or non-suckling young.",
+      "tasks": [
+        {
+          "id": "kid-lamb-day0",
+          "offset_days": 0,
+          "title": "Newborn: warmth, breathing and first suckle",
+          "action": "Observe each kid/lamb breathing, standing and suckling; keep dry and protected from wind/rain. Identify it and its dam; call a vet promptly if weak, cold, injured or not nursing.",
+          "check": "Check dam colostrum/milk, usable teats and access for every multiple-born young.",
+          "avoid": "Do not assume the young nursed because it is beside the dam; do not delay help for weakness.",
+          "small_win": "Count litter against the dam and record birth and first-suckle times.",
+          "source_ids": [
+            "aciar-small-ruminants-pakistan-2022",
+            "aciar-aik-saath-extension-2022"
+          ],
+          "stage": "First hours"
+        },
+        {
+          "id": "kid-lamb-day1",
+          "offset_days": 1,
+          "title": "Day 1: confirm intake and dam condition",
+          "action": "Recheck each young is warm, active and suckling; observe dam appetite, udder and behavior. Record litter size and any vet-directed support.",
+          "check": "Check the smallest animal individually; it is easiest to miss.",
+          "avoid": "Do not copy calf colostrum volumes or foreign drug doses.",
+          "small_win": "A headcount and litter check catch a missed animal early.",
+          "source_ids": [
+            "aciar-small-ruminants-pakistan-2022",
+            "aciar-aik-saath-extension-2022"
+          ],
+          "stage": "Newborn"
+        },
+        {
+          "id": "kid-lamb-day7",
+          "offset_days": 7,
+          "title": "Day 7: survival, sample weight and dam score",
+          "action": "Record live young, losses, repeatable sample weight and dam body condition; review milk and water access.",
+          "check": "Compare the same young over time and ask for help for poor suckling, diarrhea, cough or weakness.",
+          "avoid": "Do not hide a loss in a group total; keep the date and signs.",
+          "small_win": "Birth-to-week-one records help identify dams needing support next season.",
+          "source_ids": [
+            "aciar-small-ruminants-pakistan-2022",
+            "aciar-aik-saath-bcs-2022"
+          ],
+          "stage": "First week"
+        },
+        {
+          "id": "kid-lamb-day14",
+          "offset_days": 14,
+          "title": "Day 14: growth and feed access",
+          "action": "Check young growth and whether creep access is needed; if chosen, measure clean feed offered/refused and ensure small young can reach it.",
+          "check": "Compare extra feed cost with measured growth and current prices.",
+          "avoid": "Do not copy a study ration or buy concentrate without measuring response.",
+          "small_win": "A low barrier feeding space can improve access before buying equipment.",
+          "source_ids": [
+            "aciar-aik-saath-creep-feed-2022",
+            "fao-farm-business-school-budgeting"
+          ],
+          "stage": "Young stock"
+        },
+        {
+          "id": "kid-lamb-day28",
+          "offset_days": 28,
+          "title": "Day 28: plan the next growth check",
+          "action": "Review condition, sample weight, feed access and local weaning plan; schedule the next measurement.",
+          "check": "Use actual weight and health, not age alone.",
+          "avoid": "Do not wean on a fixed date that ignores feed intake or disease risk.",
+          "small_win": "Measured refusal and growth beat guesswork when deciding whether to add feed.",
+          "source_ids": [
+            "aciar-aik-saath-creep-feed-2022",
+            "aciar-aik-saath-bcs-2022"
+          ],
+          "stage": "Growth review"
+        }
+      ]
+    },
+    {
+      "id": "dairy-post-calving-care",
+      "domain_ids": [
+        "dairy-farming"
+      ],
+      "class_ids": [
+        "dairy"
+      ],
+      "schedule_type": "event",
+      "anchor_event_type": "birth",
+      "anchor_animal_role": "mother",
+      "max_anchor_age_days": 35,
+      "status": "active_reference",
+      "evidence": "Pakistan dairy research plus university extension; no ration or treatment is prescribed.",
+      "transferability_note": "Transition-cow research mostly reflects commercial US systems. Use it to trigger local observation and review, not imported feed recipes.",
+      "tasks": [
+        {
+          "id": "dairy-calving-day0",
+          "offset_days": 0,
+          "title": "Calving: record dam and calf immediately",
+          "action": "Record birth time, dam/calf ID, sex, assistance, placenta note, colostrum timing and concerns. Give the newborn immediate attention and call a vet for difficult birth or a weak calf.",
+          "check": "Observe dam appetite, ability to stand, calf breathing/suckling and any milk withheld from sale.",
+          "avoid": "Do not use online recipes or medicine doses for difficult birth, retained placenta or illness.",
+          "small_win": "Linked dam-calf records make later milk and health decisions traceable.",
+          "source_ids": [
+            "aciar-pakistan-calf-growth-2022",
+            "penn-state-calf-colostrum-2026",
+            "penn-state-dairy-transition-2025"
+          ],
+          "stage": "Calving"
+        },
+        {
+          "id": "dairy-calving-day1",
+          "offset_days": 1,
+          "title": "Day 1: appetite, water, udder and calf",
+          "action": "Observe dam appetite, water, gait, udder and milk; check the calf’s nursing, vigor and shelter. Record unusual changes for the vet.",
+          "check": "Compare milk to the animal’s baseline and note discarded or withdrawal milk.",
+          "avoid": "Do not assume a milk drop is only a feed issue or sell milk in a recorded withdrawal period.",
+          "small_win": "Daily milk and appetite notes expose changes before a monthly review.",
+          "source_ids": [
+            "aciar-dairy-water-access-2016",
+            "aciar-pakistan-calf-growth-2022"
+          ],
+          "stage": "Post-calving"
+        },
+        {
+          "id": "dairy-calving-day3",
+          "offset_days": 3,
+          "title": "Day 3: review water and feed intake",
+          "action": "Check clean water access and record feed offered/refused, manure and milk; ask the local adviser before changing the ration.",
+          "check": "Contact the vet for severe intake decline or inability to stand.",
+          "avoid": "Do not add concentrate or minerals blindly to compensate for a problem.",
+          "small_win": "Measure feed and clean the trough before buying equipment.",
+          "source_ids": [
+            "penn-state-dairy-transition-2025",
+            "aciar-dairy-water-access-2016"
+          ],
+          "stage": "Transition period"
+        },
+        {
+          "id": "dairy-calving-day7",
+          "offset_days": 7,
+          "title": "Day 7: compare saleable milk and feed",
+          "action": "Compare first-week saleable milk, feed cost, health events and calf care; keep calf-fed, household-use and withheld milk separate.",
+          "check": "Check milk entries against morning/evening collection and buyer receipts.",
+          "avoid": "Do not count calf or discarded milk as farm-gate revenue.",
+          "small_win": "Separate saleable milk for a more honest margin.",
+          "source_ids": [
+            "aciar-dairy-water-access-2016",
+            "fao-farm-business-school-budgeting"
+          ],
+          "stage": "First week"
+        },
+        {
+          "id": "dairy-calving-day21",
+          "offset_days": 21,
+          "title": "Day 21: close the early transition review",
+          "action": "Review 3 weeks of milk, feed, water, health and reproduction records; identify animals needing individual follow-up.",
+          "check": "Use each animal’s trend and local advice; only update breeding/dry-off dates from actual records.",
+          "avoid": "Do not treat 21 days as a universal end to risk or a fixed breeding date.",
+          "small_win": "A three-week review links health and feed cost to saleable milk.",
+          "source_ids": [
+            "penn-state-dairy-transition-2025",
+            "aciar-dairy-water-access-2016"
+          ],
+          "stage": "Transition review"
+        }
+      ]
+    },
+    {
+      "id": "dairy-pre-calving-window",
+      "domain_ids": [
+        "dairy-farming"
+      ],
+      "class_ids": [
+        "dairy"
+      ],
+      "schedule_type": "confirmed_pregnancy",
+      "status": "active_reference",
+      "evidence": "Penn State transition-cow research and NDDB gestation range; dates are reminders only.",
+      "transferability_note": "Only active animals with a recorded vet-confirmed pregnancy receive tasks. Cow/buffalo ranges vary by breed and conception-date accuracy.",
+      "tasks": [
+        {
+          "id": "transition-plan",
+          "days_before_window_start": 21,
+          "title": "Review the pre-calving plan",
+          "action": "Review clean calving space, water, low-stress handling, feed supply, calf-care supplies and local veterinary contact. Confirm ration/dry-off decisions locally.",
+          "check": "Check service date and pregnancy confirmation; compare with the animal’s own health and body-condition record.",
+          "avoid": "Do not copy a foreign ration, dry-off prescription or exact due date.",
+          "small_win": "Prepare a clean, dry calving corner before buying equipment.",
+          "source_ids": [
+            "penn-state-dairy-transition-2025",
+            "nddb-cow-buffalo-gestation-range"
+          ],
+          "stage": "Late pregnancy"
+        },
+        {
+          "id": "calving-area-check",
+          "days_before_window_start": 7,
+          "title": "Check calving area and supplies",
+          "action": "Recheck dry bedding, shade/ventilation, water, lighting and route to veterinary help. Avoid unnecessary moves and stress.",
+          "check": "Keep the estimated date range visible and observe behavior; seek help if labor or illness is concerning.",
+          "avoid": "Do not rely on the midpoint as a promise or intervene without training.",
+          "small_win": "Keep the vet number and clean identification supplies ready.",
+          "source_ids": [
+            "penn-state-dairy-transition-2025",
+            "nddb-cow-buffalo-gestation-range"
+          ],
+          "stage": "Calving preparation"
+        },
+        {
+          "id": "calving-window",
+          "days_before_window_start": 0,
+          "title": "Possible calving window begins",
+          "action": "Increase calm observation and record behavior, appetite and calving signs. Contact a veterinarian when signs are concerning.",
+          "check": "This is a date range, not a confirmed date; recheck service/pregnancy records if it looks wrong.",
+          "avoid": "Do not induce labor or use medicines based on a calendar alone.",
+          "small_win": "Short calm observations avoid unnecessary handling and missed warning signs.",
+          "source_ids": [
+            "nddb-cow-buffalo-gestation-range",
+            "penn-state-dairy-transition-2025"
+          ],
+          "stage": "Calving window"
+        }
+      ]
+    },
+    {
+      "id": "small-ruminant-pre-kidding-window",
+      "domain_ids": [
+        "goat-farming"
+      ],
+      "related_domain_ids": [
+        "sheep-farming"
+      ],
+      "class_ids": [
+        "goat",
+        "sheep"
+      ],
+      "schedule_type": "confirmed_pregnancy",
+      "status": "active_reference",
+      "evidence": "Pakistan smallholder guidance and university extension gestation ranges.",
+      "transferability_note": "Date estimates vary by species, breed, mating-date accuracy and litter; these are preparation prompts, not vaccination/nutrition protocols.",
+      "tasks": [
+        {
+          "id": "lambing-plan",
+          "days_before_window_start": 14,
+          "title": "Prepare kidding/lambing space",
+          "action": "Review clean, dry shelter, water, newborn identification, feed reserve and local veterinary contact.",
+          "check": "Confirm breeding date and species; the expected time is a range.",
+          "avoid": "Do not copy imported feed, vaccine or drug instructions.",
+          "small_win": "Reserve a small clean corner and separate containers before building a pen.",
+          "source_ids": [
+            "aciar-small-ruminants-pakistan-2022",
+            "penn-state-goat-gestation-range",
+            "penn-state-sheep-gestation-range"
+          ],
+          "stage": "Late pregnancy"
+        },
+        {
+          "id": "lambing-readiness",
+          "days_before_window_start": 7,
+          "title": "Check doe/ewe and newborn supplies",
+          "action": "Observe appetite, body condition, udder and behavior; keep bedding dry and have a local plan for weak young or difficult birth.",
+          "check": "Review date range and make sure breeding females can be identified.",
+          "avoid": "Do not assume birth occurs on the predicted midpoint.",
+          "small_win": "Keep dam and newborn identifiers together.",
+          "source_ids": [
+            "aciar-aik-saath-bcs-2022",
+            "aciar-aik-saath-extension-2022",
+            "penn-state-sheep-gestation-range"
+          ],
+          "stage": "Kidding/lambing preparation"
+        },
+        {
+          "id": "kidding-window",
+          "days_before_window_start": 0,
+          "title": "Possible kidding/lambing window begins",
+          "action": "Increase calm observation and record signs/birth time. Call a veterinarian for difficult labor, bleeding, weakness or a non-responsive newborn.",
+          "check": "Treat the range as a watch period; correct an estimated mating date if needed.",
+          "avoid": "Do not pull a young or give medicine unless trained and directed by a veterinarian.",
+          "small_win": "A calm watch and ready phone number prevent delay without machinery.",
+          "source_ids": [
+            "aciar-small-ruminants-pakistan-2022",
+            "penn-state-goat-gestation-range",
+            "penn-state-sheep-gestation-range"
+          ],
+          "stage": "Kidding/lambing window"
+        }
+      ]
+    },
+    {
+      "id": "poultry-brooding-arrival",
+      "domain_ids": [
+        "desi-poultry"
+      ],
+      "class_ids": [
+        "poultry"
+      ],
+      "schedule_type": "event",
+      "anchor_event_type": "arrival",
+      "max_anchor_age_days": 35,
+      "status": "active_reference",
+      "evidence": "FAO smallholder poultry and WOAH surveillance; extension brooding details are behavior/measurement references.",
+      "transferability_note": "Bird type, hatchery, local disease risk, climate, equipment and veterinary advice set temperature and vaccination; no universal setting or schedule is generated.",
+      "tasks": [
+        {
+          "id": "bird-day0",
+          "offset_days": 0,
+          "title": "Arrival: brooder, count and source",
+          "action": "Record bird source/type, age claim, arrival count, mortality, feed/water access and brooding area; keep the space clean, dry and draft-protected.",
+          "check": "Observe whether chicks spread comfortably or crowd/avoid heat; measure and record local brooder temperature.",
+          "avoid": "Do not assume a heater wattage fits the setup or mix unknown-age/sick birds with a vulnerable flock.",
+          "small_win": "A thermometer and behavior check can replace an expensive controller for a small flock.",
+          "source_ids": [
+            "fao-keeping-village-poultry-2004",
+            "umn-layer-brooding-2026",
+            "woah-backyard-poultry-surveillance-2023"
+          ],
+          "stage": "Brooding"
+        },
+        {
+          "id": "bird-day1",
+          "offset_days": 1,
+          "title": "Day 1: water, feed and mortality count",
+          "action": "Count birds, deaths and missing birds; check that all reach clean water and suitable feed. Record weak or injured birds.",
+          "check": "Compare chick distribution and activity with the arrival note.",
+          "avoid": "Do not ignore blocked drinkers, wet litter, predators or unexplained deaths.",
+          "small_win": "A daily count can reveal a problem before batch loss grows.",
+          "source_ids": [
+            "fao-keeping-village-poultry-2004",
+            "woah-backyard-poultry-surveillance-2023"
+          ],
+          "stage": "Early brooding"
+        },
+        {
+          "id": "bird-day3",
+          "offset_days": 3,
+          "title": "Day 3: litter and brooder check",
+          "action": "Check litter dryness, ventilation, waterer cleanliness and chick behavior; adjust gradually to observed comfort.",
+          "check": "Record temperature at chick level and note crowding or avoidance.",
+          "avoid": "Do not change temperature based only on the room thermometer.",
+          "small_win": "Replacing one wet patch may help more than adding equipment.",
+          "source_ids": [
+            "fao-keeping-village-poultry-2004",
+            "umn-layer-brooding-2026"
+          ],
+          "stage": "Brooding"
+        },
+        {
+          "id": "bird-day7",
+          "offset_days": 7,
+          "title": "Day 7: growth, feed and health count",
+          "action": "Repeat headcount/mortality, weigh a sample if practical, and compare feed used with weight/output.",
+          "check": "Check spillage, droppings, litter and respiratory/digestive signs.",
+          "avoid": "Do not treat unexplained deaths with an online medicine recipe.",
+          "small_win": "A weighed feed container shows whether feed is eaten or spilled.",
+          "source_ids": [
+            "fao-keeping-village-poultry-2004",
+            "woah-backyard-poultry-surveillance-2023",
+            "fao-farm-business-school-budgeting"
+          ],
+          "stage": "First week"
+        },
+        {
+          "id": "bird-day21",
+          "offset_days": 21,
+          "title": "Day 21: verify local health plan",
+          "action": "Review flock age, source, illness and mortality with local veterinary/extension services; record the actual plan they provide.",
+          "check": "Keep label, batch/expiry and storage notes for any vaccine used.",
+          "avoid": "Do not treat this reminder as a vaccine date or copy a foreign schedule.",
+          "small_win": "One written local plan prevents missed care and unnecessary products.",
+          "source_ids": [
+            "woah-backyard-poultry-surveillance-2023",
+            "fao-keeping-village-poultry-2004"
+          ],
+          "stage": "Health plan"
+        }
+      ]
+    },
+    {
+      "id": "calf-weekly-review",
+      "domain_ids": [
+        "calf-fattening"
+      ],
+      "class_ids": [
+        "calf"
+      ],
+      "schedule_type": "rolling",
+      "status": "active_reference",
+      "evidence": "Field management prompts linked to institutional sources; all costs use current local quotes.",
+      "transferability_note": "Observation and record prompts only; disease, ration, vaccine and treatment decisions need local professional advice.",
+      "tasks": [
+        {
+          "id": "weekly-review",
+          "offset_days": 1,
+          "repeat_every_days": 7,
+          "repeat_count": 4,
+          "title": "Weekly calf growth and margin review",
+          "action": "Measure a repeatable weight sample and feed offered/refused; compare gain, illness, mortality and current local prices.",
+          "check": "Use the same sample and method each week.",
+          "avoid": "Do not infer a ration response from one noisy weight.",
+          "small_win": "A shared scale or tape can guide feed spending.",
+          "source_ids": [
+            "aciar-pakistan-calf-growth-2022",
+            "fao-farm-business-school-budgeting"
+          ],
+          "stage": "Weekly review"
+        }
+      ]
+    },
+    {
+      "id": "dairy-weekly-review",
+      "domain_ids": [
+        "dairy-farming"
+      ],
+      "class_ids": [
+        "dairy"
+      ],
+      "schedule_type": "rolling",
+      "status": "active_reference",
+      "evidence": "Field management prompts linked to institutional sources; all costs use current local quotes.",
+      "transferability_note": "Observation and record prompts only; disease, ration, vaccine and treatment decisions need local professional advice.",
+      "tasks": [
+        {
+          "id": "weekly-review",
+          "offset_days": 1,
+          "repeat_every_days": 7,
+          "repeat_count": 4,
+          "title": "Weekly milk and feed review",
+          "action": "Record saleable milk by animal, feed, health, body condition and buyer deductions; compare cost per litre with current Price Book quotes.",
+          "check": "Keep calf-fed, household-use and withdrawal milk out of saleable totals.",
+          "avoid": "Do not increase concentrate before checking intake, water and yield trend.",
+          "small_win": "One weekly milk/feed sheet can expose an unprofitable change.",
+          "source_ids": [
+            "aciar-dairy-water-access-2016",
+            "fao-farm-business-school-budgeting"
+          ],
+          "stage": "Weekly review"
+        }
+      ]
+    },
+    {
+      "id": "small-ruminant-weekly-review",
+      "domain_ids": [
+        "goat-farming",
+        "sheep-farming"
+      ],
+      "class_ids": [
+        "goat",
+        "sheep"
+      ],
+      "schedule_type": "rolling",
+      "status": "active_reference",
+      "evidence": "Field management prompts linked to institutional sources; all costs use current local quotes.",
+      "transferability_note": "Observation and record prompts only; disease, ration, vaccine and treatment decisions need local professional advice.",
+      "tasks": [
+        {
+          "id": "weekly-review",
+          "offset_days": 1,
+          "repeat_every_days": 7,
+          "repeat_count": 4,
+          "title": "Weekly flock condition and parasite review",
+          "action": "Check a consistent sample for body condition, feet, coat/wool, dung and appetite; use local diagnosis or fecal evidence for treatment.",
+          "check": "Record sample identity and compare the same animals over time.",
+          "avoid": "Do not blanket-deworm on a foreign calendar or threshold.",
+          "small_win": "Targeted checks and dry bedding can save treatment cost and resistance.",
+          "source_ids": [
+            "aciar-aik-saath-bcs-2022",
+            "uf-ifas-small-ruminant-tst-2025"
+          ],
+          "stage": "Weekly review"
+        }
+      ]
+    },
+    {
+      "id": "poultry-weekly-review",
+      "domain_ids": [
+        "desi-poultry"
+      ],
+      "class_ids": [
+        "poultry"
+      ],
+      "schedule_type": "rolling",
+      "status": "active_reference",
+      "evidence": "Field management prompts linked to institutional sources; all costs use current local quotes.",
+      "transferability_note": "Observation and record prompts only; disease, ration, vaccine and treatment decisions need local professional advice.",
+      "tasks": [
+        {
+          "id": "weekly-review",
+          "offset_days": 1,
+          "repeat_every_days": 7,
+          "repeat_count": 4,
+          "title": "Weekly flock output and feed review",
+          "action": "Record headcount, mortality, feed, saleable eggs/birds and household use; calculate cost per saleable unit at current prices.",
+          "check": "Check spillage, broken eggs, litter and local disease notices.",
+          "avoid": "Do not report gross sales as profit or use another region’s vaccine calendar.",
+          "small_win": "A weekly tally avoids per-bird daily data and shows cost per egg.",
+          "source_ids": [
+            "fao-keeping-village-poultry-2004",
+            "fao-farm-business-school-budgeting"
+          ],
+          "stage": "Weekly review"
+        }
+      ]
     }
   ]
 }

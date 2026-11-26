@@ -41,6 +41,39 @@ CREATE TABLE production_domains (
   coverage_status TEXT NOT NULL,
   record_json TEXT NOT NULL
 );
+CREATE TABLE livestock_lifecycle_templates (
+  template_id TEXT PRIMARY KEY,
+  schedule_type TEXT NOT NULL,
+  anchor_event_type TEXT,
+  status TEXT NOT NULL,
+  record_json TEXT NOT NULL
+);
+CREATE TABLE livestock_lifecycle_template_classes (
+  template_id TEXT NOT NULL REFERENCES livestock_lifecycle_templates(template_id),
+  class_id TEXT NOT NULL,
+  PRIMARY KEY (template_id, class_id)
+);
+CREATE TABLE livestock_lifecycle_template_domains (
+  template_id TEXT NOT NULL REFERENCES livestock_lifecycle_templates(template_id),
+  domain_id TEXT NOT NULL REFERENCES production_domains(domain_id),
+  link_kind TEXT NOT NULL CHECK (link_kind IN ('primary', 'related')),
+  PRIMARY KEY (template_id, domain_id, link_kind)
+);
+CREATE TABLE livestock_lifecycle_template_tasks (
+  template_id TEXT NOT NULL REFERENCES livestock_lifecycle_templates(template_id),
+  task_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  record_json TEXT NOT NULL,
+  PRIMARY KEY (template_id, task_id)
+);
+CREATE TABLE livestock_lifecycle_task_sources (
+  template_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  source_id TEXT NOT NULL REFERENCES sources(source_id),
+  PRIMARY KEY (template_id, task_id, source_id),
+  FOREIGN KEY (template_id, task_id)
+    REFERENCES livestock_lifecycle_template_tasks(template_id, task_id)
+);
 CREATE TABLE farm_intelligence_guides (
   guide_id TEXT PRIMARY KEY,
   scope_type TEXT NOT NULL,
@@ -154,6 +187,10 @@ CREATE TABLE field_moment_soil_sodicity (
 CREATE INDEX idx_farmer_stories_crop_status ON farmer_stories(crop_id, status, story_type);
 CREATE INDEX idx_field_moments_crop_status ON field_moments(crop_id, status, priority);
 CREATE INDEX idx_field_moments_domain_status ON field_moments(domain_id, status, priority);
+CREATE INDEX idx_livestock_templates_type_status ON livestock_lifecycle_templates(schedule_type, status);
+CREATE INDEX idx_livestock_template_classes_class ON livestock_lifecycle_template_classes(class_id, template_id);
+CREATE INDEX idx_livestock_template_domains_domain ON livestock_lifecycle_template_domains(domain_id, template_id);
+CREATE INDEX idx_livestock_template_tasks_title ON livestock_lifecycle_template_tasks(title);
 CREATE INDEX idx_field_moment_domains_domain ON field_moment_domains(domain_id, moment_id);
 CREATE INDEX idx_field_moment_regions_region ON field_moment_regions(region_id, moment_id);
 CREATE INDEX idx_field_moment_stages_stage ON field_moment_stages(stage_id, moment_id);

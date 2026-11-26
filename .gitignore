@@ -6,5 +6,7 @@ node_modules/
 www/
 /farm-knowledge-data.js
 /tmp/
+# Keep the accidentally nested older app copy local, but out of future repository uploads.
+/adil-farm-manager-main/
 # Retain the earlier standalone v0.4 copy locally; the integrated v0.5 source is under /knowledge.
 /crop-intelligence-database/

@@ -113,10 +113,12 @@ test('individual dairy herd: animals, breeding, due date, birth, lactation, milk
   ok(ev(S, g, 'pregcheck', '2026-03-15', { animalId: b1.id, result: 'Pregnant', method: 'Vet' }));
   const r = L.reproStatus(S, b1.id, TODAY);
   assert.equal(r.pregnancy.status, 'confirmed');
-  assert.equal(r.pregnancy.expectedDue, L.addDays('2026-01-15', 310));
+  assert.equal(r.pregnancy.expectedDue, L.addDays('2026-01-15', 310), 'midpoint kept for compatibility');
+  assert.equal(r.pregnancy.expectedDueStart, L.addDays('2026-01-15', 305));
+  assert.equal(r.pregnancy.expectedDueEnd, L.addDays('2026-01-15', 318));
   assert.equal(r.pregnancy.daysToDue, L.diffDays(TODAY, r.pregnancy.expectedDue));
   const alerts = L.groupAlerts(S, g.id, TODAY);
-  assert.ok(alerts.some(a => a.code === 'overdue' && a.animalId === b1.id), 'overdue alert for B1');
+  assert.ok(alerts.some(a => a.code === 'due-window' && a.animalId === b1.id), 'uses buffalo date window rather than a false single-date overdue alert');
 
   // birth creates the calf as an animal with a mother link
   bad(ev(S, g, 'birth', '2026-11-22', { animalId: b1.id, alive: 1, females: 1, males: 1 }), /cannot exceed/);
@@ -211,6 +213,35 @@ test('moving an animal writes a balanced pair and rebuilds its group', () => {
   // deleting one side removes both and puts the animal back
   ok(L.deleteEvent(S, t.events[1].id));
   assert.equal(L.getAnimal(S, a.id).groupId, g1.id); assert.equal(S.livestock.events.filter(e => e.pairId).length, 0);
+  const goats = ok(L.addGroup(S, { name: 'Goats', classId: 'goat', species: 'goat', openedOn: '2026-01-01' })).group;
+  bad(L.transferAnimal(S, { groupId: g1.id, toGroupId: goats.id, animalId: a.id, date: TODAY, value: 0 }), /same species/i);
+  assert.equal(L.getAnimal(S, a.id).groupId, g1.id, 'a rejected cross-species move leaves the animal in its original group');
+});
+
+test('goat dry-off is recorded and group ages become unknown after ambiguous cohort removals', () => {
+  const S = fresh();
+  const goats = ok(L.addGroup(S, { name: 'Does', classId: 'goat', species: 'goat', openedOn: '2026-01-01' })).group;
+  const doe = ok(L.addAnimal(S, { groupId: goats.id, tag: 'G1', sex: 'F', entryType: 'existing', entryDate: '2026-01-01', amount: 0 })).animal;
+  ok(ev(S, goats, 'birth', '2026-10-01', { animalId: doe.id, alive: 1, females: 1, males: 0 }));
+  ok(ev(S, goats, 'dryoff', '2026-11-01', { animalId: doe.id, reason: 'Planned rest' }));
+  assert.equal(L.reproStatus(S, doe.id, TODAY).lactation.state, 'dry');
+
+  const batch = calfGroup(S);
+  ok(ev(S, batch, 'arrival', '2026-10-01', { count: 4, amount: 400000, ageDays: 120 }));
+  ok(ev(S, batch, 'arrival', '2026-10-10', { count: 4, amount: 400000, ageDays: 300 }));
+  ok(ev(S, batch, 'mortality', '2026-11-01', { count: 1, reason: 'Died' }));
+  assert.equal(L.groupAvgAgeDays(S, batch.id, TODAY), null);
+  const phases = L.phasesFor(S, batch.id, null, TODAY);
+  assert.ok(phases.some(p => p.kind === 'age-unknown' && /cannot be estimated/.test(p.name)));
+});
+
+test('seller claim checks require a source and preserve observed evidence without creating a money flow', () => {
+  const S = fresh(), g = calfGroup(S);
+  ok(ev(S, g, 'arrival', '2026-10-01', { count: 2, amount: 100000 }));
+  bad(ev(S, g, 'purchasecheck', '2026-10-02', { ageClaim: '8 months' }), /seller/i);
+  const check = ok(ev(S, g, 'purchasecheck', '2026-10-02', { seller: 'Local mandi', ageClaim: '8 months', ageCheck: 'Milk teeth', claimedWeightKg: 90, weighedKg: 83, weighMethod: 'Weight tape', sourceRisk: 'Keep apart pending local check' }));
+  assert.equal(check.event.weighedKg, 83);
+  assert.equal(L.groupPnL(S, g.id, TODAY).totalCost, 100000, 'seller check does not duplicate purchase value');
 });
 
 test('deleting records keeps animals, counts and history consistent', () => {

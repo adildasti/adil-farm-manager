@@ -7,16 +7,16 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     w.indexedDB = new IDBFactory();
     w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
     { const m = new Map(); Object.defineProperty(w, 'localStorage', { value: { getItem: k => m.has(k) ? m.get(k) : null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k), key: i => [...m.keys()][i], get length() { return m.size; } } }); }
-    w.fetch = () => Promise.reject(new Error('offline')); w.HTMLCanvasElement.prototype.getContext = () => null; w.scrollTo = () => {}; w.confirm = () => true; w.alert = () => {};
+    w.fetch = () => Promise.reject(new Error('offline')); w.HTMLCanvasElement.prototype.getContext = () => null; w.scrollTo = () => {}; w.confirm = () => true; w.alert = () => {}; w.prompt = () => 'Observed group condition differs from the reminder';
     w.addEventListener('error', e => errors.push('window error: ' + (e.message || String(e.error || 'unknown error'))));
   } }).then(dom => {
-  const w = dom.window, ev = c => w.eval(c), d = w.document, res = [], startedAt = Date.now();
+  const w = dom.window, ev = c => { try { return w.eval(c); } catch (error) { throw new Error(`${error.message} while evaluating: ${c}`); } }, d = w.document, res = [], startedAt = Date.now();
   const check = (n, ok, x) => res.push((ok ? 'PASS ' : 'FAIL ') + n + (x !== undefined && !ok ? '  -> ' + x : ''));
   const setv = (id, v) => { const e = d.getElementById(id); if (!e) throw new Error('missing field #' + id); e.value = v; };
   const text = () => d.getElementById('ls-root').textContent.replace(/\s+/g, ' ');
-  const modal = () => d.getElementById('generic-modal-body').textContent.replace(/\s+/g, ' ');
-  const modalOpen = () => !d.getElementById('generic-modal').classList.contains('hidden');
-  const iso = n => ev(`(function(){const x=new Date();x.setDate(x.getDate()-${n});const p=v=>String(v).padStart(2,'0');return x.getFullYear()+'-'+p(x.getMonth()+1)+'-'+p(x.getDate())})()`);
+  const modal = () => (d.querySelector('#task-modal:not(.hidden) .mbody') || d.getElementById('generic-modal-body')).textContent.replace(/\s+/g, ' ');
+  const modalOpen = () => !d.getElementById('generic-modal').classList.contains('hidden') || !d.getElementById('task-modal').classList.contains('hidden');
+  const iso = n => ev(`(function(){const x=new Date();x.setDate(x.getDate()-(${n}));const p=v=>String(v).padStart(2,'0');return x.getFullYear()+'-'+p(x.getMonth()+1)+'-'+p(x.getDate())})()`);
 
   const run = async () => {
     // --- page and navigation
@@ -44,9 +44,24 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     check('arrival saved: 10 head, age stored in days', ev(`LIVESTOCK_CORE.countOn(S,'${gid}','9999-12-31')`) === 10 && ev(`S.livestock.events[0].ageDays`) === 243, ev(`S.livestock.events[0].ageDays`));
     ev(`LIVESTOCK_UI.back()`);
     check('group card on the list shows the name and 10 head', /Eid calves/.test(text()) && /10\s*head/.test(text()), text().slice(0, 300));
+    ev(`window._wxCache={current:{temperature_2m:30,relative_humidity_2m:80,wind_speed_10m:5},daily:{time:['${iso(0)}','${iso(-1)}','${iso(-2)}'],temperature_2m_max:[41,39,37],temperature_2m_min:[2,4,5],precipitation_sum:[4,5,3],precipitation_probability_max:[70,60,50],wind_speed_10m_max:[10,12,9],weather_code:[61,3,2]}}`);
     ev(`LIVESTOCK_UI.openGroup('${gid}')`);
     check('overview shows adaptation phase chip only while within 21 days', !/Arrival adaptation/.test(text()));
     check('overview warns that feed or health costs are missing only when they are', !/no cost/.test(text()));
+    check('livestock weather checks use forecast and point to low-cost first steps', /Weather checks/.test(text()) && /clean water/.test(text()) && /Manual on Cow Comfort/.test(text()), text().slice(Math.max(0, text().indexOf('Weather checks') - 80), text().indexOf('Care reminders')));
+    check('active livestock group offers database-backed dated reminders', /Care reminders/.test(text()) && /reminder/i.test(text()), text().slice(0, 500));
+    ev(`LIVESTOCK_UI.generateGuidance('${gid}')`);
+    check('livestock reminders appear in the shared Tasks page with group links', d.getElementById('page-tasks').classList.contains('active') && ev(`S.tasks.some(t=>t.taskType==='livestock' && t.livestockGroupId==='${gid}' && t.sourceIds.length)`));
+    const firstLsTask = ev(`S.tasks.find(t=>t.livestockGroupId==='${gid}')`);
+    ev(`window.__preservedPlanKey=S.tasks.find(t=>t.livestockGroupId==='${gid}').livestockPlanKey; window.__preservedAction=S.tasks.find(t=>t.livestockGroupId==='${gid}').action`);
+    ev(`openTaskModal('${firstLsTask.id}')`);
+    check('livestock task editor identifies its group and exposes editable guidance', /Livestock group/.test(modal()) && /small practice/i.test(modal()) && !d.getElementById('tk-cycle'), modal().slice(0, 1000));
+    ev(`saveTaskModal()`);
+    check('saving a livestock task preserves schedule identity, sources and guidance', ev(`(()=>{const t=S.tasks.find(x=>x.id==='${firstLsTask.id}');return t.livestockPlanKey===window.__preservedPlanKey && t.action===window.__preservedAction && t.sourceIds.length>0})()`));
+    ev(`reportTaskMismatch('${firstLsTask.id}')`);
+    check('farmer observations are saved on the livestock reminder', ev(`S.tasks.find(t=>t.id==='${firstLsTask.id}').mismatchReports[0].groupId`) === gid);
+    check('editing a livestock task does not post it into crop accounts', ev(`S.activities.length`) === 0);
+    ev(`showPage('livestock')`); ev(`LIVESTOCK_UI.openGroup('${gid}')`);
 
     // --- feed, weighing, health, mortality
     const add = (type, fields, date) => { ev(`LIVESTOCK_UI.openEvent('${gid}','${type}')`); setv('ls-date', date); Object.keys(fields).forEach(k => setv('ls-f-' + k, fields[k])); ev(`LIVESTOCK_UI.saveEvent('${gid}','${type}',null,false)`); };
@@ -62,6 +77,8 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     check('P&L lists purchase, feed and health costs', /Purchase/.test(text()) && /Feed/.test(text()) && /Health/.test(text()));
     check('break-even per head is shown for the remaining animals', /Break-even/.test(text()) && /each of the 9 remaining head/.test(text()));
     check('result is withheld until stock is valued', /not valued yet/.test(text()));
+    ev(`LIVESTOCK_UI.openGroupEdit('${gid}')`); setv('ls-ge-tdate', iso(-90)); setv('ls-ge-tw', '210'); ev(`LIVESTOCK_UI.saveGroupEdit('${gid}')`);
+    check('calf sale planning calculates a weight pace and points to Market Prices', /Local sale quote/.test(text()) && /Required average gain: 0\.333 kg\/head\/day/.test(text()) && /Open this quote in Market Prices/.test(text()), text().slice(-1300));
 
     // invalid entries are blocked inside the form
     ev(`LIVESTOCK_UI.openEvent('${gid}','sale')`); setv('ls-date', iso(1)); setv('ls-f-count', '12'); setv('ls-f-amount', '100');
@@ -77,6 +94,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     check('close-out shows final result of 311,000', /311,000/.test(text()), text().slice(0, 500));
     ev(`LIVESTOCK_UI.closeThis('${gid}')`);
     check('group closes and locks records', ev(`S.livestock.groups[0].status`) === 'closed' && ev(`LIVESTOCK_CORE.addEvent(S,{type:'note',groupId:'${gid}',date:'${iso(0)}',note:'x'}).ok`) === false);
+    check('closing a group skips its pending reminders with a reversible reason', ev(`S.tasks.filter(t=>t.livestockGroupId==='${gid}').every(t=>t.status==='skipped' && t.statusReason==='group-closed')`));
     ev(`LIVESTOCK_UI.back()`); ev(`LIVESTOCK_UI.setList('closed')`);
     check('closed group appears under Closed', /Eid calves/.test(text()));
 
@@ -89,6 +107,8 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     setv('ls-a-tag', 'B1'); setv('ls-a-sex', 'F'); setv('ls-a-type', 'existing'); setv('ls-a-date', iso(200)); setv('ls-a-amount', '400000'); setv('ls-a-age', '4'); setv('ls-a-ageu', 'years');
     ev(`LIVESTOCK_UI.saveAnimal('${did}')`);
     check('animal saved with an estimated birth date', ev(`S.livestock.animals.length`) === 1 && ev(`S.livestock.animals[0].birthDateEstimated`) === true);
+    ev(`LIVESTOCK_UI.openGroup('${did}')`);
+    check('buffalo heat screen uses observable signs and avoids the cow THI cutoff', /heat signs matter especially for buffalo/i.test(text()) && /does not apply a cow THI cutoff/i.test(text()));
     ev(`LIVESTOCK_UI.openAnimalForm('${did}')`); setv('ls-a-tag', 'b1'); setv('ls-a-sex', 'F'); setv('ls-a-amount', '1'); ev(`LIVESTOCK_UI.saveAnimal('${did}')`);
     check('duplicate tag is rejected', /already has this tag/.test(d.getElementById('ls-err').textContent));
     ev(`closeGenericModal()`);
@@ -98,7 +118,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     addD('pregcheck', { result: 'Pregnant', method: 'Vet' }, iso(100));
     addD('milk', { am: '6', pm: '5' }, iso(2));
     ev(`LIVESTOCK_UI.openAnimal('${aid}')`);
-    check('animal card shows pregnancy with a typical due date and milk', /Pregnancy/.test(modal()) && /typical due/.test(modal()) && /11 L last record/.test(modal()), modal().slice(0, 600));
+    check('animal card shows pregnancy date window and milk', /Pregnancy/.test(modal()) && /expected window/.test(modal()) && /11 L last record/.test(modal()), modal().slice(0, 600));
     check('animal card offers breeding, birth and dry-off for a milker', /Dry-off/.test(modal()) && /Birth/.test(modal()) && /Move group/.test(modal()));
     ev(`closeGenericModal()`);
     ev(`LIVESTOCK_UI.openEvent('${did}','birth','${aid}')`); setv('ls-date', iso(0)); setv('ls-f-alive', '1'); setv('ls-f-females', '1'); setv('ls-f-males', '0');

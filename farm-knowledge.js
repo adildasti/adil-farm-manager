@@ -422,6 +422,7 @@
       schemaVersion:db.schema_version,dataset:db.dataset,ontology:db.ontology,regions:db.regions||[],crops:db.crops||[],
       productionDomains:db.production_domains||[],guides:db.farm_intelligence_guides||[],fieldGuides:db.field_guides||[],
       soilTaxonomy:db.soil_taxonomy||{},fieldMoments:db.field_moments||[],farmerStories:db.farmer_stories||[],
+      livestockSchedules:db.livestock_lifecycle_templates||[],
       playbooks:db.decision_playbooks||[],thresholds:db.economic_thresholds||[],planLessons:db.plan_lessons||[],
       operationLibrary:operationLibrary||API?.DATA?.operationLibrary||{},priceKeys:db.price_key_catalog||[],
       priceContract:db.market_price_contract||{},retrievalContract:db.retrieval_contract||{},thresholdModel:db.economic_threshold_model||{},
@@ -477,6 +478,27 @@
       for(const stage of moment.stage_ids||[])if(stage!=='*'&&knownStages.size&&!knownStages.has(stage))throw new Error(`Field moment ${moment.id} references unknown crop stage ${stage}.`);
       const quality=moment.quality_screen||{};
       for(const key of ['reliable','relevant','cost_saving','real_or_actual'])if(!quality[key]?.status||!quality[key]?.note)throw new Error(`Field moment ${moment.id} is missing its ${key} quality check.`);
+    }
+    if(db.livestock_lifecycle_templates!==undefined&&!Array.isArray(db.livestock_lifecycle_templates))throw new Error('Livestock lifecycle templates must be a list.');
+    ids(db.livestock_lifecycle_templates||[]);
+    const livestockClasses=new Set(['goat','sheep','calf','dairy','poultry']);
+    const livestockEvents=new Set(['arrival','birth','breed','weigh','feed','health','pregcheck','dryoff','milk','eggs','sale','mortality']);
+    for(const template of db.livestock_lifecycle_templates||[]){
+      if(!['event','rolling','confirmed_pregnancy'].includes(template.schedule_type))throw new Error(`Livestock schedule ${template.id} has an unknown schedule type.`);
+      if(!Array.isArray(template.class_ids)||!template.class_ids.length||template.class_ids.some(id=>!livestockClasses.has(id)))throw new Error(`Livestock schedule ${template.id} has an unknown livestock class.`);
+      if(template.anchor_animal_role&&!['mother','offspring'].includes(template.anchor_animal_role))throw new Error(`Livestock schedule ${template.id} has an unknown animal anchor role.`);
+      if(template.anchor_animal_role&&template.anchor_event_type!=='birth')throw new Error(`Livestock schedule ${template.id} uses an animal role without a birth anchor.`);
+      for(const domain of [...(template.domain_ids||[]),...(template.related_domain_ids||[])])if(!domains.has(domain))throw new Error(`Livestock schedule ${template.id} references unknown production domain ${domain}.`);
+      if(template.schedule_type==='event'&&!livestockEvents.has(template.anchor_event_type))throw new Error(`Livestock schedule ${template.id} has an unknown event anchor.`);
+      const tasks=template.tasks||[];ids(tasks);
+      if(!tasks.length)throw new Error(`Livestock schedule ${template.id} has no tasks.`);
+      for(const task of tasks){
+        if(template.schedule_type==='event'&&!Number.isInteger(Number(task.offset_days)))throw new Error(`Livestock task ${template.id}/${task.id} has no integer event offset.`);
+        if(template.schedule_type==='confirmed_pregnancy'&&!Number.isInteger(Number(task.days_before_window_start)))throw new Error(`Livestock task ${template.id}/${task.id} has no pregnancy-window offset.`);
+        if(template.schedule_type==='rolling'&&(!Number.isInteger(Number(task.offset_days))||!Number.isInteger(Number(task.repeat_every_days))||Number(task.repeat_every_days)<1||!Number.isInteger(Number(task.repeat_count))||Number(task.repeat_count)<1))throw new Error(`Livestock task ${template.id}/${task.id} has an invalid recurrence.`);
+        for(const source of task.source_ids||[])if(!sourceIds.has(source))throw new Error(`Livestock task ${template.id}/${task.id} references unknown source ${source}.`);
+        for(const key of ['title','action','check','avoid','small_win'])if(!String(task[key]||'').trim())throw new Error(`Livestock task ${template.id}/${task.id} is missing ${key}.`);
+      }
     }
     return true;
   }
