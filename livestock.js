@@ -138,6 +138,86 @@ const LIVESTOCK_UI = (() => {
     btns.push(`<button class="ls-act" onclick="LIVESTOCK_UI.openEvent('${g.id}','note')"><span>📝</span>Note</button>`);
     return `<div class="ls-acts">${btns.join('')}</div>`;
   }
+  function guidanceCard(g) {
+    if (g.status !== 'active' || C.countOn(S, g.id, today()) <= 0) return '';
+    const LI = typeof LIVESTOCK_INTELLIGENCE !== 'undefined' ? LIVESTOCK_INTELLIGENCE : null;
+    if (!LI) return '';
+    const data = typeof FARM_KB !== 'undefined' ? FARM_KB.DATA : null;
+    const planned = LI.buildTasks(S, g.id, today(), data);
+    const fresh = LI.newTasks(S, g.id, today(), data);
+    const next = planned.filter(t => t.dueDate >= today()).slice(0, 3);
+    const preview = next.length ? `<ul style="margin:7px 0 0;padding-left:18px;color:var(--g6);font-size:11px;line-height:1.5">${next.map(t => `<li><b>${E(fmtDate(t.dueDate))}:</b> ${E(t.title)}</li>`).join('')}</ul>` : '';
+    const status = fresh.length
+      ? `${fresh.length} source-linked reminder${fresh.length === 1 ? '' : 's'} can be added from the records and stage data in your knowledge base.`
+      : planned.length ? 'All currently eligible reminders are already in Tasks.' : 'Record an arrival, birth, or confirmed pregnancy to unlock event-based guidance. Weekly checks start automatically for active groups.';
+    return `<div class="card" style="border-left:3px solid var(--gm)"><div class="st" style="margin-bottom:4px">Care reminders</div><div class="ls-muted">${E(status)}</div>${preview}
+      <button class="btn-s" style="margin-top:9px" onclick="LIVESTOCK_UI.generateGuidance('${g.id}')">${fresh.length ? `📋 Add ${fresh.length} dated reminder${fresh.length === 1 ? '' : 's'} to Tasks` : 'Open livestock tasks'}</button></div>`;
+  }
+  function weatherCard(g) {
+    const advisor = globalThis.FARM_ADVISOR || (typeof FARM_ADVISOR !== 'undefined' ? FARM_ADVISOR : null);
+    if (g.status !== 'active' || C.countOn(S, g.id, today()) <= 0 || typeof advisor?.weatherSnapshot !== 'function') return '';
+    const wx = advisor.weatherSnapshot(); if (!wx?.ok) return '';
+    const recentBirth = C.groupEvents(S, g.id, today()).some(e => e.type === 'birth' && C.diffDays(e.date, today()) >= 0 && C.diffDays(e.date, today()) <= 21);
+    const risks = LIVESTOCK_INTELLIGENCE.weatherRisks(g, wx, recentBirth);
+    if (!risks.length) return '';
+    const notes = [];
+    if (risks.some(r => r.type === 'dairy-thi')) {
+      const thi = risks.find(r => r.type === 'dairy-thi').value;
+      notes.push(`<div><b>Current cow heat screen: THI ${num(thi, 1)}.</b> Penn State cites THI 68 for productive US dairy cows; this is not locally calibrated and misses sun, shade, airflow and individual condition. Check calm-animal breathing, shade and clean water; start with handling time and existing airflow before considering new equipment.</div>`);
+    }
+    if (risks.some(r => r.type === 'high-heat-forecast')) notes.push(`<div><b>High air temperature forecast:</b> next-three-day maximum near ${num(wx.maxNext3, 0)}°C. Check reliable clean water, usable shade and air movement; handle in cooler hours. Watch breathing/panting, saliva, feed intake and milk trend. Heat signs matter especially for buffalo; this app does not apply a cow THI cutoff to buffalo.</div>`);
+    if (risks.some(r => r.type === 'cold-newborn-check')) notes.push(`<div><b>Cold-night check for recent births:</b> the forecast reaches ${num(wx.minNext3, 0)}°C. The app’s 4°C frost flag is a weather cue, not an animal comfort threshold. Check each newborn is dry, sheltered from drafts, alert and suckling; contact a veterinarian for a weak or cold animal.</div>`);
+    if (risks.some(r => r.type === 'wet-housing-check')) notes.push(`<div><b>Rain and housing check:</b> ${num(wx.rainNext3, 1)} mm is forecast over three days. Check bedding, drainage, mud and standing water; dry and clean what you can before buying equipment. This forecast does not diagnose parasites or infection.</div>`);
+    const sources = FARM_KB.getSources(['journal-dairy-science-thi-formula', 'penn-state-dairy-heat-stress-2025', 'nddb-buffalo-heat-comfort']);
+    const sourceLinks = sources.map(src => src.url ? `<a href="${E(src.url)}" target="_blank" rel="noopener" style="color:var(--bl)">${E(src.title || src.id)}</a>` : E(src.title || src.id)).join(' · ');
+    return `<div class="card" style="border-left:3px solid var(--am)"><div class="st" style="margin-bottom:6px">Weather checks · current forecast</div><div class="ls-muted" style="display:grid;gap:7px">${notes.join('')}${sourceLinks ? `<div style="font-size:10px">Evidence: ${sourceLinks}</div>` : ''}<div style="font-size:10px">Forecast is a prompt to inspect animals and housing; it is not a diagnosis or treatment instruction.</div></div></div>`;
+  }
+  function salePlanningCard(g) {
+    const key = { calf: 'output.domain.calf-fattening', goat: 'output.domain.goat-farming', sheep: 'output.domain.sheep-farming' }[g.classId];
+    if (!key || g.status !== 'active' || C.countOn(S, g.id, today()) <= 0 || typeof MARKET_INTEL === 'undefined') return '';
+    const quote = MARKET_INTEL.getKnowledgeQuote(key);
+    let latest = null, currentKg = null, weightAge = null;
+    if (g.mode === 'individual') {
+      const readings = C.activeAnimals(S, g.id).map(animal => {
+        const points = C.animalWeightSeries(S, animal.id, today());
+        return points.length ? points[points.length - 1] : null;
+      });
+      if (readings.length && readings.every(Boolean)) {
+        const ages = readings.map(row => C.diffDays(row.date, today()));
+        weightAge = Math.max(...ages);
+        latest = { date: readings.map(row => row.date).sort()[0], kg: readings.reduce((sum, row) => sum + row.kg, 0) / readings.length };
+      }
+    } else {
+      const series = C.groupWeightSeries(S, g.id, today());
+      latest = series.length ? series[series.length - 1] : null;
+      weightAge = latest ? C.diffDays(latest.date, today()) : null;
+    }
+    currentKg = latest && weightAge <= 30 ? latest.kg : null;
+    const days = g.targetSaleDate ? C.diffDays(today(), g.targetSaleDate) : null;
+    const metrics = C.groupKPIs(S, g.id, today());
+    const plan = g.targetWeightKg && g.targetSaleDate ? LIVESTOCK_INTELLIGENCE.weightTargetPlan({
+      currentKg, targetKg: g.targetWeightKg, days, observedAdg: metrics.adg?.kgPerDay, quote,
+    }) : null;
+    const quoteText = quote?.status === 'current'
+      ? `${money(quote.price)} ${quote.unit || 'local unit'} · entered ${fmtDate(quote.date)}`
+      : quote?.status === 'stale'
+        ? `Last quote is ${quote.ageDays == null ? 'undated' : `${quote.ageDays} days old`}; it is not used in this estimate.`
+        : quote?.status === 'currency_mismatch'
+          ? 'Saved quote uses another currency and is not used.'
+          : 'No current quote is entered for this market yet.';
+    let targetText = '';
+    if (g.targetWeightKg && g.targetSaleDate) {
+      if (days <= 0) targetText = 'The target date has passed. Update the target date and record a current weight.';
+      else if (!plan.ok) targetText = latest && weightAge > 30 ? `The latest group weight is ${weightAge} days old. Reweigh the same sample before using this target.` : 'Record a measured group weight within the last 30 days to calculate the pace needed for this target.';
+      else {
+        const pace = plan.requiredAdg < 0 ? 'Target weight is below the latest measured average; verify the entry.' : `Required average gain: ${num(plan.requiredAdg, 3)} kg/head/day for ${plan.days} days from the latest ${num(plan.currentKg, 1)} kg group sample.`;
+        const observed = plan.observedAdg == null ? '' : ` Recent measured-period gain: ${num(plan.observedAdg, 3)} kg/day${plan.paceMet ? ' (at or above the requested pace in that period)' : ' (below the requested pace in that period)'}.`;
+        const gross = plan.grossAtTarget == null ? '' : ` At the current per-kg quote, target-weight gross is about ${money(plan.grossAtTarget)} per head before future feed, transport, commission, shrink, health costs or mortality.`;
+        targetText = `${pace}${observed}${gross} This is a scenario, not a weight or profit promise.`;
+      }
+    } else if (g.targetWeightKg || g.targetSaleDate) targetText = 'Set both a target date and target weight to calculate the required gain pace.';
+    return `<div class="card" style="border-left:3px solid var(--bl)"><div class="st" style="margin-bottom:5px">Local sale quote · ${E(g.classId === 'calf' ? 'calf / liveweight' : g.classId === 'goat' ? 'goat' : 'sheep')}</div><div class="ls-muted">${E(quoteText)}</div>${targetText ? `<div class="ls-muted" style="margin-top:7px">${E(targetText)}</div>` : ''}<button class="ls-link" style="margin-top:7px" onclick="MARKET_INTEL.openKnowledgePrice('${key}')">Open this quote in Market Prices</button><div class="ls-muted" style="font-size:10px;margin-top:6px">Only a fresh quote explicitly entered per kg is used for the target gross estimate. Price changes are made in Market Prices. Keep weigh sample, grade and buyer deductions comparable.</div></div>`;
+  }
   function overviewTab(g) {
     const cls = C.CLASSES[g.classId], p = C.groupPnL(S, g.id), k = C.groupKPIs(S, g.id), active = g.status === 'active';
     const phases = g.mode === 'individual' ? [] : C.phasesFor(S, g.id, null, today());
@@ -171,7 +251,7 @@ const LIVESTOCK_UI = (() => {
       ? `<div class="ls-be"><b>Break-even:</b> each of the ${p.count} remaining head must sell for at least <b>${money(Math.max(0, p.breakEvenPerHead))}</b>${p.breakEvenPerKg ? ` (about ${money(Math.max(0, p.breakEvenPerKg))} per kg at the last weight)` : ''} for this group to cover its costs.</div>` : '';
     const target = (g.targetSaleDate || g.targetWeightKg) ? `<div class="ls-muted" style="margin-top:6px">Target: ${g.targetSaleDate ? 'sell by ' + fmtDate(g.targetSaleDate) : ''}${g.targetSaleDate && g.targetWeightKg ? ' · ' : ''}${g.targetWeightKg ? 'at ' + g.targetWeightKg + ' kg' : ''}</div>` : '';
     const first = !C.groupEvents(S, g.id).length ? `<div class="ls-alert info">${g.mode === 'individual' ? 'Add your first animals to start tracking this group.' : 'Record the arrival of your animals to start tracking this group.'}</div>` : '';
-    return `${first}${quickActions(g)}${alertsHtml(C.groupAlerts(S, g.id, today()))}
+    return `${first}${quickActions(g)}${alertsHtml(C.groupAlerts(S, g.id, today()))}${weatherCard(g)}${guidanceCard(g)}${salePlanningCard(g)}
       <div class="card"><div class="ls-chips">${chips(phases)}</div>${g.mode === 'individual' ? `<div class="ls-gline">${E(herdLine(g))}</div>` : ''}
         <div class="ls-kpis">${tiles.join('')}</div>${target}${g.notes ? `<div class="ls-note">${E(g.notes)}</div>` : ''}</div>
       <div class="card"><div class="st" style="margin-bottom:8px">Profit and loss</div>${warn}
@@ -183,7 +263,7 @@ const LIVESTOCK_UI = (() => {
     const r = C.reproStatus(S, a.id, today()), bits = [];
     if (a.status === 'active') {
       if (r && r.lactation) bits.push(r.lactation.state === 'lactating' ? `Milking · day ${r.lactation.dim}` : `Dry ${r.lactation.days} d`);
-      if (r && r.pregnancy) bits.push(r.pregnancy.status === 'open' ? 'Not pregnant' : `${r.pregnancy.status === 'confirmed' ? 'Pregnant' : 'Bred'} · day ${r.pregnancy.daysPregnant}${r.pregnancy.daysToDue != null ? (r.pregnancy.daysToDue >= 0 ? ` · due in ${r.pregnancy.daysToDue} d` : ` · ${-r.pregnancy.daysToDue} d past typical due`) : ''}`);
+      if (r && r.pregnancy) bits.push(r.pregnancy.status === 'open' ? 'Not pregnant' : `${r.pregnancy.status === 'confirmed' ? 'Pregnant' : 'Bred'} · day ${r.pregnancy.daysPregnant}${r.pregnancy.expectedDueStart ? ` · expected ${fmtDate(r.pregnancy.expectedDueStart)}–${fmtDate(r.pregnancy.expectedDueEnd)}` : ''}`);
     } else bits.push(`${E(a.exitType)} ${fmtDate(a.exitDate)}`);
     return bits.join(' · ');
   }
@@ -260,6 +340,7 @@ const LIVESTOCK_UI = (() => {
     if (structural) fields = fields.filter(f => f.k === 'note' || f.k === 'amount');
     if (structural && !fields.some(f => f.k === 'amount') && spec.flow) fields.unshift({ k: 'amount', l: 'Amount', t: 'num', min: 0, money: true });
     const html = (structural ? '<div class="ls-alert info">This record created or moved an animal, so only its note and amount can be changed. To fix anything else, delete it and add it again.</div>' : '')
+      + (type === 'purchasecheck' ? '<div class="ls-alert info">Check claims in person: weigh or use a repeatable tape method, inspect teeth/age clues, gait, breathing, dung and condition. Watch consecutive milkings when buying a milker. A pregnancy claim needs an independent veterinary check. Keep uncertain arrivals separate under a local vet plan; this form does not prescribe medicines.</div>' : '')
       + errBox()
       + (structural ? '' : `<div class="fg"><label class="fl" for="ls-date">Date</label><input class="fi" id="ls-date" type="date" max="${today()}" value="${E(ev ? ev.date : today())}"></div>`)
       + fields.map(f => fieldHtml(f, g, type, ev ? (f.k === 'amount' || f.k === 'note' ? ev[f.k] : ev[f.k]) : '', animalId)).join('')
@@ -367,7 +448,7 @@ const LIVESTOCK_UI = (() => {
     if (s.repro) {
       const r = s.repro;
       if (r.lactation) facts.push(['Lactation', r.lactation.state === 'lactating' ? `Milking, day ${r.lactation.dim}` : `Dry since ${fmtDate(r.lactation.since)}`]);
-      if (r.pregnancy && r.pregnancy.status !== 'open') facts.push(['Pregnancy', `${r.pregnancy.status === 'confirmed' ? 'Confirmed' : 'Bred, not confirmed'} · bred ${fmtDate(r.pregnancy.bredOn)}${r.pregnancy.expectedDue ? ` · typical due ${fmtDate(r.pregnancy.expectedDue)}` : ''}`]);
+      if (r.pregnancy && r.pregnancy.status !== 'open') facts.push(['Pregnancy', `${r.pregnancy.status === 'confirmed' ? 'Confirmed' : 'Bred, not confirmed'} · bred ${fmtDate(r.pregnancy.bredOn)}${r.pregnancy.expectedDueStart ? ` · expected window ${fmtDate(r.pregnancy.expectedDueStart)}–${fmtDate(r.pregnancy.expectedDueEnd)}` : ''}`]);
       else if (r.pregnancy) facts.push(['Pregnancy', `Not pregnant (checked ${fmtDate(r.pregnancy.checkedOn)})`]);
     }
     if (s.milk) facts.push(['Milk', `${num(s.milk.lastLitres)} L last record${s.milk.avg7 != null ? ` · ${num(s.milk.avg7)} L/day over the last week` : ''}`]);
@@ -409,8 +490,8 @@ const LIVESTOCK_UI = (() => {
   }
   function openMove(id) {
     const a = C.getAnimal(S, id); if (!a) return;
-    const targets = C.ensure(S).groups.filter(x => x.status === 'active' && x.mode === 'individual' && x.id !== a.groupId);
-    if (!targets.length) { toast('Create another group that tracks individual animals first.'); return; }
+    const targets = C.ensure(S).groups.filter(x => x.status === 'active' && x.mode === 'individual' && x.id !== a.groupId && x.species === a.species && (C.CLASSES[x.classId]?.species || []).some(row => row[0] === a.species));
+    if (!targets.length) { toast(`Create another individual group for ${a.species} first.`); return; }
     openModal(`Move ${a.tag}`, errBox()
       + `<div class="fg"><label class="fl" for="ls-m-to">Move to *</label>${selectHtml('ls-m-to', targets.map(t => [t.id, `${C.CLASSES[t.classId].emoji} ${t.name}`]), '', 'Choose…')}</div>`
       + `<div class="frow"><div class="fg"><label class="fl" for="ls-m-date">Date</label><input class="fi" id="ls-m-date" type="date" max="${today()}" value="${today()}"></div>
@@ -483,12 +564,23 @@ const LIVESTOCK_UI = (() => {
   function closeThis(id) {
     const res = C.closeGroup(S, id, today());
     if (!res.ok) { toast(res.errors[0]); return; }
+    (S.tasks || []).forEach(t => { if (t.livestockGroupId === id && t.status === 'pending') { t.status = 'skipped'; t.statusReason = 'group-closed'; t.groupClosedOn = today(); } });
     persist(); render(); toast('Group closed');
   }
   function reopen(id) {
     const res = C.reopenGroup(S, id);
     if (!res.ok) { toast(res.errors[0]); return; }
+    (S.tasks || []).forEach(t => { if (t.livestockGroupId === id && t.statusReason === 'group-closed') { t.status = 'pending'; delete t.statusReason; delete t.groupClosedOn; } });
     persist(); render(); toast('Group reopened');
+  }
+  function generateGuidance(id) {
+    const LI = typeof LIVESTOCK_INTELLIGENCE !== 'undefined' ? LIVESTOCK_INTELLIGENCE : null;
+    const g = C.getGroup(S, id); if (!LI || !g) return;
+    const fresh = LI.newTasks(S, id, today(), typeof FARM_KB !== 'undefined' ? FARM_KB.DATA : null);
+    if (fresh.length) { if (!Array.isArray(S.tasks)) S.tasks = []; S.tasks.push(...fresh); persist(); toast(`${fresh.length} livestock reminders added to Tasks`); }
+    else toast('No new dated reminders to add.');
+    if (typeof taskCycleFilter !== 'undefined') taskCycleFilter = 'livestock:' + id;
+    if (typeof showPage === 'function') showPage('tasks');
   }
   function deleteThis(id) {
     if (!confirm('Delete this empty group?')) return;
@@ -505,7 +597,7 @@ const LIVESTOCK_UI = (() => {
   function setList(l) { view.list = l; render(); }
   function setFilter(v) { view.recFilter = v; render(); }
 
-  return { renderPage, openGroup, back, setTab, setList, setFilter, openGroupForm, groupClassChanged, groupModeNote, saveGroup, openGroupEdit, saveGroupEdit,
+  return { renderPage, openGroup, back, setTab, setList, setFilter, openGroupForm, groupClassChanged, groupModeNote, saveGroup, openGroupEdit, saveGroupEdit, generateGuidance,
     openStockValue, saveStockValue, openEvent, saveEvent, removeEvent, openAnimalForm, saveAnimal, openBulkSale, saveBulkSale, openAnimal, openAnimalEdit, saveAnimalEdit,
     openMove, saveMove, closeThis, reopen, deleteThis };
 })();

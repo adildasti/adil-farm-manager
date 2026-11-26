@@ -70,6 +70,29 @@ function buildKnowledgeRuntime() {
     }
   }
 
+  const livestockSchedules = db.livestock_lifecycle_templates || [];
+  if (!Array.isArray(livestockSchedules)) throw new Error('Canonical knowledge database livestock_lifecycle_templates must be a list.');
+  unique(livestockSchedules, 'id', 'livestock schedule');
+  const livestockClasses = new Set(['goat', 'sheep', 'calf', 'dairy', 'poultry']);
+  const livestockEvents = new Set(['arrival', 'birth', 'breed', 'weigh', 'feed', 'health', 'pregcheck', 'dryoff', 'milk', 'eggs', 'sale', 'mortality']);
+  for (const schedule of livestockSchedules) {
+    if (!['event', 'rolling', 'confirmed_pregnancy'].includes(schedule.schedule_type)) throw new Error(`Unknown livestock schedule type: ${schedule.id}/${schedule.schedule_type}`);
+    if (!Array.isArray(schedule.class_ids) || !schedule.class_ids.length || schedule.class_ids.some(id => !livestockClasses.has(id))) throw new Error(`Unknown livestock class in schedule: ${schedule.id}`);
+    if (schedule.anchor_animal_role && !['mother', 'offspring'].includes(schedule.anchor_animal_role)) throw new Error(`Unknown animal anchor role: ${schedule.id}/${schedule.anchor_animal_role}`);
+    if (schedule.anchor_animal_role && schedule.anchor_event_type !== 'birth') throw new Error(`Animal anchor role requires a birth event: ${schedule.id}`);
+    for (const domainId of [...(schedule.domain_ids || []), ...(schedule.related_domain_ids || [])]) if (!domainIds.has(domainId)) throw new Error(`Livestock schedule references unknown production domain: ${schedule.id}/${domainId}`);
+    if (schedule.schedule_type === 'event' && !livestockEvents.has(schedule.anchor_event_type)) throw new Error(`Unknown livestock event anchor: ${schedule.id}/${schedule.anchor_event_type}`);
+    if (!Array.isArray(schedule.tasks) || !schedule.tasks.length) throw new Error(`Livestock schedule has no tasks: ${schedule.id}`);
+    unique(schedule.tasks, 'id', `${schedule.id} task`);
+    for (const task of schedule.tasks) {
+      if (schedule.schedule_type === 'event' && !Number.isInteger(Number(task.offset_days))) throw new Error(`Livestock task has no integer event offset: ${schedule.id}/${task.id}`);
+      if (schedule.schedule_type === 'confirmed_pregnancy' && !Number.isInteger(Number(task.days_before_window_start))) throw new Error(`Livestock task has no pregnancy-window offset: ${schedule.id}/${task.id}`);
+      if (schedule.schedule_type === 'rolling' && (!Number.isInteger(Number(task.offset_days)) || !Number.isInteger(Number(task.repeat_every_days)) || Number(task.repeat_every_days) < 1 || !Number.isInteger(Number(task.repeat_count)) || Number(task.repeat_count) < 1)) throw new Error(`Invalid livestock task recurrence: ${schedule.id}/${task.id}`);
+      for (const sourceId of task.source_ids || []) if (!sourceIds.has(sourceId)) throw new Error(`Livestock task references unknown source: ${schedule.id}/${task.id}/${sourceId}`);
+      for (const field of ['title', 'action', 'check', 'avoid', 'small_win']) if (!String(task[field] || '').trim()) throw new Error(`Livestock task is missing ${field}: ${schedule.id}/${task.id}`);
+    }
+  }
+
   if (!operationLibrary.schema_version || !operationLibrary.crops || !operationLibrary.monitoring) {
     throw new Error('Crop operation library is missing required schema, crop, or monitoring data.');
   }
@@ -99,6 +122,7 @@ function buildKnowledgeRuntime() {
     fieldGuides,
     soilTaxonomy: db.soil_taxonomy,
     fieldMoments: db.field_moments,
+    livestockSchedules,
     farmerStories: db.farmer_stories,
     playbooks: db.decision_playbooks,
     thresholds: db.economic_thresholds,
@@ -129,6 +153,7 @@ function buildKnowledgeRuntime() {
     guides: db.farm_intelligence_guides.length,
     fieldGuides: fieldGuides.length,
     fieldMoments: db.field_moments.length,
+    livestockSchedules: livestockSchedules.length,
     farmerStories: db.farmer_stories.length,
     operationCrops: Object.keys(operationLibrary.crops).length,
     budgetLines: Object.values(operationLibrary.crops).reduce((sum, crop) => sum + (crop.budget_lines || []).length, 0),
@@ -139,7 +164,7 @@ function buildKnowledgeRuntime() {
 if (require.main === module) {
   try {
     const result = buildKnowledgeRuntime();
-    console.log(`Generated Farm Knowledge runtime: ${result.crops} crops, ${result.domains} domains, ${result.guides} reference guides, ${result.fieldGuides} staged guides, ${result.fieldMoments} field moments, ${result.farmerStories} stories, ${result.operationCrops} operation templates, ${result.budgetLines} budget lines (${(result.bytes / 1024).toFixed(0)} KB)`);
+    console.log(`Generated Farm Knowledge runtime: ${result.crops} crops, ${result.domains} domains, ${result.guides} reference guides, ${result.fieldGuides} staged guides, ${result.fieldMoments} field moments, ${result.livestockSchedules} livestock schedules, ${result.farmerStories} stories, ${result.operationCrops} operation templates, ${result.budgetLines} budget lines (${(result.bytes / 1024).toFixed(0)} KB)`);
   } catch (err) {
     console.error('Farm Knowledge generation failed:', err && err.message || err);
     process.exitCode = 1;

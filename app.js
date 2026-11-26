@@ -7101,6 +7101,7 @@ const TASK_CAT_BADGE = {
   Labor:'background:#fce4ec;color:#880e4f',
   Harvest:'background:#fff3e0;color:#e65100',
   Sale:'background:#e8f5e9;color:#1b5e20',
+  Livestock:'background:#e8f5e9;color:#285c42',
   Other:'background:var(--g1);color:var(--g7)',
 };
 
@@ -7226,13 +7227,13 @@ function correctCycleObservedStage(cycleId) {
 function reportTaskMismatch(taskId) {
   const task=(S.tasks||[]).find(row=>row.id===taskId);
   if(!task) return;
-  const reason=prompt('What is different in the field from this task’s assumption?');
+  const reason=prompt(task.livestockGroupId?'What did you observe in this livestock group that differs from this reminder?':'What is different in the field from this task’s assumption?');
   if(reason===null || !reason.trim()) return;
   if(!Array.isArray(task.mismatchReports)) task.mismatchReports=[];
-  task.mismatchReports.push({reason:reason.trim(),reportedAt:new Date().toISOString()});
+  task.mismatchReports.push({reason:reason.trim(),reportedAt:new Date().toISOString(),groupId:task.livestockGroupId||null});
   save(); renderTasksList();
   if(task.cycleId && confirm('Mismatch recorded. Correct the cycle calendar to the crop stage you observe now?')) correctCycleObservedStage(task.cycleId);
-  else toast('Field mismatch recorded on this task');
+  else toast(task.livestockGroupId?'Livestock observation recorded on this task':'Field mismatch recorded on this task');
 }
 
 // ================================================================
@@ -7249,7 +7250,11 @@ function renderTasksPage() {
   const overdue= S.tasks.filter(t=>t.status==='pending'&&t.dueDate&&new Date(t.dueDate+'T00:00:00')<today0).length;
   const doneCost = S.tasks.filter(t=>t.status==='done').reduce((s,t)=>s+computeTaskCost(t),0);
   const cycles = S.cycles.filter(c=>c.status!=='completed');
-  const cycleOpts = '<option value="all">All Cycles</option>'+cycles.map(c=>`<option value="${c.id}" ${taskCycleFilter===c.id?'selected':''}>${c.emoji} ${c.crop} (${c.fields.join('+')})</option>`).join('');
+  const livestockGroups=(S.livestock?.groups||[]);
+  const cycleOpts = '<option value="all">All Cycles &amp; Livestock</option>'
+    +cycles.map(c=>`<option value="${c.id}" ${taskCycleFilter===c.id?'selected':''}>${c.emoji} ${c.crop} (${c.fields.join('+')})</option>`).join('')
+    +'<option value="livestock" '+(taskCycleFilter==='livestock'?'selected':'')+'>All livestock groups</option>'
+    +livestockGroups.map(g=>`<option value="livestock:${esc(g.id)}" ${taskCycleFilter==='livestock:'+g.id?'selected':''}>🐄 ${esc(g.name)}</option>`).join('');
 
   // Render into #task-summary
   const sumEl = document.getElementById('task-summary');
@@ -7289,7 +7294,9 @@ function renderTasksList() {
   let tasks = [...(S.tasks||[])];
 
   // Cycle filter
-  if(taskCycleFilter!=='all') tasks = tasks.filter(t=>t.cycleId===taskCycleFilter);
+  if(taskCycleFilter==='livestock') tasks = tasks.filter(t=>t.taskType==='livestock');
+  else if(String(taskCycleFilter).startsWith('livestock:')) tasks = tasks.filter(t=>t.livestockGroupId===String(taskCycleFilter).slice(10));
+  else if(taskCycleFilter!=='all') tasks = tasks.filter(t=>t.cycleId===taskCycleFilter);
 
   // Status filter
   if(taskFilter==='pending') tasks = tasks.filter(t=>t.status==='pending');
@@ -7307,7 +7314,7 @@ function renderTasksList() {
   });
 
   if(!tasks.length) {
-    el.innerHTML='<div style="text-align:center;padding:32px 16px;color:var(--g4)"><div style="font-size:36px">✅</div><div style="font-size:13px;margin-top:8px">No tasks here.<br>Generate tasks from a Crop Cycle or add one manually.</div></div>';
+    el.innerHTML='<div style="text-align:center;padding:32px 16px;color:var(--g4)"><div style="font-size:36px">✅</div><div style="font-size:13px;margin-top:8px">No tasks here.<br>Generate tasks from a Crop Cycle or livestock group, or add one manually.</div></div>';
     return;
   }
 
@@ -7349,7 +7356,7 @@ function renderTasksList() {
               ${dueBadge}
               ${computed>0?`<span style="font-size:10px;color:var(--gm);font-weight:600">${fmtRs(computed)}</span>`:''}
             </div>
-            <div style="font-size:11px;color:var(--g4);margin-top:2px">${t.fields?t.fields.join(', '):''}</div>
+            <div style="font-size:11px;color:var(--g4);margin-top:2px">${t.livestockGroupName?`🐄 ${esc(t.livestockGroupName)}${t.livestockAnimalName?' · '+esc(t.livestockAnimalName):''}`:(Array.isArray(t.fields)?t.fields.map(esc).join(', '):esc(t.fields||''))}</div>
           </div>
           <div style="display:flex;gap:3px;flex-shrink:0">
             <button onclick="openTaskModal('${t.id}')" style="background:var(--bll);color:var(--bl);border:none;cursor:pointer;font-size:10px;padding:3px 7px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
@@ -7366,7 +7373,7 @@ function renderTasksList() {
           ${(t.mismatchReports||[]).length?`<div style="margin-top:5px;padding:6px;background:#fff8e8;border-radius:6px;color:#805b13"><b>Farmer correction recorded:</b> ${(t.mismatchReports||[]).map(item=>esc(item.reason||'Field differs from plan')).join(' · ')}</div>`:''}
           ${taskSourceHtml}
         </div>`:''}
-        ${t.cycleId?`<button onclick="reportTaskMismatch('${t.id}')" style="margin:6px 0 0 30px;background:#fff8e8;color:#805b13;border:1px solid #ead9a5;border-radius:6px;padding:4px 8px;font-size:10px;font-weight:600;cursor:pointer;font-family:var(--fn)">Report field mismatch</button>`:''}
+        ${t.cycleId||t.livestockGroupId?`<button onclick="reportTaskMismatch('${t.id}')" style="margin:6px 0 0 30px;background:#fff8e8;color:#805b13;border:1px solid #ead9a5;border-radius:6px;padding:4px 8px;font-size:10px;font-weight:600;cursor:pointer;font-family:var(--fn)">${t.livestockGroupId?'Report group mismatch':'Report field mismatch'}</button>`:''}
       </div>`;
     });
   });
@@ -7386,7 +7393,9 @@ function shareTasksWhatsApp() {
   let tasks = [...(S.tasks||[])];
 
   // Apply same filters as the current view
-  if(taskCycleFilter!=='all') tasks = tasks.filter(t=>t.cycleId===taskCycleFilter);
+  if(taskCycleFilter==='livestock') tasks = tasks.filter(t=>t.taskType==='livestock');
+  else if(String(taskCycleFilter).startsWith('livestock:')) tasks = tasks.filter(t=>t.livestockGroupId===String(taskCycleFilter).slice(10));
+  else if(taskCycleFilter!=='all') tasks = tasks.filter(t=>t.cycleId===taskCycleFilter);
   if(taskFilter==='pending')  tasks = tasks.filter(t=>t.status==='pending');
   else if(taskFilter==='done') tasks = tasks.filter(t=>t.status==='done');
   else if(taskFilter==='overdue') tasks = tasks.filter(t=>t.status==='pending'&&t.dueDate&&new Date(t.dueDate+'T00:00:00')<today);
@@ -7403,7 +7412,7 @@ function shareTasksWhatsApp() {
   if(!tasks.length){ toast('⚠️ No tasks to share'); return; }
 
   const filterLabel = {all:'All',pending:'Pending',done:'Done',overdue:'Overdue',today:'Due Today'}[taskFilter]||'';
-  const cycleLabel  = taskCycleFilter==='all'?'':S.cycles.find(c=>c.id===taskCycleFilter)?.crop||'';
+  const cycleLabel  = taskCycleFilter==='all'?'':taskCycleFilter==='livestock'?'All livestock groups':String(taskCycleFilter).startsWith('livestock:')?(S.livestock?.groups||[]).find(g=>g.id===String(taskCycleFilter).slice(10))?.name||'Livestock':S.cycles.find(c=>c.id===taskCycleFilter)?.crop||'';
   const dateStr     = new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
 
   let msg = `\u2705 *Farm Task List \u2014 ${filterLabel}*\n`;
@@ -7474,29 +7483,42 @@ let _editTaskId=null;
 function openTaskModal(id) {
   _editTaskId=id||null;
   const t=id?(S.tasks||[]).find(x=>x.id===id):null;
+  const isLivestockTask=!!t?.livestockGroupId;
   const cycleOpts=S.cycles.map(c=>`<option value="${c.id}" ${t?.cycleId===c.id?'selected':''}>${c.emoji} ${c.crop} — ${c.fields.join('+')}</option>`).join('');
   const catOpts=Object.keys(TASK_CAT_BADGE).map(c=>`<option ${(t?.cat||'Labor')===c?'selected':''}>${c}</option>`).join('');
   const taskFieldIds=new Set(afmFieldIdsFor(t||{}));
   const fieldChecks=S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer"><input type="checkbox" class="tk-fchk" value="${esc(f.id)}" ${taskFieldIds.has(String(f.id))?'checked':''} style="width:16px;height:16px;accent-color:var(--gm)"><span style="font-size:13px">${esc(f.name)} <span style="color:var(--g4);font-size:10px">${f.acres}ac</span></span></label>`).join('');
+  const scopeHtml=isLivestockTask
+    ? `🐄 ${esc(t.livestockGroupName||'Livestock group')}${t.livestockAnimalName?' · '+esc(t.livestockAnimalName):''}`
+    : `<select class="fsel" id="tk-cycle"><option value="">None</option>${cycleOpts}</select>`;
+  const fieldHtml=isLivestockTask?'':`<div class="fg"><label class="fl">Fields</label>${fieldChecks}</div>`;
+  const costHtml=isLivestockTask
+    ? '<div style="background:var(--g1);border-radius:var(--rs);padding:10px 12px;margin-bottom:10px;font-size:11px;color:var(--g6)">Record actual feed, health or other livestock spending on this group’s records so it appears in its livestock profit and loss.</div>'
+    : '<div style="background:var(--g1);border-radius:var(--rs);padding:10px 12px;margin-bottom:10px">'
+      +'<div style="font-size:11px;font-weight:700;color:var(--g7);text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px">Cost Entry</div>'
+      +'<div class="frow"><div class="fg"><label class="fl">Cost Type</label><select class="fsel" id="tk-ctype" onchange="updateTaskCostPreview()">'
+      +`<option value="flat" ${(t?.costType||'flat')==='flat'?'selected':''}>Flat (total)</option>`
+      +`<option value="per_acre" ${t?.costType==='per_acre'?'selected':''}>Per Acre</option>`
+      +`<option value="per_day" ${t?.costType==='per_day'?'selected':''}>Per Day</option>`
+      +'</select></div><div class="fg"><label class="fl">Rate (Rs)</label><input class="fi" type="number" id="tk-cost" value="'+(t?.cost||'')+'" placeholder="0" oninput="updateTaskCostPreview()"></div></div>'
+      +'<div class="fg" id="tk-days-row" style="'+(t?.costType==='per_day'?'':'display:none')+'"><label class="fl">Number of Days</label><input class="fi" type="number" id="tk-days" value="'+(t?.days||1)+'" oninput="updateTaskCostPreview()"></div>'
+      +'<div id="tk-cost-preview" style="font-size:12px;color:var(--gm);font-weight:600;margin-top:4px"></div></div>';
   const bodyHTML =
-    '<div class="fg"><label class="fl">Title</label><input class="fi" id="tk-title" value="'+(t?.title||'')+'" placeholder="e.g. Apply DAP fertilizer"></div>'
+    '<div class="fg"><label class="fl">Title</label><input class="fi" id="tk-title" value="'+esc(t?.title||'')+'" placeholder="e.g. Apply DAP fertilizer"></div>'
     +'<div class="frow"><div class="fg"><label class="fl">Category</label><select class="fsel" id="tk-cat">'+catOpts+'</select></div>'
-    +'<div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="tk-cycle"><option value="">None</option>'+cycleOpts+'</select></div></div>'
-    +'<div class="fg"><label class="fl">Stage</label><input class="fi" id="tk-stage" value="'+(t?.stage||'')+'" placeholder="e.g. Vegetative, Flowering"></div>'
-    +'<div class="fg"><label class="fl">Fields</label>'+fieldChecks+'</div>'
+    +'<div class="fg"><label class="fl">'+(isLivestockTask?'Livestock group':'Crop Cycle')+'</label>'+scopeHtml+'</div></div>'
+    +'<div class="fg"><label class="fl">Stage</label><input class="fi" id="tk-stage" value="'+esc(t?.stage||'')+'" placeholder="e.g. Vegetative, Flowering"></div>'
+    +fieldHtml
     +'<div class="frow"><div class="fg"><label class="fl">Assigned To</label><select class="fsel" id="tk-assign">'
     +['Both','Owner','Partner','Hired'].map(a=>`<option ${(t?.assignTo||'Both')===a?'selected':''}>${a}</option>`).join('')
     +'</select></div><div class="fg"><label class="fl">Due Date</label><input class="fi" type="date" id="tk-due" value="'+(t?.dueDate||'')+'"></div></div>'
-    +'<div style="background:var(--g1);border-radius:var(--rs);padding:10px 12px;margin-bottom:10px">'
-    +'<div style="font-size:11px;font-weight:700;color:var(--g7);text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px">Cost Entry</div>'
-    +'<div class="frow"><div class="fg"><label class="fl">Cost Type</label><select class="fsel" id="tk-ctype" onchange="updateTaskCostPreview()">'
-    +`<option value="flat" ${(t?.costType||'flat')==='flat'?'selected':''}>Flat (total)</option>`
-    +`<option value="per_acre" ${t?.costType==='per_acre'?'selected':''}>Per Acre</option>`
-    +`<option value="per_day" ${t?.costType==='per_day'?'selected':''}>Per Day</option>`
-    +'</select></div><div class="fg"><label class="fl">Rate (Rs)</label><input class="fi" type="number" id="tk-cost" value="'+(t?.cost||'')+'" placeholder="0" oninput="updateTaskCostPreview()"></div></div>'
-    +'<div class="fg" id="tk-days-row" style="'+(t?.costType==='per_day'?'':'display:none')+'"><label class="fl">Number of Days</label><input class="fi" type="number" id="tk-days" value="'+(t?.days||1)+'" oninput="updateTaskCostPreview()"></div>'
-    +'<div id="tk-cost-preview" style="font-size:12px;color:var(--gm);font-weight:600;margin-top:4px"></div></div>'
-    +'<div class="fg"><label class="fl">Note</label><input class="fi" id="tk-note" value="'+(t?.note||'')+'" placeholder="optional"></div>'
+    +costHtml
+    +'<div class="fg"><label class="fl">Do</label><textarea class="fi" id="tk-action" rows="2" style="resize:vertical">'+esc(t?.action||'')+'</textarea></div>'
+    +'<div class="fg"><label class="fl">Check</label><textarea class="fi" id="tk-check" rows="2" style="resize:vertical">'+esc(t?.check||'')+'</textarea></div>'
+    +'<div class="fg"><label class="fl">When / trigger</label><textarea class="fi" id="tk-trigger" rows="2" style="resize:vertical">'+esc(t?.trigger||'')+'</textarea></div>'
+    +'<div class="fg"><label class="fl">Avoid</label><textarea class="fi" id="tk-avoid" rows="2" style="resize:vertical">'+esc(t?.avoid||'')+'</textarea></div>'
+    +'<div class="fg"><label class="fl">Small practice, real payoff</label><textarea class="fi" id="tk-small-win" rows="2" style="resize:vertical">'+esc(t?.smallWin||'')+'</textarea></div>'
+    +'<div class="fg"><label class="fl">Note</label><input class="fi" id="tk-note" value="'+esc(t?.note||'')+'" placeholder="optional"></div>'
     +'<div class="frow"><div class="fg"><label class="fl">Status</label><select class="fsel" id="tk-status">'
     +Object.entries(TASK_STATUS_LABEL).map(([k,v])=>`<option value="${k}" ${(t?.status||'pending')===k?'selected':''}>${v}</option>`).join('')
     +'</select></div></div>'
@@ -7519,7 +7541,7 @@ function openTaskModal(id) {
   }
   const ct=document.getElementById('tk-ctype');
   if(ct) ct.addEventListener('change',function(){const r=document.getElementById('tk-days-row');if(r)r.style.display=this.value==='per_day'?'':'none';});
-  updateTaskCostPreview();
+  if(!isLivestockTask) updateTaskCostPreview();
 }
 
 // Aliases expected by the task-modal HTML buttons
@@ -7549,24 +7571,32 @@ function saveTaskModal() {
   if(!title){toast('⚠️ Enter task title');return;}
   const fieldIds=[...document.querySelectorAll('.tk-fchk:checked')].map(x=>String(x.value));
   const fields=fieldIds.map(id=>S.fields.find(f=>String(f.id)===id)?.name).filter(Boolean);
-  const ctype=document.getElementById('tk-ctype').value;
-  const task={
+  const existing=_editTaskId?(S.tasks||[]).find(x=>x.id===_editTaskId):null;
+  const isLivestockTask=!!existing?.livestockGroupId;
+  const cycleEl=document.getElementById('tk-cycle');
+  const cycleId=cycleEl?.value||null;
+  const task=Object.assign({},existing||{}, {
     id:_editTaskId||uid(),
-    cycleId:document.getElementById('tk-cycle').value||null,
-    crop:S.cycles.find(c=>c.id===document.getElementById('tk-cycle').value)?.crop||'',
-    fieldIds,
-    fields,
+    cycleId:isLivestockTask?(existing.cycleId||null):cycleId,
+    crop:isLivestockTask?(existing.crop||''):(S.cycles.find(c=>c.id===cycleId)?.crop||''),
+    fieldIds:isLivestockTask?(existing.fieldIds||[]):fieldIds,
+    fields:isLivestockTask?(existing.fields||[]):fields,
     stage:document.getElementById('tk-stage').value.trim(),
     title,
     cat:document.getElementById('tk-cat').value,
     assignTo:document.getElementById('tk-assign').value,
     dueDate:document.getElementById('tk-due').value,
     status:document.getElementById('tk-status').value,
-    cost:parseFloat(document.getElementById('tk-cost').value)||0,
-    costType:ctype,
-    days:parseInt(document.getElementById('tk-days')?.value)||1,
+    cost:isLivestockTask?(Number(existing.cost)||0):(parseFloat(document.getElementById('tk-cost')?.value)||0),
+    costType:isLivestockTask?(existing.costType||'flat'):(document.getElementById('tk-ctype')?.value||'flat'),
+    days:isLivestockTask?(Number(existing.days)||1):(parseInt(document.getElementById('tk-days')?.value)||1),
     note:document.getElementById('tk-note').value.trim(),
-  };
+    action:document.getElementById('tk-action')?.value.trim()||'',
+    check:document.getElementById('tk-check')?.value.trim()||'',
+    trigger:document.getElementById('tk-trigger')?.value.trim()||'',
+    avoid:document.getElementById('tk-avoid')?.value.trim()||'',
+    smallWin:document.getElementById('tk-small-win')?.value.trim()||'',
+  });
   if(!S.tasks) S.tasks=[];
   if(_editTaskId) S.tasks=S.tasks.map(x=>x.id===_editTaskId?task:x);
   else S.tasks.push(task);
@@ -7576,6 +7606,7 @@ function saveTaskModal() {
 
 function pushTaskToLedger(id) {
   const t=(S.tasks||[]).find(x=>x.id===id); if(!t) return;
+  if(t.livestockGroupId){toast('Record livestock spending on the linked group so it stays in livestock profit and loss.');return;}
   const computed=computeTaskCost(t);
   if(!computed){toast('⚠️ No cost to push');return;}
   const actType = t.assignTo==='Partner'?'Labor (Partner)':t.assignTo==='Owner'?'Labor (Owner)':t.cat==='Spray'?'Spray':t.cat==='Fertilizer'?'Fertilizer':t.cat==='Irrigation'?'Irrigation':t.cat==='Seed'?'Seed':t.cat==='Harvest'?'Harvest':t.cat==='Sale'?'Sale':'Expense';
@@ -9007,6 +9038,8 @@ async function fetchWeather(forceRefresh) {
     if(!res.ok) throw new Error('HTTP '+res.status);
     const data = await res.json();
     _wxCache = data; _wxCacheTime = now;
+    // Farm Advisor and livestock guidance live in separate scripts; expose the current forecast for them.
+    if (typeof window !== 'undefined') window._wxCache = data;
     renderWeatherUI(data);
   } catch(e) {
     if(loading) loading.style.display = 'none';

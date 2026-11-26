@@ -45,8 +45,10 @@
   const sum = (arr, f) => arr.reduce((t, x) => t + (Number(f ? f(x) : x) || 0), 0);
 
   // ----------------------------------------------------- class templates
-  // Typical gestation in days. Breed and individual variation are real.
+  // Midpoints keep older screens compatible; the range is what farmers should plan around.
+  // Values are approximate and vary by breed, sire, parity and management.
   const GESTATION = { cow: 283, buffalo: 310, goat: 150, sheep: 147 };
+  const GESTATION_RANGE = { cow: [280, 290], buffalo: [305, 318], goat: [145, 155], sheep: [144, 150] };
   const MODES = {
     headcount: { name: 'Headcount', note: 'Counts only. Best for poultry flocks.' },
     sampled: { name: 'Group with sample weights', note: 'Counts and sampled weights. Best for fattening batches.' },
@@ -89,19 +91,19 @@
   const CLASSES = {
     goat: { id: 'goat', name: 'Goats', emoji: '🐐', species: [['goat', 'Goat']], defaultMode: 'individual', modes: ['individual', 'sampled', 'headcount'],
       agePhases: AGE_SMALL, adaptDays: 21, maxKg: 200, maxMilkSession: 6, feeds: RUMINANT_FEEDS, repro: true, milk: true, eggs: false, fattening: true,
-      events: ['arrival', 'birth', 'weigh', 'feed', 'health', 'breed', 'pregcheck', 'milk', 'productsale', 'cost', 'sale', 'mortality', 'transfer', 'note'] },
+      events: ['arrival', 'purchasecheck', 'birth', 'weigh', 'feed', 'health', 'breed', 'pregcheck', 'dryoff', 'milk', 'productsale', 'cost', 'sale', 'mortality', 'transfer', 'note'] },
     sheep: { id: 'sheep', name: 'Sheep', emoji: '🐑', species: [['sheep', 'Sheep']], defaultMode: 'individual', modes: ['individual', 'sampled', 'headcount'],
       agePhases: AGE_SMALL, adaptDays: 21, maxKg: 200, maxMilkSession: 4, feeds: RUMINANT_FEEDS, repro: true, milk: false, eggs: false, fattening: true,
-      events: ['arrival', 'birth', 'weigh', 'feed', 'health', 'breed', 'pregcheck', 'productsale', 'cost', 'sale', 'mortality', 'transfer', 'note'] },
+      events: ['arrival', 'purchasecheck', 'birth', 'weigh', 'feed', 'health', 'breed', 'pregcheck', 'productsale', 'cost', 'sale', 'mortality', 'transfer', 'note'] },
     calf: { id: 'calf', name: 'Calves (rearing / fattening)', emoji: '🐂', species: [['cow', 'Cattle'], ['buffalo', 'Buffalo']], defaultMode: 'sampled', modes: ['sampled', 'individual', 'headcount'],
       agePhases: AGE_CATTLE_YOUNG, adaptDays: 21, maxKg: 900, maxMilkSession: 0, feeds: RUMINANT_FEEDS, repro: false, milk: false, eggs: false, fattening: true,
-      events: ['arrival', 'birth', 'weigh', 'feed', 'health', 'productsale', 'cost', 'sale', 'mortality', 'transfer', 'note'] },
+      events: ['arrival', 'purchasecheck', 'birth', 'weigh', 'feed', 'health', 'productsale', 'cost', 'sale', 'mortality', 'transfer', 'note'] },
     dairy: { id: 'dairy', name: 'Milking cows & buffalo', emoji: '🐄', species: [['cow', 'Cow'], ['buffalo', 'Buffalo']], defaultMode: 'individual', modes: ['individual'],
       agePhases: AGE_DAIRY, adaptDays: 21, maxKg: 1100, maxMilkSession: 40, feeds: RUMINANT_FEEDS, repro: true, milk: true, eggs: false, fattening: false,
-      events: ['arrival', 'birth', 'weigh', 'feed', 'health', 'breed', 'pregcheck', 'dryoff', 'milk', 'productsale', 'cost', 'sale', 'mortality', 'transfer', 'note'] },
+      events: ['arrival', 'purchasecheck', 'birth', 'weigh', 'feed', 'health', 'breed', 'pregcheck', 'dryoff', 'milk', 'productsale', 'cost', 'sale', 'mortality', 'transfer', 'note'] },
     poultry: { id: 'poultry', name: 'Poultry', emoji: '🐔', species: [['desi', 'Desi / rural'], ['layer', 'Layer'], ['broiler', 'Broiler'], ['other', 'Other birds']], defaultMode: 'headcount', modes: ['headcount', 'sampled'],
       agePhases: AGE_POULTRY, adaptDays: 0, maxKg: 12, maxMilkSession: 0, feeds: POULTRY_FEEDS, repro: false, milk: false, eggs: true, fattening: false,
-      events: ['arrival', 'weigh', 'feed', 'health', 'eggs', 'productsale', 'cost', 'sale', 'mortality', 'note'] }
+      events: ['arrival', 'purchasecheck', 'weigh', 'feed', 'health', 'eggs', 'productsale', 'cost', 'sale', 'mortality', 'note'] }
   };
 
   // ------------------------------------------------------- event specs
@@ -121,6 +123,20 @@
       { k: 'origin', l: 'Bought from', t: 'select', opts: ORIGINS },
       { k: 'seller', l: 'Seller name / place', t: 'text' },
       { k: 'note', l: 'Note', t: 'text' }] },
+    purchasecheck: { label: 'Seller claim check', icon: '🔎', flow: null, sign: 0, fields: [
+      { k: 'seller', l: 'Seller / source', t: 'text', req: true },
+      { k: 'ageClaim', l: 'Age claimed by seller', t: 'text' },
+      { k: 'ageCheck', l: 'Teeth / age clues observed', t: 'text' },
+      { k: 'claimedWeightKg', l: 'Weight claimed (kg)', t: 'num', min: 0 },
+      { k: 'weighedKg', l: 'Weight measured (kg)', t: 'num', min: 0 },
+      { k: 'weighMethod', l: 'Weight method', t: 'select', opts: WEIGH_METHODS },
+      { k: 'milkClaim', l: 'Milk claim (if relevant)', t: 'text' },
+      { k: 'milkObserved', l: 'Observed milking(s)', t: 'text' },
+      { k: 'pregnancyClaim', l: 'Pregnancy claim', t: 'select', opts: ['Not claimed', 'Seller says pregnant', 'Seller says open', 'Unknown'] },
+      { k: 'pregnancyCheck', l: 'Independent check', t: 'select', opts: ['Not checked', 'Vet confirmed pregnant', 'Vet found not pregnant', 'Inconclusive'] },
+      { k: 'healthSigns', l: 'Health, feet, mouth, dung, udder or breathing observations', t: 'text', max: 400 },
+      { k: 'sourceRisk', l: 'Source / quarantine plan', t: 'text' },
+      { k: 'note', l: 'Decision notes', t: 'text', max: 400 }] },
     birth: { label: 'Birth', icon: '🍼', flow: null, sign: 1, fields: [
       { k: 'animalId', l: 'Mother', t: 'animal', modes: ['individual'] },
       { k: 'alive', l: 'Born alive', t: 'int', min: 0, req: true },
@@ -564,6 +580,13 @@
     else if (from && to.id === from.id) errors.push('Choose a different group.');
     if (!a || !from || a.groupId !== from.id || a.status !== 'active') errors.push('Animal is not in this group.');
     else if (input.date < a.entryDate) errors.push(`Date is before this animal arrived (${a.entryDate}).`);
+    if (a && from && to) {
+      const sourceSpecies = (classOf(from)?.species || []).map(row => row[0]);
+      const targetSpecies = (classOf(to)?.species || []).map(row => row[0]);
+      if (!sourceSpecies.includes(a.species) || !targetSpecies.includes(a.species) || String(to.species) !== String(a.species)) {
+        errors.push('Move the animal only to a group for the same species.');
+      }
+    }
     const value = input.value === '' || input.value == null ? 0 : Number(input.value);
     if (!Number.isFinite(value) || value < 0) errors.push('Transfer value must be zero or more.');
     if (to && input.date < to.openedOn) errors.push(`Date is before the other group opened (${to.openedOn}).`);
@@ -642,30 +665,51 @@
   }
   function animalAgeDays(a, asOf) { return a.birthDate ? Math.max(0, diffDays(a.birthDate, asOf)) : null; }
   function groupAvgAgeDays(state, groupId, asOf) {
-    let w = 0, t = 0;
-    groupEvents(state, groupId, asOf).forEach(e => {
-      if (e.type === 'arrival' && e.ageDays != null) { const n = e.count || 1; w += n; t += n * (e.ageDays + diffDays(e.date, asOf)); }
-      else if (e.type === 'birth' && e.alive) { w += e.alive; t += e.alive * diffDays(e.date, asOf); }
+    const evs = groupEvents(state, groupId, asOf);
+    const additions = evs.filter(e => e.type === 'arrival' || e.type === 'birth');
+    if (!additions.length) return null;
+    const removals = evs.filter(e => e.type === 'sale' || e.type === 'mortality' || e.type === 'transferout');
+    // A count-only removal does not say which age cohort left. Never average the
+    // historical entrants as if sold/dead animals were still present.
+    if (removals.length && additions.length > 1) return null;
+    let w = 0, t = 0, unknown = false;
+    additions.forEach(e => {
+      const n = e.type === 'birth' ? Number(e.alive) || 0 : Number(e.count) || 1;
+      const entryAge = e.type === 'arrival' ? (e.ageDays == null ? null : Number(e.ageDays) + diffDays(e.date, asOf)) : diffDays(e.date, asOf);
+      if (n > 0 && (entryAge == null || !Number.isFinite(entryAge))) unknown = true;
+      else if (n > 0) { w += n; t += n * entryAge; }
     });
-    return w ? Math.round(t / w) : null;
+    return w && !unknown ? Math.round(t / w) : null;
   }
   function phasesFor(state, groupId, animalId, asOf) {
     asOf = asOf || todayISO();
     const g = getGroup(state, groupId), cls = classOf(g); if (!g) return [];
     const out = [];
-    let ageDays, entryDate = null;
-    if (animalId) { const a = getAnimal(state, animalId); ageDays = a ? animalAgeDays(a, asOf) : null; entryDate = a && a.entryType !== 'born' ? a.entryDate : null; }
+    let ageDays;
+    if (animalId) { const a = getAnimal(state, animalId); ageDays = a ? animalAgeDays(a, asOf) : null; }
     else {
+      const evs = groupEvents(state, groupId, asOf);
       ageDays = groupAvgAgeDays(state, groupId, asOf);
-      const arr = groupEvents(state, groupId, asOf).filter(e => e.type === 'arrival');
-      entryDate = arr.length ? arr[arr.length - 1].date : null;
-    }
-    if (entryDate && cls.adaptDays > 0) {
-      const d = diffDays(entryDate, asOf);
-      if (d >= 0 && d < cls.adaptDays) out.push({ kind: 'arrival', name: 'Arrival adaptation', day: d + 1, of: cls.adaptDays });
+      const recentArrivals = evs.filter(e => e.type === 'arrival' && diffDays(e.date, asOf) >= 0 && diffDays(e.date, asOf) < cls.adaptDays);
+      recentArrivals.forEach(e => out.push({ kind: 'arrival', name: 'Arrival adaptation', day: diffDays(e.date, asOf) + 1, of: cls.adaptDays }));
+      const additions = evs.filter(e => e.type === 'arrival' || e.type === 'birth');
+      const hasUnassignedRemoval = additions.length > 1 && evs.some(e => ['sale', 'mortality', 'transferout'].includes(e.type));
+      const hasUnknownAge = additions.some(e => e.type === 'arrival' && e.ageDays == null);
+      if (!hasUnassignedRemoval && additions.length > 1) {
+        const phaseIds = new Map();
+        additions.forEach(e => {
+          const n = e.type === 'birth' ? Number(e.alive) || 0 : Number(e.count) || 1;
+          const a = e.type === 'arrival' ? (e.ageDays == null ? null : Number(e.ageDays) + diffDays(e.date, asOf)) : diffDays(e.date, asOf);
+          const phase = a == null ? null : agePhase(cls, a);
+          if (n > 0 && phase) phaseIds.set(phase.id, phase);
+        });
+        if (phaseIds.size > 1) out.push({ kind: 'age-mix', name: `Mixed ages: ${[...phaseIds.values()].map(p => p.name).join(', ')}` });
+      }
+      if (hasUnknownAge || hasUnassignedRemoval) out.push({ kind: 'age-unknown', name: hasUnassignedRemoval ? 'Mixed cohorts; group age cannot be estimated' : 'Age stage unclear; record sample age or weight' });
     }
     const p = agePhase(cls, ageDays);
-    if (p) out.push({ kind: 'age', id: p.id, name: p.name, ageDays });
+    if (p && !out.some(x => x.kind === 'age-mix')) out.push({ kind: 'age', id: p.id, name: p.name, ageDays });
+    else if (!animalId && ageDays == null && !out.some(x => x.kind === 'age-unknown') && groupEvents(state, groupId, asOf).some(e => ['arrival','birth'].includes(e.type))) out.push({ kind: 'age-unknown', name: 'Age stage unclear; record sample age or weight' });
     return out;
   }
 
@@ -682,6 +726,7 @@
     const checks = lastBreed ? evs.filter(e => e.type === 'pregcheck' && e.date >= lastBreed.date) : [];
     const lastCheck = checks.length ? checks[checks.length - 1] : null;
     const gest = GESTATION[a.species] || GESTATION[g.species] || null;
+    const gestRange = GESTATION_RANGE[a.species] || GESTATION_RANGE[g.species] || null;
     const out = { lastBirthDate: lastBirth ? lastBirth.date : null, lactation: null, pregnancy: null };
     if (lastBirth && cls.milk) {
       const dry = evs.find(e => e.type === 'dryoff' && e.date >= lastBirth.date);
@@ -689,8 +734,10 @@
     }
     if (lastBreed && !(lastCheck && lastCheck.result === 'Not pregnant')) {
       const due = gest ? addDays(lastBreed.date, gest) : null;
+      const dueStart = gestRange ? addDays(lastBreed.date, gestRange[0]) : due;
+      const dueEnd = gestRange ? addDays(lastBreed.date, gestRange[1]) : due;
       out.pregnancy = { status: lastCheck && lastCheck.result === 'Pregnant' ? 'confirmed' : 'unconfirmed', bredOn: lastBreed.date, daysPregnant: diffDays(lastBreed.date, asOf),
-        expectedDue: due, daysToDue: due ? diffDays(asOf, due) : null, method: lastBreed.method || '' };
+        expectedDue: due, expectedDueStart: dueStart, expectedDueEnd: dueEnd, daysToDue: due ? diffDays(asOf, due) : null, method: lastBreed.method || '', breedEventId: lastBreed.id };
     } else if (lastCheck && lastCheck.result === 'Not pregnant') out.pregnancy = { status: 'open', checkedOn: lastCheck.date };
     return out;
   }
@@ -916,10 +963,10 @@
     if (g.mode === 'individual') {
       activeAnimals(state, groupId).forEach(a => {
         const r = reproStatus(state, a.id, asOf);
-        if (r && r.pregnancy && r.pregnancy.expectedDue) {
-          const d = r.pregnancy.daysToDue;
-          if (d < 0) out.push({ level: 'warn', code: 'overdue', groupId, animalId: a.id, text: `${a.tag} is ${-d} day${d === -1 ? '' : 's'} past the typical due date (${r.pregnancy.expectedDue}). Check on her.` });
-          else if (d <= 14) out.push({ level: 'info', code: 'due', groupId, animalId: a.id, text: `${a.tag} is typically due around ${r.pregnancy.expectedDue} (${d} day${d === 1 ? '' : 's'}).` });
+        if (r && r.pregnancy && r.pregnancy.expectedDueEnd) {
+          const p = r.pregnancy;
+          if (asOf > p.expectedDueEnd) out.push({ level: 'warn', code: 'due-window-passed', groupId, animalId: a.id, text: `${a.tag}'s typical due window (${p.expectedDueStart} to ${p.expectedDueEnd}) has passed. Check the animal and contact your vet if there is concern.` });
+          else if (asOf >= addDays(p.expectedDueStart, -14)) out.push({ level: 'info', code: 'due-window', groupId, animalId: a.id, text: `${a.tag} may calve/kid/lamb between ${p.expectedDueStart} and ${p.expectedDueEnd}; prepare the clean, dry area and check her regularly.` });
         }
       });
     }
@@ -951,6 +998,7 @@
     const bits = [];
     switch (e.type) {
       case 'arrival': bits.push(`${e.count || 1} arrived`); if (who) bits.push(who); if (e.avgWeightKg) bits.push(`${round2(e.avgWeightKg)} kg`); break;
+      case 'purchasecheck': bits.push(`Seller/source ${e.seller || 'not recorded'}`); if (e.ageClaim) bits.push(`age claim ${e.ageClaim}`); if (e.weighedKg) bits.push(`${round2(e.weighedKg)} kg checked`); if (e.pregnancyCheck && e.pregnancyCheck !== 'Not checked') bits.push(e.pregnancyCheck); break;
       case 'birth': bits.push(`${e.alive || 0} born alive`); if (e.stillborn) bits.push(`${e.stillborn} stillborn`); if (who) bits.push(`mother ${who}`); break;
       case 'weigh': bits.push(`${round2(e.avgKg)} kg${e.sampleN > 1 ? ` (avg of ${e.sampleN})` : ''}`); if (who) bits.push(who); if (e.method) bits.push(e.method); break;
       case 'feed': bits.push(e.feedItem || 'Feed'); if (e.qtyKg) bits.push(`${round2(e.qtyKg)} kg`); break;
@@ -973,7 +1021,7 @@
   }
 
   return {
-    CLASSES, MODES, EVENT_TYPES, GESTATION, COST_CATS, COST_CAT_LABEL, PRODUCTS, PRODUCT_LABEL, MORTALITY_REASONS,
+    CLASSES, MODES, EVENT_TYPES, GESTATION, GESTATION_RANGE, COST_CATS, COST_CAT_LABEL, PRODUCTS, PRODUCT_LABEL, MORTALITY_REASONS,
     isISO, addDays, diffDays, todayISO, setClock, setIdGenerator, round2,
     ensure, getGroup, getAnimal, getEvent, classOf, sortedEvents, groupEvents, countOn, headDays, countDelta,
     fieldsFor, allowedTypes, ageToDays, suggestTag, tagTaken,

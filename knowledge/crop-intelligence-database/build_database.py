@@ -69,7 +69,7 @@ def validate(data: dict[str, Any]) -> list[str]:
                 "source_documents", "source_claims", "production_domains", "farm_intelligence_guides",
                 "decision_playbooks", "economic_thresholds", "plan_lessons", "price_key_catalog",
                 "market_price_contract", "retrieval_contract", "economic_threshold_model", "field_guides",
-                "soil_taxonomy", "field_moments", "farmer_stories"):
+                "soil_taxonomy", "field_moments", "farmer_stories", "livestock_lifecycle_templates"):
         if key not in data:
             errors.append(f"Missing top-level key: {key}")
     if errors:
@@ -99,6 +99,7 @@ def validate(data: dict[str, Any]) -> list[str]:
     field_guide_ids = unique_ids(data["field_guides"], "id", "farmer field guide")
     moment_ids = unique_ids(data["field_moments"], "id", "field moment")
     story_ids = unique_ids(data["farmer_stories"], "id", "farmer story")
+    livestock_template_ids = unique_ids(data["livestock_lifecycle_templates"], "id", "livestock lifecycle template")
 
     try:
         local = expand_local_sources(data)
@@ -112,6 +113,51 @@ def validate(data: dict[str, Any]) -> list[str]:
     source_ids = local_ids | external_ids
     document_ids = unique_ids(data["source_documents"], "source_id", "source document")
     claim_ids = unique_ids(data["source_claims"], "id", "source claim")
+
+    allowed_livestock_classes = {"calf", "dairy", "goat", "sheep", "poultry"}
+    allowed_livestock_schedule_types = {"event", "rolling", "confirmed_pregnancy"}
+    allowed_livestock_event_types = {"arrival", "birth"}
+    for template in data["livestock_lifecycle_templates"]:
+        template_id = template.get("id")
+        schedule_type = template.get("schedule_type")
+        if schedule_type not in allowed_livestock_schedule_types:
+            errors.append(f"Livestock schedule {template_id} has invalid schedule type {schedule_type}")
+        class_ids = template.get("class_ids", [])
+        if not class_ids or any(class_id not in allowed_livestock_classes for class_id in class_ids):
+            errors.append(f"Livestock schedule {template_id} has an unknown or missing livestock class")
+        for domain_id in [*template.get("domain_ids", []), *template.get("related_domain_ids", [])]:
+            if domain_id not in domain_ids:
+                errors.append(f"Livestock schedule {template_id} references missing production domain {domain_id}")
+        anchor_event = template.get("anchor_event_type")
+        if schedule_type == "event" and anchor_event not in allowed_livestock_event_types:
+            errors.append(f"Livestock schedule {template_id} has invalid event anchor {anchor_event}")
+        if template.get("anchor_animal_role") and (anchor_event != "birth" or template["anchor_animal_role"] not in {"mother", "offspring"}):
+            errors.append(f"Livestock schedule {template_id} has an invalid animal anchor role")
+        tasks = template.get("tasks", [])
+        if not tasks:
+            errors.append(f"Livestock schedule {template_id} has no tasks")
+            continue
+        task_ids = unique_ids(tasks, "id", f"livestock task in {template_id}")
+        if len(task_ids) != len(tasks):
+            errors.append(f"Livestock schedule {template_id} has duplicate task IDs")
+        for task in tasks:
+            for required in ("title", "action", "check", "avoid", "small_win"):
+                if not str(task.get(required, "")).strip():
+                    errors.append(f"Livestock task {template_id}/{task.get('id')} is missing {required}")
+            timing_fields = {
+                "event": ("offset_days",),
+                "rolling": ("offset_days", "repeat_every_days", "repeat_count"),
+                "confirmed_pregnancy": ("days_before_window_start",),
+            }.get(schedule_type, ())
+            for field in timing_fields:
+                value = task.get(field)
+                if not isinstance(value, int) or isinstance(value, bool):
+                    errors.append(f"Livestock task {template_id}/{task.get('id')} needs integer {field}")
+                elif field in {"repeat_every_days", "repeat_count"} and value < 1:
+                    errors.append(f"Livestock task {template_id}/{task.get('id')} needs positive {field}")
+            for source_id in task.get("source_ids", []):
+                if source_id not in source_ids:
+                    errors.append(f"Livestock task {template_id}/{task.get('id')} references missing source {source_id}")
 
     for document in data["source_documents"]:
         source_id = document.get("source_id")
@@ -539,6 +585,52 @@ def build_database(data: dict[str, Any], output_path: Path) -> dict[str, int]:
                 (item["id"], item["label"], compact_json(item)),
             )
 
+        for template in data["livestock_lifecycle_templates"]:
+            connection.execute(
+                "INSERT INTO livestock_lifecycle_templates VALUES (?, ?, ?, ?, ?)",
+                (template["id"], template["schedule_type"], template.get("anchor_event_type"),
+                 template.get("status", "reference_only"), compact_json(template)),
+            )
+            connection.executemany(
+                "INSERT INTO livestock_lifecycle_template_classes(template_id, class_id) VALUES (?, ?)",
+                [(template["id"], class_id) for class_id in template.get("class_ids", [])],
+            )
+            connection.executemany(
+                "INSERT INTO livestock_lifecycle_template_domains(template_id, domain_id, link_kind) VALUES (?, ?, ?)",
+                [(template["id"], domain_id, "primary") for domain_id in template.get("domain_ids", [])]
+                + [(template["id"], domain_id, "related") for domain_id in template.get("related_domain_ids", [])],
+            )
+            connection.execute(
+                "INSERT INTO knowledge_search(record_id, record_type, status, source_id, title, body) VALUES (?, ?, ?, ?, ?, ?)",
+                (f"livestock-template:{template['id']}", "livestock_lifecycle_template",
+                 template.get("status", "reference_only"), "", template["id"], compact_json(template)),
+            )
+            for task in template.get("tasks", []):
+                connection.execute(
+                    "INSERT INTO livestock_lifecycle_template_tasks VALUES (?, ?, ?, ?)",
+                    (template["id"], task["id"], task["title"], compact_json(task)),
+                )
+                connection.executemany(
+                    "INSERT INTO livestock_lifecycle_task_sources(template_id, task_id, source_id) VALUES (?, ?, ?)",
+                    [(template["id"], task["id"], source_id) for source_id in task.get("source_ids", [])],
+                )
+                search_record = {
+                    "template_id": template["id"],
+                    "class_ids": template.get("class_ids", []),
+                    "domain_ids": template.get("domain_ids", []),
+                    "related_domain_ids": template.get("related_domain_ids", []),
+                    "schedule_type": template["schedule_type"],
+                    "anchor_event_type": template.get("anchor_event_type"),
+                    "transferability_note": template.get("transferability_note", ""),
+                    "task": task,
+                }
+                connection.execute(
+                    "INSERT INTO knowledge_search(record_id, record_type, status, source_id, title, body) VALUES (?, ?, ?, ?, ?, ?)",
+                    (f"livestock-task:{template['id']}:{task['id']}", "livestock_lifecycle_task",
+                     template.get("status", "reference_only"), (task.get("source_ids") or [""])[0],
+                     task["title"], compact_json(search_record)),
+                )
+
         for guide in data["farm_intelligence_guides"]:
             connection.execute(
                 "INSERT INTO farm_intelligence_guides VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -797,6 +889,8 @@ def build_database(data: dict[str, Any], output_path: Path) -> dict[str, int]:
             "farmer_field_guides": len(data["field_guides"]),
             "farmer_stories": len(data["farmer_stories"]),
             "field_moments": len(data["field_moments"]),
+            "livestock_lifecycle_templates": len(data["livestock_lifecycle_templates"]),
+            "livestock_lifecycle_tasks": sum(len(template.get("tasks", [])) for template in data["livestock_lifecycle_templates"]),
             "decision_playbooks": len(data["decision_playbooks"]),
             "economic_thresholds": len(data["economic_thresholds"]),
             "plan_lessons": len(data["plan_lessons"]),
@@ -824,7 +918,9 @@ def write_source_register(data: dict[str, Any], output_path: Path) -> None:
         f"Local files: {sum(source.get('duplicate_count', 1) for source in local_sources)} supplied, "
         f"{len(local_sources)} unique source contents<br>",
         f"Web sources: {len(data['external_sources'])}; source documents: {len(data['source_documents'])}; "
-        f"source claims: {len(data['source_claims'])}; farm-intelligence guides: {len(data['farm_intelligence_guides'])}",
+        f"source claims: {len(data['source_claims'])}; farm-intelligence guides: {len(data['farm_intelligence_guides'])}; "
+        f"livestock schedules: {len(data.get('livestock_lifecycle_templates', []))}; "
+        f"livestock scheduled tasks: {sum(len(item.get('tasks', [])) for item in data.get('livestock_lifecycle_templates', []))}",
         "",
         "## User-supplied web pages",
         "",
