@@ -6310,6 +6310,8 @@ function deletePartner(id) {
   });
   (S.harvestDist||[]).forEach(d => { if(afmYieldPartnerRatio(d,target,S) > 0) linkedRows.add(`harvestDist:${d.id||''}`); });
   (S.settlements||[]).forEach(s => { if(!afmSettlementPartnerId(s,S) && (S.partners||[]).length>1) linkedRows.add(`settlements:${s.id||''}`); });
+  (S.livestock?.groups||[]).forEach(group => { if(containsPartnerRef(group)) linkedRows.add(`livestock-groups:${group.id||''}`); });
+  (S.livestock?.events||[]).forEach(event => { if(containsPartnerRef(event)) linkedRows.add(`livestock-events:${event.id||''}`); });
   const refs = linkedRows.size;
   if(refs) { alert(`This partner is linked to ${refs} financial record(s) or shared allocation rules. Reassign those entries and settlement payments before deleting the partner.`); return; }
   if(confirm('Delete this partner?')) { S.partners=S.partners.filter(p=>p.id!==id); save(); renderMgmtPartners(); toast('Partner deleted'); }

@@ -1,10 +1,10 @@
 {
-  "schema_version": "1.6.0",
+  "schema_version": "1.8.0",
   "dataset": {
     "id": "villicus-crop-knowledge",
-    "version": "0.16.0",
+    "version": "0.18.0",
     "published_at": "2026-11-26",
-    "purpose": "Versioned, searchable crop and farm-production knowledge with source-text preservation, provenance, review status, soil context, and calendar inputs for Villicus Farm Intelligence. Version 0.3.0 adds source-reviewed economic, soil, IPM, livestock and postharvest decision guides for every catalog crop and production domain. Version 0.4.0 adds source- and region-specific thresholds, evidence-backed low-capital playbooks, a retrieval/display contract, a Local Market price-key contract, and reusable lessons from both preserved Taunsa plans. Version 0.6.0 adds staged farmer field guides for the supplied crop advisories and production enterprises, with explicit do/avoid cues, overlooked checks, source links, and field-correctable calendar prompts. Version 0.7.0 adds independent texture/salinity/sodicity axes, sourced stage-triggered field moments, farmer story provenance, and a cacheable data-only update path. Version 0.8.0 adds primary-source-checked farmer cases from Pakistan, India and Ethiopia; source-limited wheat field prompts for water, weed resistance, nutrient diagnosis, heat and harvest; and exact Market Prices keys for variable wheat straw and soil-test costs. Version 0.9.0 adds stage-triggered field moments for smallholder livestock, poultry, silage and preservation; shared goat/sheep evidence, Pakistan field/program comparisons, rice water-management research, and four explicit evidence/economics checks on every field moment. Version 0.10.0 adds eleven stage-linked crop prompts, five method-qualified Punjab threshold records, lower-capital postharvest/residue comparisons, a named Multan mango field trial, and a documented FAO maize scouting case. Values without full sample protocols remain monitoring references, never automatic treatment triggers. Version 0.11.0 adds a current Punjab soil/water testing directory, soil-conditioned potato/onion/citrus/maize field moments, a method-specific potato salinity reference, more actionable newborn-calf intake records, and a dynamic Punjab vaccine-notice lookup without hardcoded doses or dates. Version 0.12.0 adds newborn lamb/kid checks, locally grounded diarrhea and PPR triage, a low-cost silage dry-matter measurement prompt, and a corrected two-trial Pakistan creep-feeding evidence story with design, health, labor and historic cost caveats. The same release adds a Pakistan-calibrated calf water/starter/growth-record prompt that exposes source timing differences rather than making them universal. Version 0.13.0 adds the user-supplied ACIAR Pakistan salinity handbook and tree impact report as page-labelled searchable sources, a selectable salt-affected-land guide, current southern-Indus salinity research, a South Punjab cotton field-comparison prompt with design limits, and saltbush site/feed safeguards for goats and sheep. Version 0.14.0 adds ten source-linked stage guides and ten field moments for winter vegetables, oilseeds and forages; preserves a Faisalabad lucerne yield-quality trial and a Rawalpindi sorghum HCN trial with site, stage and transfer limits; and tightens Farm Intelligence citations so crop/domain cards link only to relevant evidence. Version 0.15.0 adds event-anchored livestock schedules for calves, dairy, goats, sheep and poultry; sourced gestation date windows; explicit transfer limits; species-aware weather checks; and Market Prices-linked liveweight target scenarios. These data-only schedules and prompts can be expanded without changing retrieval or calendar code. Version 0.16.0 adds source-scoped climate profiles, a South Punjab Bahawalpur wheat sowing-date trial, and a Pothwar wheat thermal-time reference. Climate history is separated from forecasts; modeled reanalysis is descriptive, thermal models stay region-bound, and missing crop/region evidence must remain visibly missing.",
+    "purpose": "Versioned, searchable crop and farm-production knowledge with source-text preservation, provenance, review status, soil context, and calendar inputs for Villicus Farm Intelligence. Version 0.3.0 adds source-reviewed economic, soil, IPM, livestock and postharvest decision guides for every catalog crop and production domain. Version 0.4.0 adds source- and region-specific thresholds, evidence-backed low-capital playbooks, a retrieval/display contract, a Local Market price-key contract, and reusable lessons from both preserved Taunsa plans. Version 0.6.0 adds staged farmer field guides for the supplied crop advisories and production enterprises, with explicit do/avoid cues, overlooked checks, source links, and field-correctable calendar prompts. Version 0.7.0 adds independent texture/salinity/sodicity axes, sourced stage-triggered field moments, farmer story provenance, and a cacheable data-only update path. Version 0.8.0 adds primary-source-checked farmer cases from Pakistan, India and Ethiopia; source-limited wheat field prompts for water, weed resistance, nutrient diagnosis, heat and harvest; and exact Market Prices keys for variable wheat straw and soil-test costs. Version 0.9.0 adds stage-triggered field moments for smallholder livestock, poultry, silage and preservation; shared goat/sheep evidence, Pakistan field/program comparisons, rice water-management research, and four explicit evidence/economics checks on every field moment. Version 0.10.0 adds eleven stage-linked crop prompts, five method-qualified Punjab threshold records, lower-capital postharvest/residue comparisons, a named Multan mango field trial, and a documented FAO maize scouting case. Values without full sample protocols remain monitoring references, never automatic treatment triggers. Version 0.11.0 adds a current Punjab soil/water testing directory, soil-conditioned potato/onion/citrus/maize field moments, a method-specific potato salinity reference, more actionable newborn-calf intake records, and a dynamic Punjab vaccine-notice lookup without hardcoded doses or dates. Version 0.12.0 adds newborn lamb/kid checks, locally grounded diarrhea and PPR triage, a low-cost silage dry-matter measurement prompt, and a corrected two-trial Pakistan creep-feeding evidence story with design, health, labor and historic cost caveats. The same release adds a Pakistan-calibrated calf water/starter/growth-record prompt that exposes source timing differences rather than making them universal. Version 0.13.0 adds the user-supplied ACIAR Pakistan salinity handbook and tree impact report as page-labelled searchable sources, a selectable salt-affected-land guide, current southern-Indus salinity research, a South Punjab cotton field-comparison prompt with design limits, and saltbush site/feed safeguards for goats and sheep. Version 0.14.0 adds ten source-linked stage guides and ten field moments for winter vegetables, oilseeds and forages; preserves a Faisalabad lucerne yield-quality trial and a Rawalpindi sorghum HCN trial with site, stage and transfer limits; and tightens Farm Intelligence citations so crop/domain cards link only to relevant evidence. Version 0.15.0 adds event-anchored livestock schedules for calves, dairy, goats, sheep and poultry; sourced gestation date windows; explicit transfer limits; species-aware weather checks; and Market Prices-linked liveweight target scenarios. These data-only schedules and prompts can be expanded without changing retrieval or calendar code. Version 0.16.0 adds source-scoped climate profiles, a South Punjab Bahawalpur wheat sowing-date trial, and a Pothwar wheat thermal-time reference. Climate history is separated from forecasts; modeled reanalysis is descriptive, thermal models stay region-bound, and missing crop/region evidence must remain visibly missing. Version 0.18.0 adds source-bounded climate sowing-window profiles, historical hazard-frequency and multi-model near-future comparisons, plus exact Market Prices keys for livestock feed ingredients and fattening stock purchase costs.",
     "scope": "Multi-region structured knowledge with detailed South Punjab/Pakistan priority; India research is included as region-bound reference evidence, not transplanted operational advice. The package is a source-backed decision library, not a complete local prescription or live price feed.",
     "unit_policy": "Every quantity has an agronomic unit. No currency is present. Do not infer that a quantity is money from its unit label.",
     "global_salinity_threshold_basis": "global-ec-* entries reproduce crop thresholds from the saturated-paste ECe table in UC ANR Publication 8550 (2015), citing Ayers and Westcott (1985). The table describes ECe levels associated with yield loss; these are historical global references, not local yield guarantees, irrigation-water EC limits, or treatment rates.",
@@ -9307,6 +9307,45 @@
       "status": "reviewed_reference",
       "limit": "Pothwar locations and a predominantly rainfed wheat cultivar; reported cardinal temperatures and phenology are region/model-specific. Not calibrated for irrigated South Punjab, other cultivars, or current field prescriptions. The in-app GDD tool only summarizes the selected phase/date range; it does not reproduce DSSAT or predict yield.",
       "funding_or_conflict_statement": "Use the article's own declarations and model limitations when reviewing this source; no additional inference is made here."
+    },
+    {
+      "id": "openmeteo-cmip6-climate-api",
+      "title": "Climate Change API: downscaled CMIP6 daily projections",
+      "publisher": "Open-Meteo; HighResMIP / CMIP6 model contributors",
+      "type": "climate_model_data_api",
+      "geography": "Regional downscaled climate-model grids; location and model coverage vary.",
+      "url": "https://open-meteo.com/en/docs/climate-api",
+      "accessed": "2026-11-26",
+      "evidence": "model_data",
+      "status": "provider_documentation_reviewed",
+      "limit": "Model output is a climate projection, not a daily weather forecast or a station observation. Historical model years are for model evaluation, not actual measured weather. Models differ in regional skill and scenario; the app shows model spread and model agreement rather than treating model-years as independent probability samples. Temperature and rainfall are gridded estimates and do not represent field microclimate.",
+      "funding_or_conflict_statement": "Open-Meteo states CMIP6 data are CC BY 4.0 and requires attribution; providers disclaim warranties. Follow the dataset and model terms."
+    },
+    {
+      "id": "ipcc-ar6-wgi-south-asia-atlas",
+      "title": "Climate Change 2021: The Physical Science Basis, Regional Atlas — South Asia",
+      "publisher": "Intergovernmental Panel on Climate Change, Working Group I, Sixth Assessment Report",
+      "type": "international_assessment",
+      "geography": "IPCC South Asia reference region; conclusions are regional, not farm- or district-scale.",
+      "url": "https://www.ipcc.ch/report/ar6/wg1/chapter/atlas/",
+      "accessed": "2026-11-26",
+      "evidence": "assessment",
+      "status": "reviewed_reference",
+      "limit": "IPCC assesses continued South Asian warming and increasing hot extremes at regional scales. It does not supply district-level sowing dates, crop injury probabilities, or a farm-specific seasonal forecast.",
+      "funding_or_conflict_statement": "Assessment synthesis; use its confidence language and regional scope rather than treating it as local agronomic advice."
+    },
+    {
+      "id": "namc-central-punjab-wheat-report-2022-23",
+      "title": "Model Crop Report: Wheat Crop Development in Central Punjab, 2022–23",
+      "publisher": "National Agromet Centre, Pakistan Meteorological Department",
+      "type": "government_agrometeorological_crop_report",
+      "geography": "Faisalabad / Central Punjab, irrigated plains; not a South Punjab district trial.",
+      "url": "https://namc.pmd.gov.pk/assets/crop-reports/1038294586Model-crop-report-Faisalabad-wheat-2022-23.pdf",
+      "accessed": "2026-11-26",
+      "evidence": "B1",
+      "status": "reviewed_reference",
+      "limit": "The report recommends completing wheat sowing by mid-November for irrigated Punjab plains and describes terminal heat on delayed crops. Its report is from Central Punjab and one season; verify current South Punjab district, cultivar, water availability and extension advice before applying its dates.",
+      "funding_or_conflict_statement": "Government agrometeorological report; no commercial product claim is used."
     }
   ],
   "field_guides": [
@@ -31196,6 +31235,97 @@
         "mode": "custom_item_required",
         "item_id": null
       }
+    },
+    {
+      "id": "input.livestock.feed.concentrate",
+      "kind": "input",
+      "crop_id": null,
+      "domain_id": null,
+      "title": "Livestock concentrate feed",
+      "price_unit": "per kg as-fed",
+      "app_item_id": null,
+      "app_binding": {
+        "mode": "custom_item_required",
+        "item_id": null
+      }
+    },
+    {
+      "id": "input.livestock.feed.green_fodder",
+      "kind": "input",
+      "crop_id": null,
+      "domain_id": null,
+      "title": "Livestock green fodder",
+      "price_unit": "per kg as-fed",
+      "app_item_id": null,
+      "app_binding": {
+        "mode": "custom_item_required",
+        "item_id": null
+      }
+    },
+    {
+      "id": "input.livestock.feed.silage",
+      "kind": "input",
+      "crop_id": null,
+      "domain_id": null,
+      "title": "Livestock silage",
+      "price_unit": "per kg as-fed",
+      "app_item_id": null,
+      "app_binding": {
+        "mode": "custom_item_required",
+        "item_id": null
+      }
+    },
+    {
+      "id": "input.livestock.feed.roughage",
+      "kind": "input",
+      "crop_id": null,
+      "domain_id": null,
+      "title": "Livestock roughage or straw",
+      "price_unit": "per kg as-fed",
+      "app_item_id": null,
+      "app_binding": {
+        "mode": "custom_item_required",
+        "item_id": null
+      }
+    },
+    {
+      "id": "input.livestock.purchase.calf",
+      "kind": "input",
+      "crop_id": null,
+      "domain_id": null,
+      "title": "Fattening calf purchase price",
+      "price_unit": "per head by class, weight and grade",
+      "app_item_id": null,
+      "app_binding": {
+        "mode": "custom_item_required",
+        "item_id": null
+      }
+    },
+    {
+      "id": "input.livestock.purchase.goat",
+      "kind": "input",
+      "crop_id": null,
+      "domain_id": null,
+      "title": "Fattening goat purchase price",
+      "price_unit": "per head by class, weight and grade",
+      "app_item_id": null,
+      "app_binding": {
+        "mode": "custom_item_required",
+        "item_id": null
+      }
+    },
+    {
+      "id": "input.livestock.purchase.sheep",
+      "kind": "input",
+      "crop_id": null,
+      "domain_id": null,
+      "title": "Fattening sheep purchase price",
+      "price_unit": "per head by class, weight and grade",
+      "app_item_id": null,
+      "app_binding": {
+        "mode": "custom_item_required",
+        "item_id": null
+      }
     }
   ],
   "market_price_contract": {
@@ -37413,7 +37543,57 @@
           ]
         }
       ],
-      "thermal_models": []
+      "thermal_models": [],
+      "sowing_windows": [
+        {
+          "id": "bahawalpur-wheat-tested-window-heat-screen",
+          "title": "Bahawalpur irrigated wheat: tested sowing dates and reproductive-stage heat exposure",
+          "preferred_month_days": [
+            "11-01",
+            "11-16",
+            "12-01"
+          ],
+          "candidate_month_days": [
+            "11-01",
+            "11-16",
+            "12-01",
+            "12-16",
+            "12-31",
+            "01-16"
+          ],
+          "hazard_rules": [
+            {
+              "id": "reproductive-32c-exposure",
+              "stage_id": "reproductive",
+              "metric": "tmax_c",
+              "operator": "gte",
+              "threshold_c": 32,
+              "event": "any_day",
+              "label": "At least one daily maximum temperature ≥32°C during the guide reproductive band",
+              "interpretation": "Historical share of comparable sowing seasons with this exposure marker. The source trial reports reproductive-stage maxima in a 32–39°C range for late sowings; 32°C is used only as the lower edge of that reported exposure range, not as a validated injury threshold.",
+              "source_ids": [
+                "bahawalpur-wheat-sowing-pakjas-2012"
+              ]
+            }
+          ],
+          "projection": {
+            "baseline_start_year": 1991,
+            "baseline_end_year": 2020,
+            "future_years": 10,
+            "future_start_policy": "current_calendar_year",
+            "source_ids": [
+              "openmeteo-cmip6-climate-api",
+              "ipcc-ar6-wgi-south-asia-atlas"
+            ]
+          },
+          "source_ids": [
+            "bahawalpur-wheat-sowing-pakjas-2012",
+            "openmeteo-cmip6-climate-api",
+            "ipcc-ar6-wgi-south-asia-atlas"
+          ],
+          "transfer_limit": "The preferred tested dates and hazard marker come from one Bahawalpur site-season and older varieties. Historical frequencies describe gridded ERA5-Land weather, not yield-loss probabilities. CMIP6 results are multi-model climate-shift screening, not a forecast for a particular year; use local soil, irrigation, cultivar, and current extension advice."
+        }
+      ]
     },
     {
       "id": "wheat-pothwar-thermal-reference",

@@ -35,6 +35,36 @@ test('group validation: name, class, mode, species, dates', () => {
   bad(L.addGroup(S, { name: ' flock a ', classId: 'goat' }), /already/i);
 });
 
+test('group partner shares are owner-only by default, validated, and frozen per money event', () => {
+  const S = fresh(); S.partners = [{ id: 'partner-1', name: 'Partner One' }];
+  const g = calfGroup(S);
+  assert.deepEqual(g.partnerShares, []);
+  bad(L.updateGroup(S, g.id, { partnerShares: [{ partnerId: 'missing', pct: 20 }] }), /unknown partner/i);
+  bad(L.updateGroup(S, g.id, { partnerShares: [{ partnerId: 'partner-1', pct: 101 }] }), /at most 100/i);
+  ok(L.updateGroup(S, g.id, { partnerShares: [{ partnerId: 'partner-1', pct: 25 }] }));
+  const first = ok(ev(S, g, 'arrival', '2026-10-01', { count: 2, amount: 100000 }));
+  assert.deepEqual(first.event.partnerSharesSnapshot, [{ partnerId: 'partner-1', pct: 25 }]);
+  ok(L.updateGroup(S, g.id, { partnerShares: [{ partnerId: 'partner-1', pct: 50 }] }));
+  ok(ev(S, g, 'arrival', '2026-10-02', { count: 1, amount: 50000 }));
+  const pnl = L.groupPnL(S, g.id, TODAY);
+  assert.equal(pnl.allocations.realized.owner, -100000);
+  assert.equal(pnl.allocations.realized.partners[0].amount, -50000);
+  const edited = ok(L.updateEvent(S, first.event.id, { amount: 120000 }));
+  assert.deepEqual(edited.event.partnerSharesSnapshot, [{ partnerId: 'partner-1', pct: 25 }], 'editing a historical amount preserves its recorded ownership split');
+});
+
+test('legacy livestock groups migrate to owner-only and financial plan values are validated', () => {
+  const S = { livestock: { groups: [{ id: 'old', name: 'Old', classId: 'calf' }], animals: [], events: [] } };
+  L.ensure(S);
+  assert.deepEqual(S.livestock.groups[0].partnerShares, []);
+  assert.equal(S.livestock.groups[0].financialPlan, undefined, 'migration does not invent a plan or prices');
+  const g = { id: 'g', name: 'G', classId: 'calf' }; S.livestock.groups.push(g);
+  bad(L.updateGroup(S, 'g', { financialPlan: { heads: 1.5, feedItems: [] } }), /heads is not a valid/i);
+  ok(L.updateGroup(S, 'g', { financialPlan: { heads: 5, feedItems: [{ priceKeyId: 'input.livestock.feed.green_fodder', kgPerHeadDay: 3 }] } }));
+  assert.equal(g.financialPlan.heads, 5);
+  assert.equal(g.financialPlan.feedItems[0].kgPerHeadDay, 3);
+});
+
 test('sampled calf batch: counts, P&L, growth, feed conversion, break-even', () => {
   const S = fresh(), g = calfGroup(S);
   ok(ev(S, g, 'arrival', '2026-10-01', { count: 10, amount: 1000000, avgWeightKg: 150, ageDays: 240 }));

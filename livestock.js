@@ -17,6 +17,15 @@ const LIVESTOCK_UI = (() => {
   const today = () => C.todayISO();
   const num = (n, d) => (n == null || Number.isNaN(n) ? '–' : Number(n).toFixed(d == null ? 1 : d).replace(/\.0+$/, ''));
   const E = s => esc(String(s == null ? '' : s));
+  const FEED_PRICE_ITEMS = [
+    { id: 'input.livestock.feed.concentrate', label: 'Concentrate feed' },
+    { id: 'input.livestock.feed.green_fodder', label: 'Green fodder' },
+    { id: 'input.livestock.feed.silage', label: 'Silage' },
+    { id: 'input.livestock.feed.roughage', label: 'Roughage / straw' },
+    { id: 'input.livestock.feed', label: 'Other feed ingredient' }
+  ];
+  const OUTPUT_PRICE_KEYS = { calf: 'output.domain.calf-fattening', goat: 'output.domain.goat-farming', sheep: 'output.domain.sheep-farming' };
+  const PURCHASE_PRICE_KEYS = { calf: 'input.livestock.purchase.calf', goat: 'input.livestock.purchase.goat', sheep: 'input.livestock.purchase.sheep' };
 
   function fmtAge(days) {
     if (days == null) return 'age unknown';
@@ -38,6 +47,18 @@ const LIVESTOCK_UI = (() => {
   }
   const errBox = () => '<div id="ls-err" class="ls-err" role="alert" style="display:none"></div>';
   function persist() { save(); }
+  function partnerShareInputs(prefix, shares) {
+    const partners = Array.isArray(S.partners) ? S.partners : [];
+    if (!partners.length) return `<div class="fg"><div class="ls-muted">Ownership: you 100% (owner-only default). Add a partner in Master Data first if this group is shared.</div></div>`;
+    const current = Array.isArray(shares) ? shares : [];
+    return `<div class="fg"><div class="fl">Group ownership · optional partner shares</div><div class="ls-muted" style="margin-bottom:6px">Enter each partner's percent. Leave blank for owner-only. Partner shares may total up to 100%; you retain the remainder. New money entries save the current split; earlier entries keep the split they already have. Shares do not create a cash settlement.</div>${partners.map(partner => {
+      const row = current.find(item => String(item.partnerId) === String(partner.id));
+      return `<label class="frow" style="align-items:center"><span style="flex:1">${E(partner.name)}</span><input class="fi" style="max-width:125px" id="${prefix}-share-${E(partner.id)}" type="number" min="0" max="100" step="0.01" inputmode="decimal" placeholder="%" value="${row ? E(row.pct) : ''}"></label>`;
+    }).join('')}</div>`;
+  }
+  function readPartnerShares(prefix) {
+    return (Array.isArray(S.partners) ? S.partners : []).map(partner => ({ partnerId: String(partner.id), pct: $(`${prefix}-share-${partner.id}`)?.value })).filter(row => row.pct !== '' && row.pct != null && Number(row.pct) > 0).map(row => ({ partnerId: row.partnerId, pct: Number(row.pct) }));
+  }
 
   // ----------------------------------------------------------- list page
   function renderPage() {
@@ -218,6 +239,51 @@ const LIVESTOCK_UI = (() => {
     } else if (g.targetWeightKg || g.targetSaleDate) targetText = 'Set both a target date and target weight to calculate the required gain pace.';
     return `<div class="card" style="border-left:3px solid var(--bl)"><div class="st" style="margin-bottom:5px">Local sale quote · ${E(g.classId === 'calf' ? 'calf / liveweight' : g.classId === 'goat' ? 'goat' : 'sheep')}</div><div class="ls-muted">${E(quoteText)}</div>${targetText ? `<div class="ls-muted" style="margin-top:7px">${E(targetText)}</div>` : ''}<button class="ls-link" style="margin-top:7px" onclick="MARKET_INTEL.openKnowledgePrice('${key}')">Open this quote in Market Prices</button><div class="ls-muted" style="font-size:10px;margin-top:6px">Only a fresh quote explicitly entered per kg is used for the target gross estimate. Price changes are made in Market Prices. Keep weigh sample, grade and buyer deductions comparable.</div></div>`;
   }
+  function recentGroupWeight(g) {
+    let latest = null, age = null;
+    if (g.mode === 'individual') {
+      const points = C.activeAnimals(S, g.id).map(animal => C.animalWeightSeries(S, animal.id, today()).slice(-1)[0] || null);
+      if (points.length && points.every(Boolean)) { age = Math.max(...points.map(row => C.diffDays(row.date, today()))); latest = { kg: points.reduce((sum, row) => sum + row.kg, 0) / points.length, date: points.map(row => row.date).sort()[0] }; }
+    } else {
+      latest = C.groupWeightSeries(S, g.id, today()).slice(-1)[0] || null;
+      age = latest ? C.diffDays(latest.date, today()) : null;
+    }
+    return { kg: latest && age <= 30 ? latest.kg : null, date: latest?.date || null, age };
+  }
+  function currentFeedQuotes() {
+    const out = {};
+    if (typeof MARKET_INTEL !== 'undefined') FEED_PRICE_ITEMS.forEach(item => { out[item.id] = MARKET_INTEL.getKnowledgeQuote(item.id); });
+    return out;
+  }
+  function quoteDescription(quote) {
+    if (!quote) return 'Not entered';
+    if (quote.status === 'current') return `${money(quote.price)} ${quote.unit || ''}${quote.date ? ` · ${fmtDate(quote.date)}` : ''}`;
+    if (quote.status === 'stale') return 'Stale quote; update in Market Prices';
+    if (quote.status === 'currency_mismatch') return 'Different currency; update the Market Price';
+    return 'No current quote in Market Prices';
+  }
+  function livestockFinanceCard(g) {
+    const saleKey = OUTPUT_PRICE_KEYS[g.classId];
+    if (!saleKey || g.status !== 'active') return '';
+    const plan = g.financialPlan, count = C.countOn(S, g.id, today()), measured = recentGroupWeight(g), metrics = C.groupKPIs(S, g.id, today());
+    const purchaseKey = PURCHASE_PRICE_KEYS[g.classId];
+    const saleQuote = typeof MARKET_INTEL !== 'undefined' ? MARKET_INTEL.getKnowledgeQuote(saleKey) : null,
+      purchaseQuote = typeof MARKET_INTEL !== 'undefined' ? MARKET_INTEL.getKnowledgeQuote(purchaseKey) : null, feedQuotes = currentFeedQuotes();
+    const feedItems = (plan?.feedItems || FEED_PRICE_ITEMS.map(item => ({ priceKeyId: item.id, kgPerHeadDay: null, priceOverridePerKg: null })));
+    let buy = null, keep = null;
+    if (plan) {
+      buy = LIVESTOCK_INTELLIGENCE.buildBuyBudgetPlan({ ...plan, entryWeightKg: plan.entryWeightKg || measured.kg, observedAdg: metrics.adg?.kgPerDay, feedItems, feedQuotes, saleQuote, purchaseQuote, asOf: today() });
+      if (count > 0) keep = LIVESTOCK_INTELLIGENCE.sellVsKeep({ ...plan, days: plan.holdDays, heads: count, currentWeightKg: measured.kg, observedAdg: metrics.adg?.kgPerDay, feedItems, feedQuotes, saleQuote });
+    }
+    const buyHtml = !buy ? `<div class="ls-muted">Set a target weight and date, head count, expected daily gain, and actual feed quantities to calculate a reverse buy date and budget.</div>` : !buy.ok
+      ? `<div class="ls-alert info">Buy plan needs: ${E(buy.errors.join(' '))}</div>`
+      : `<div class="ls-plan-result"><b>Reverse plan:</b> buy by ${fmtDate(buy.buyDate)} · ${buy.days} feeding days to ${fmtDate(buy.targetDate)} at ${num(buy.adg, 3)} kg gain/head/day.<br>${buy.purchaseBudget == null ? 'Purchase budget unavailable until purchase price/head is entered.' : `Purchase budget: ${money(buy.purchaseBudget)}.`} ${buy.feedBudget == null ? 'Feed budget unavailable until every used feed has a current Market Price or plan-only override.' : `Feed budget: ${money(buy.feedBudget)} (${money(buy.feedDailyCostPerHead)} per head/day).`} ${buy.totalBudget == null ? '' : `Planned purchase, feed and other running costs: ${money(buy.totalBudget)}.`}${buy.grossAtTarget == null ? '' : ` Target gross: ${money(buy.grossAtTarget)}; scenario net after listed costs: ${buy.netScenario == null ? 'incomplete' : money(buy.netScenario)}.`}${buy.breakEvenPricePerKg == null ? '' : ` Break-even target price: ${money(buy.breakEvenPricePerKg)}/kg.`}${buy.missing.length ? `<div class="ls-muted" style="margin-top:4px">Still needed: ${E(buy.missing.join('; '))}.</div>` : ''}</div>`;
+    const keepHtml = count <= 0 ? `<div class="ls-muted">Record animals and a recent group weight to compare selling now with holding.</div>` : !keep || !keep.ok
+      ? `<div class="ls-muted">Sell-or-keep not calculated: ${E((keep?.errors || ['record a current sample weight and complete feed plan']).join('; '))}.</div>`
+      : `<div class="ls-plan-result">Sell now net scenario: ${money(keep.sellNowNet)} · keep ${keep.days} days net scenario: ${money(keep.keepNet)} · difference: <b>${keep.incremental >= 0 ? '+' : '−'}${money(Math.abs(keep.incremental))}</b>. ${keep.scenario === 'keep_scenario_higher' ? 'Under these inputs, keeping is the higher scenario.' : keep.scenario === 'sell_scenario_higher' ? 'Under these inputs, selling now is the higher scenario.' : 'The scenarios are approximately even.'}<div class="ls-muted" style="margin-top:4px">${keep.futurePriceAssumesCurrent ? 'Future price assumes today’s quote holds.' : 'Future price uses your plan-only override.'} This is a scenario comparison, not a command to sell or keep.</div></div>`;
+    const feedQuotesHtml = FEED_PRICE_ITEMS.map(item => `<div class="ls-muted" style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid var(--g1)"><span>${E(item.label)} · ${E(quoteDescription(feedQuotes[item.id]))}</span><button class="ls-link" onclick="MARKET_INTEL.openKnowledgePrice('${item.id}')">Market Price</button></div>`).join('');
+    return `<div class="card" style="border-left:3px solid var(--gn)"><div class="st" style="margin-bottom:6px">Buy, feed budget and sell-or-keep planner</div><div class="ls-muted">For calf, goat and sheep liveweight groups. Purchase, feed and sale quotes are fetched from Market Prices; clearly labeled overrides affect only this scenario. Feed quantities are farmer-entered as-fed kg/head/day; this tool does not prescribe a ration.</div><div class="ls-muted" style="margin-top:7px">Purchase price quote · ${E(quoteDescription(purchaseQuote))} <button class="ls-link" onclick="MARKET_INTEL.openKnowledgePrice('${purchaseKey}')">Market Price</button></div><div style="margin-top:8px">${buyHtml}</div><div style="margin-top:8px">${keepHtml}</div><div class="ls-muted" style="margin-top:7px"><b>Feed price keys</b> · local quotes per kg as-fed</div>${feedQuotesHtml}<button class="btn-p" style="margin-top:8px" onclick="LIVESTOCK_UI.openFinancePlan('${g.id}')">${plan ? 'Edit assumptions and feed plan' : 'Set up buy and feed plan'}</button><button class="ls-link" style="margin:8px" onclick="MARKET_INTEL.openKnowledgePrice('${saleKey}')">Open liveweight sale quote in Market Prices</button><div class="ls-muted" style="font-size:10px;margin-top:5px">A blank optional loss estimate models 0% loss; it is not a mortality prediction. Blank optional daily and sale costs are excluded. Sell-or-keep excludes sunk purchase cost, financing, price volatility, and health or grade changes. Missing feed prices never count as zero.</div></div>`;
+  }
   function overviewTab(g) {
     const cls = C.CLASSES[g.classId], p = C.groupPnL(S, g.id), k = C.groupKPIs(S, g.id), active = g.status === 'active';
     const phases = g.mode === 'individual' ? [] : C.phasesFor(S, g.id, null, today());
@@ -249,14 +315,17 @@ const LIVESTOCK_UI = (() => {
     const warn = p.missingCostRecords ? `<div class="ls-alert info">${p.missingCostRecords} feed or health record${p.missingCostRecords === 1 ? ' has' : 's have'} no cost, so the costs above are understated.</div>` : '';
     const be = p.breakEvenPerHead != null && p.count > 0
       ? `<div class="ls-be"><b>Break-even:</b> each of the ${p.count} remaining head must sell for at least <b>${money(Math.max(0, p.breakEvenPerHead))}</b>${p.breakEvenPerKg ? ` (about ${money(Math.max(0, p.breakEvenPerKg))} per kg at the last weight)` : ''} for this group to cover its costs.</div>` : '';
+    const split = p.allocations?.realized;
+    const signed = amount => `${amount >= 0 ? '+' : '−'} ${money(Math.abs(amount))}`;
+    const allocationHtml = split ? `<div class="ls-be" style="margin-top:8px"><b>Economic ownership allocation · realized entries</b><div style="display:grid;gap:3px;margin-top:5px"><div>You: ${signed(split.owner)}</div>${split.partners.map(row => `<div>${E(row.name)}: ${signed(row.amount)}</div>`).join('')}</div><div class="ls-muted" style="margin-top:5px">Groups default to owner-only. Each financial event keeps the ownership split active when it was entered; older unsplit events stay owner-only. This is accounting attribution, not a payment or settlement.</div></div>` : '';
     const target = (g.targetSaleDate || g.targetWeightKg) ? `<div class="ls-muted" style="margin-top:6px">Target: ${g.targetSaleDate ? 'sell by ' + fmtDate(g.targetSaleDate) : ''}${g.targetSaleDate && g.targetWeightKg ? ' · ' : ''}${g.targetWeightKg ? 'at ' + g.targetWeightKg + ' kg' : ''}</div>` : '';
     const first = !C.groupEvents(S, g.id).length ? `<div class="ls-alert info">${g.mode === 'individual' ? 'Add your first animals to start tracking this group.' : 'Record the arrival of your animals to start tracking this group.'}</div>` : '';
-    return `${first}${quickActions(g)}${alertsHtml(C.groupAlerts(S, g.id, today()))}${weatherCard(g)}${guidanceCard(g)}${salePlanningCard(g)}
+    return `${first}${quickActions(g)}${alertsHtml(C.groupAlerts(S, g.id, today()))}${weatherCard(g)}${guidanceCard(g)}${salePlanningCard(g)}${livestockFinanceCard(g)}
       <div class="card"><div class="ls-chips">${chips(phases)}</div>${g.mode === 'individual' ? `<div class="ls-gline">${E(herdLine(g))}</div>` : ''}
         <div class="ls-kpis">${tiles.join('')}</div>${target}${g.notes ? `<div class="ls-note">${E(g.notes)}</div>` : ''}</div>
       <div class="card"><div class="st" style="margin-bottom:8px">Profit and loss</div>${warn}
-        <table class="ls-tbl">${rows.join('') || '<tr><td class="ls-muted">No money recorded yet.</td><td></td></tr>'}${stockLine}${result}</table>${be}
-        <div class="ls-muted" style="margin-top:6px">Livestock results are kept here and are not mixed into crop accounts or partner shares.</div></div>`;
+        <table class="ls-tbl">${rows.join('') || '<tr><td class="ls-muted">No money recorded yet.</td><td></td></tr>'}${stockLine}${result}</table>${be}${allocationHtml}
+        <div class="ls-muted" style="margin-top:6px">Livestock books stay separate from crop books. Optional ownership shares are assigned per livestock group.</div></div>`;
   }
 
   function animalLine(a) {
@@ -517,6 +586,7 @@ const LIVESTOCK_UI = (() => {
       + `<div class="fg"><label class="fl" for="ls-g-mode">How to track *</label><select class="fi" id="ls-g-mode" onchange="LIVESTOCK_UI.groupModeNote()"></select><div class="ls-muted" id="ls-g-modenote" style="margin-top:4px"></div></div>`
       + `<div class="frow"><div class="fg"><label class="fl" for="ls-g-tdate">Target sale date</label><input class="fi" id="ls-g-tdate" type="date"></div>
           <div class="fg"><label class="fl" for="ls-g-tw">Target weight (kg)</label><input class="fi" id="ls-g-tw" type="number" inputmode="decimal" min="0" step="any"></div></div>`
+      + partnerShareInputs('ls-g', [])
       + `<div class="fg"><label class="fl" for="ls-g-notes">Notes</label><input class="fi" id="ls-g-notes" maxlength="600"></div>`
       + `<button class="btn-p" onclick="LIVESTOCK_UI.saveGroup()">Create group</button>`);
     groupClassChanged();
@@ -530,7 +600,7 @@ const LIVESTOCK_UI = (() => {
   function groupModeNote() { const m = $('ls-g-mode').value; $('ls-g-modenote').textContent = C.MODES[m].note; }
   function saveGroup() {
     const res = C.addGroup(S, { classId: $('ls-g-class').value, name: $('ls-g-name').value, species: $('ls-g-species').value, mode: $('ls-g-mode').value,
-      openedOn: $('ls-g-date').value, targetSaleDate: $('ls-g-tdate').value, targetWeightKg: $('ls-g-tw').value, notes: $('ls-g-notes').value });
+      openedOn: $('ls-g-date').value, targetSaleDate: $('ls-g-tdate').value, targetWeightKg: $('ls-g-tw').value, partnerShares: readPartnerShares('ls-g'), notes: $('ls-g-notes').value });
     if (!res.ok) return showErr(res.errors);
     persist(); view.groupId = res.group.id; view.tab = 'overview'; closeModal(); render();
     if (res.group.mode === 'individual') openAnimalForm(res.group.id); else openEvent(res.group.id, 'arrival');
@@ -541,13 +611,47 @@ const LIVESTOCK_UI = (() => {
       + `<div class="fg"><label class="fl" for="ls-ge-name">Group name</label><input class="fi" id="ls-ge-name" maxlength="60" value="${E(g.name)}"></div>`
       + `<div class="frow"><div class="fg"><label class="fl" for="ls-ge-tdate">Target sale date</label><input class="fi" id="ls-ge-tdate" type="date" value="${E(g.targetSaleDate || '')}"></div>
           <div class="fg"><label class="fl" for="ls-ge-tw">Target weight (kg)</label><input class="fi" id="ls-ge-tw" type="number" inputmode="decimal" min="0" step="any" value="${g.targetWeightKg == null ? '' : g.targetWeightKg}"></div></div>`
+      + partnerShareInputs('ls-ge', g.partnerShares)
       + `<div class="fg"><label class="fl" for="ls-ge-notes">Notes</label><input class="fi" id="ls-ge-notes" maxlength="600" value="${E(g.notes)}"></div>`
       + `<button class="btn-p" onclick="LIVESTOCK_UI.saveGroupEdit('${g.id}')">Save</button>`);
   }
   function saveGroupEdit(id) {
-    const res = C.updateGroup(S, id, { name: $('ls-ge-name').value, targetSaleDate: $('ls-ge-tdate').value, targetWeightKg: $('ls-ge-tw').value, notes: $('ls-ge-notes').value });
+    const res = C.updateGroup(S, id, { name: $('ls-ge-name').value, targetSaleDate: $('ls-ge-tdate').value, targetWeightKg: $('ls-ge-tw').value, partnerShares: readPartnerShares('ls-ge'), notes: $('ls-ge-notes').value });
     if (!res.ok) return showErr(res.errors);
     persist(); closeModal(); render(); toast('Group updated');
+  }
+  function openFinancePlan(id) {
+    const g = C.getGroup(S, id); if (!g || !OUTPUT_PRICE_KEYS[g.classId]) return;
+    const plan = g.financialPlan || {}, measured = recentGroupWeight(g), metrics = C.groupKPIs(S, g.id, today());
+    const purchaseQuote = typeof MARKET_INTEL !== 'undefined' ? MARKET_INTEL.getKnowledgeQuote(PURCHASE_PRICE_KEYS[g.classId]) : null;
+    const feedRows = FEED_PRICE_ITEMS.map(item => {
+      const saved = (plan.feedItems || []).find(row => row.priceKeyId === item.id) || {};
+      const quote = currentFeedQuotes()[item.id];
+      return `<div class="card" style="padding:9px;margin:7px 0"><b>${E(item.label)}</b><div class="ls-muted">Market Prices: ${E(quoteDescription(quote))}</div><div class="frow"><div class="fg"><label class="fl" for="ls-fp-qty-${FEED_PRICE_ITEMS.indexOf(item)}">Planned kg/head/day, as-fed</label><input class="fi" id="ls-fp-qty-${FEED_PRICE_ITEMS.indexOf(item)}" type="number" min="0" step="any" inputmode="decimal" value="${saved.kgPerHeadDay == null ? '' : E(saved.kgPerHeadDay)}"></div><div class="fg"><label class="fl" for="ls-fp-feedprice-${FEED_PRICE_ITEMS.indexOf(item)}">Plan-only price override per kg (optional)</label><input class="fi" id="ls-fp-feedprice-${FEED_PRICE_ITEMS.indexOf(item)}" type="number" min="0" step="any" inputmode="decimal" value="${saved.priceOverridePerKg == null ? '' : E(saved.priceOverridePerKg)}"></div></div></div>`;
+    }).join('');
+    openModal('Livestock buy and feed plan', errBox()
+      + `<div class="ls-muted">Set your own target and planned feed quantities. Current Market Prices are fetched automatically. Overrides below apply only to this scenario and never change the Market Prices book.</div>`
+      + `<div class="ls-muted" style="margin-top:6px">Purchase Market Price: ${E(quoteDescription(purchaseQuote))}. Set or refresh the quote from the planner card after saving this form.</div>`
+      + `<div class="frow"><div class="fg"><label class="fl" for="ls-fp-heads">Planned head count</label><input class="fi" id="ls-fp-heads" type="number" min="1" step="1" value="${plan.heads == null ? '' : E(plan.heads)}"></div><div class="fg"><label class="fl" for="ls-fp-entry">Entry weight per head (kg)</label><input class="fi" id="ls-fp-entry" type="number" min="0.1" step="any" value="${plan.entryWeightKg == null ? measured.kg == null ? '' : E(num(measured.kg, 2)) : E(plan.entryWeightKg)}"></div></div>`
+      + `<div class="frow"><div class="fg"><label class="fl" for="ls-fp-target">Target sale weight per head (kg)</label><input class="fi" id="ls-fp-target" type="number" min="0.1" step="any" value="${plan.targetWeightKg == null ? g.targetWeightKg == null ? '' : E(g.targetWeightKg) : E(plan.targetWeightKg)}"></div><div class="fg"><label class="fl" for="ls-fp-date">Target sale date</label><input class="fi" id="ls-fp-date" type="date" value="${E(plan.targetDate || g.targetSaleDate || '')}"></div></div>`
+      + `<div class="frow"><div class="fg"><label class="fl" for="ls-fp-adg">Expected gain (kg/head/day)</label><input class="fi" id="ls-fp-adg" type="number" min="0.001" step="any" value="${plan.expectedAdg == null ? metrics.adg?.kgPerDay == null ? '' : E(num(metrics.adg.kgPerDay, 3)) : E(plan.expectedAdg)}"><div class="ls-muted">Use measured group gain where available; otherwise enter a realistic scenario from your own records or local adviser.</div></div><div class="fg"><label class="fl" for="ls-fp-purchase">Plan-only purchase price override per head (${E(cur())})</label><input class="fi" id="ls-fp-purchase" type="number" min="0" step="any" value="${plan.purchasePricePerHead == null ? '' : E(plan.purchasePricePerHead)}"><div class="ls-muted">Leave blank to use the current purchase quote from Market Prices.</div></div></div>`
+      + `<div class="frow"><div class="fg"><label class="fl" for="ls-fp-saleprice">Plan-only current sale price per kg (optional)</label><input class="fi" id="ls-fp-saleprice" type="number" min="0" step="any" value="${plan.salePriceOverridePerKg == null ? '' : E(plan.salePriceOverridePerKg)}"></div><div class="fg"><label class="fl" for="ls-fp-futureprice">Plan-only future sale price per kg (optional)</label><input class="fi" id="ls-fp-futureprice" type="number" min="0" step="any" value="${plan.futureSalePriceOverridePerKg == null ? '' : E(plan.futureSalePriceOverridePerKg)}"></div></div>`
+      + `<div class="frow"><div class="fg"><label class="fl" for="ls-fp-hold">Sell-or-keep period (days)</label><input class="fi" id="ls-fp-hold" type="number" min="1" step="1" value="${plan.holdDays == null ? '30' : E(plan.holdDays)}"></div><div class="fg"><label class="fl" for="ls-fp-loss">Scenario loss percentage (optional)</label><input class="fi" id="ls-fp-loss" type="number" min="0" max="100" step="0.1" value="${plan.expectedLossPct == null ? '' : E(plan.expectedLossPct)}"></div></div>`
+      + `<div class="frow"><div class="fg"><label class="fl" for="ls-fp-other">Other running cost per head per day (${E(cur())}, optional)</label><input class="fi" id="ls-fp-other" type="number" min="0" step="any" value="${plan.otherCostPerHeadDay == null ? '' : E(plan.otherCostPerHeadDay)}"></div><div class="fg"><label class="fl" for="ls-fp-selling">Sale costs per head (${E(cur())}, optional)</label><input class="fi" id="ls-fp-selling" type="number" min="0" step="any" value="${plan.sellingCostPerHead == null ? '' : E(plan.sellingCostPerHead)}"></div></div>`
+      + `<div class="st" style="margin:8px 0">Planned feed ingredients · do not treat blanks as a ration</div>${feedRows}`
+      + `<div class="ls-muted">Set missing feed quotes in the planner card's Market Prices links. Enter quantities from the actual ration you intend to use; the calculator only prices those quantities.</div><button class="btn-p" onclick="LIVESTOCK_UI.saveFinancePlan('${g.id}')">Save plan and calculate</button>`);
+  }
+  function saveFinancePlan(id) {
+    const read = selector => { const value = $(selector)?.value; return value == null || value === '' ? null : Number(value); };
+    const plan = {
+      heads: read('ls-fp-heads'), entryWeightKg: read('ls-fp-entry'), targetWeightKg: read('ls-fp-target'), targetDate: $('ls-fp-date')?.value || '',
+      expectedAdg: read('ls-fp-adg'), purchasePricePerHead: read('ls-fp-purchase'), salePriceOverridePerKg: read('ls-fp-saleprice'), futureSalePriceOverridePerKg: read('ls-fp-futureprice'),
+      holdDays: read('ls-fp-hold'), expectedLossPct: read('ls-fp-loss'), otherCostPerHeadDay: read('ls-fp-other'), sellingCostPerHead: read('ls-fp-selling'),
+      feedItems: FEED_PRICE_ITEMS.map((item, index) => ({ priceKeyId: item.id, kgPerHeadDay: read(`ls-fp-qty-${index}`), priceOverridePerKg: read(`ls-fp-feedprice-${index}`) }))
+    };
+    const res = C.updateGroup(S, id, { financialPlan: plan });
+    if (!res.ok) return showErr(res.errors);
+    persist(); closeModal(); render(); toast('Livestock finance plan saved');
   }
   function openStockValue(id) {
     const g = C.getGroup(S, id); if (!g) return;
@@ -597,7 +701,7 @@ const LIVESTOCK_UI = (() => {
   function setList(l) { view.list = l; render(); }
   function setFilter(v) { view.recFilter = v; render(); }
 
-  return { renderPage, openGroup, back, setTab, setList, setFilter, openGroupForm, groupClassChanged, groupModeNote, saveGroup, openGroupEdit, saveGroupEdit, generateGuidance,
+  return { renderPage, openGroup, back, setTab, setList, setFilter, openGroupForm, groupClassChanged, groupModeNote, saveGroup, openGroupEdit, saveGroupEdit, openFinancePlan, saveFinancePlan, generateGuidance,
     openStockValue, saveStockValue, openEvent, saveEvent, removeEvent, openAnimalForm, saveAnimal, openBulkSale, saveBulkSale, openAnimal, openAnimalEdit, saveAnimalEdit,
     openMove, saveMove, closeThis, reopen, deleteThis };
 })();

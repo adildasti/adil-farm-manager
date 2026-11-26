@@ -93,3 +93,47 @@ test('weight target shows a required gain pace and uses only a current per-kg Ma
   assert.equal(LI.weightTargetPlan({ currentKg: 200, targetKg: 180, days: 30, quote }).grossAtTarget, null, 'does not value a target weight below the current measured weight');
   assert.equal(LI.weightTargetPlan({ targetKg: 200, days: 30 }).reason, 'record_current_weight');
 });
+
+test('reverse buy plan computes buy date, itemized feed budget and missing prices without zero-filling', () => {
+  const quote = { status: 'current', price: 500, unit: 'PKR/kg liveweight' };
+  const feedKey = 'input.livestock.feed.concentrate';
+  const plan = LI.buildBuyBudgetPlan({
+    asOf: TODAY, heads: 10, entryWeightKg: 100, targetWeightKg: 200, targetDate: '2027-05-01', expectedAdg: 1,
+    purchaseQuote: { status: 'current', price: 30000, unit: 'PKR/head by class' }, otherCostPerHeadDay: 10, expectedLossPct: 10,
+    feedItems: [{ priceKeyId: feedKey, kgPerHeadDay: 5 }], feedQuotes: { [feedKey]: { status: 'current', price: 20, unit: 'PKR/kg as-fed' } }, saleQuote: quote
+  });
+  assert.equal(plan.ok, true);
+  assert.equal(plan.days, 100);
+  assert.equal(plan.buyDate, '2027-01-21');
+  assert.equal(plan.feedDailyCostPerHead, 100);
+  assert.equal(plan.feedBudget, 100000);
+  assert.equal(plan.purchaseBudget, 300000);
+  assert.equal(plan.purchasePriceSource, 'market_price_quote');
+  assert.equal(plan.totalBudget, 410000);
+  assert.equal(plan.grossAtTarget, 900000);
+  assert.equal(plan.netScenario, 490000);
+  const missing = LI.buildBuyBudgetPlan({ asOf: TODAY, heads: 2, entryWeightKg: 100, targetWeightKg: 150, targetDate: '2027-02-01', expectedAdg: 0.5,
+    purchasePricePerHead: 1000, feedItems: [{ priceKeyId: feedKey, kgPerHeadDay: 2 }], feedQuotes: {}, saleQuote: { ...quote, status: 'stale' } });
+  assert.equal(missing.feedBudget, null);
+  assert.equal(missing.totalBudget, null);
+  assert.match(missing.missing.join(' '), /Market Prices/);
+  assert.match(missing.missing.join(' '), /sale price/);
+});
+
+test('sell-or-keep compares incremental scenarios and requires priced feed', () => {
+  const feedKey = 'input.livestock.feed.green_fodder';
+  const input = { heads: 2, currentWeightKg: 100, days: 30, expectedAdg: 0.8, saleQuote: { status: 'current', price: 500, unit: 'PKR/kg liveweight' },
+    futureSalePriceOverridePerKg: 520, expectedLossPct: 5, sellingCostPerHead: 1000, otherCostPerHeadDay: 20,
+    feedItems: [{ priceKeyId: feedKey, kgPerHeadDay: 10 }], feedQuotes: { [feedKey]: { status: 'current', price: 20, unit: 'PKR/kg as-fed' } } };
+  const result = LI.sellVsKeep(input);
+  assert.equal(result.ok, true);
+  assert.equal(result.sellNowNet, 98000);
+  assert.equal(result.futureWeightKg, 124);
+  assert.equal(result.holdingCost, 13200);
+  assert.equal(result.keepNet, 107412);
+  assert.equal(result.incremental, 9412);
+  assert.equal(result.futurePriceAssumesCurrent, false);
+  const missing = LI.sellVsKeep({ ...input, feedQuotes: {} });
+  assert.equal(missing.ok, false);
+  assert.match(missing.errors.join(' '), /feed prices/);
+});

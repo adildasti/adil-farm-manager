@@ -225,6 +225,8 @@
     if (!state.livestock || typeof state.livestock !== 'object' || Array.isArray(state.livestock)) state.livestock = { v: 1, groups: [], animals: [], events: [] };
     const ls = state.livestock;
     ['groups', 'animals', 'events'].forEach(k => { if (!Array.isArray(ls[k])) ls[k] = []; });
+    // Older livestock records have no ownership field; preserve them as owner-only.
+    ls.groups.forEach(group => { if (!Array.isArray(group.partnerShares)) group.partnerShares = []; });
     ls.v = 1;
     return ls;
   }
@@ -232,6 +234,48 @@
   const getAnimal = (state, id) => ensure(state).animals.find(a => a.id === id) || null;
   const getEvent = (state, id) => ensure(state).events.find(e => e.id === id) || null;
   const classOf = g => CLASSES[g && g.classId] || null;
+
+  function normalizePartnerShares(state, input) {
+    if (!Array.isArray(input)) return { ok: false, errors: ['Group partner shares must be a list.'] };
+    const rows = [], seen = new Set(), partners = Array.isArray(state.partners) ? state.partners : [];
+    let total = 0;
+    for (const row of input) {
+      const partnerId = String(row?.partnerId || ''), pct = Number(row?.pct);
+      if (!partnerId || seen.has(partnerId)) return { ok: false, errors: ['Choose each livestock partner only once.'] };
+      if (!partners.some(partner => String(partner.id) === partnerId)) return { ok: false, errors: [`Livestock share references unknown partner ${partnerId}.`] };
+      if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return { ok: false, errors: ['Partner shares must be above zero and at most 100%.'] };
+      seen.add(partnerId); total += pct; rows.push({ partnerId, pct: round2(pct) });
+    }
+    if (total > 100.0001) return { ok: false, errors: ['Partner shares cannot total more than 100%; the remaining share belongs to the owner.'] };
+    return { ok: true, rows };
+  }
+  function normalizeFinancialPlan(input) {
+    if (input == null) return { ok: true, plan: null };
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, errors: ['Livestock financial plan is invalid.'] };
+    const errors = [], plan = {};
+    const positive = ['heads', 'entryWeightKg', 'targetWeightKg', 'expectedAdg', 'holdDays'];
+    const nonnegative = ['purchasePricePerHead', 'otherCostPerHeadDay', 'salePriceOverridePerKg', 'futureSalePriceOverridePerKg', 'expectedLossPct', 'sellingCostPerHead'];
+    for (const key of [...positive, ...nonnegative]) {
+      const raw = input[key];
+      if (raw == null || raw === '') { plan[key] = null; continue; }
+      const value = Number(raw);
+      if (!Number.isFinite(value) || (positive.includes(key) && value <= 0) || (nonnegative.includes(key) && value < 0) || (key === 'expectedLossPct' && value > 100) || (key === 'heads' && !Number.isInteger(value)) || (key === 'holdDays' && !Number.isInteger(value))) errors.push(`${key} is not a valid livestock planning value.`);
+      else plan[key] = key === 'expectedLossPct' ? round2(value) : value;
+    }
+    if (input.targetDate && !isISO(input.targetDate)) errors.push('Livestock plan target date is not valid.');
+    plan.targetDate = input.targetDate ? String(input.targetDate) : '';
+    const items = Array.isArray(input.feedItems) ? input.feedItems : [];
+    const seen = new Set();
+    plan.feedItems = items.map(item => {
+      const priceKeyId = String(item?.priceKeyId || ''), kgPerHeadDay = item?.kgPerHeadDay == null || item.kgPerHeadDay === '' ? null : Number(item.kgPerHeadDay), priceOverridePerKg = item?.priceOverridePerKg == null || item.priceOverridePerKg === '' ? null : Number(item.priceOverridePerKg);
+      if (!/^input\.livestock\.feed(?:\.|$)/.test(priceKeyId) || seen.has(priceKeyId)) errors.push('Livestock feed plan uses a missing or duplicate Market Prices key.');
+      seen.add(priceKeyId);
+      if (kgPerHeadDay != null && (!Number.isFinite(kgPerHeadDay) || kgPerHeadDay < 0)) errors.push('Feed quantity must be zero or more kg per head per day.');
+      if (priceOverridePerKg != null && (!Number.isFinite(priceOverridePerKg) || priceOverridePerKg < 0)) errors.push('A plan-only feed price must be zero or more per kg.');
+      return { priceKeyId, kgPerHeadDay, priceOverridePerKg };
+    });
+    return errors.length ? { ok: false, errors } : { ok: true, plan };
+  }
 
   function sortedEvents(state, pred) {
     const ls = ensure(state);
@@ -322,9 +366,12 @@
     if (target && !isISO(target)) errors.push('Target sale date is not valid.');
     const tw = input.targetWeightKg == null || input.targetWeightKg === '' ? null : Number(input.targetWeightKg);
     if (tw !== null && !(tw > 0)) errors.push('Target weight must be above zero.');
+    const shares = normalizePartnerShares(state, input.partnerShares || []);
+    if (!shares.ok) errors.push(...shares.errors);
     if (errors.length) return { ok: false, errors };
     const group = { id: newId(), name, classId: cls.id, species, mode, openedOn, status: 'active', closedOn: null,
       targetSaleDate: target, targetWeightKg: tw, stockValuePerHead: null, stockValueDate: null,
+      partnerShares: shares.rows, financialPlan: null,
       notes: String(input.notes || '').trim().slice(0, 600), createdAt: nowStamp() };
     ls.groups.push(group);
     return { ok: true, group };
@@ -332,6 +379,9 @@
   function updateGroup(state, id, patch) {
     const g = getGroup(state, id); if (!g) return { ok: false, errors: ['Group not found.'] };
     const errors = [];
+    let shares = null, financialPlan = null;
+    if (patch.partnerShares !== undefined) { shares = normalizePartnerShares(state, patch.partnerShares); if (!shares.ok) errors.push(...shares.errors); }
+    if (patch.financialPlan !== undefined) { financialPlan = normalizeFinancialPlan(patch.financialPlan); if (!financialPlan.ok) errors.push(...financialPlan.errors); }
     if (patch.name !== undefined) {
       const name = String(patch.name).trim().slice(0, 60);
       if (!name) errors.push('Give the group a name.');
@@ -344,7 +394,10 @@
       if (v !== null && !(v > 0)) errors.push('Target weight must be above zero.'); else g.targetWeightKg = v;
     }
     if (patch.notes !== undefined) g.notes = String(patch.notes).trim().slice(0, 600);
-    return errors.length ? { ok: false, errors } : { ok: true, group: g };
+    if (errors.length) return { ok: false, errors };
+    if (shares?.ok) g.partnerShares = shares.rows;
+    if (financialPlan?.ok) g.financialPlan = financialPlan.plan;
+    return { ok: true, group: g };
   }
   // Manual estimate of what one remaining head is worth today. Clearly an estimate in the UI.
   function setStockValue(state, id, perHead, date) {
@@ -436,7 +489,7 @@
       status: 'active', exitDate: null, exitType: null, entryEventId: null, notes: String(input.note || '').trim().slice(0, 300), createdAt: nowStamp() };
     const ev = { id: newId(), type: 'arrival', groupId: group.id, animalId: animal.id, date: input.entryDate, count: 1, amount,
       avgWeightKg: w, ageDays: birthDate ? diffDays(birthDate, input.entryDate) : null, origin: input.origin || '', seller: String(input.seller || '').trim().slice(0, 120),
-      existing, note: '', flow: 'cost', createdAt: nowStamp() };
+      existing, note: '', flow: 'cost', partnerSharesSnapshot: (group.partnerShares || []).map(row => ({ partnerId: row.partnerId, pct: row.pct })), createdAt: nowStamp() };
     animal.entryEventId = ev.id;
     ls.animals.push(animal); ls.events.push(ev);
     rebuild(state);
@@ -505,6 +558,7 @@
     const ev = Object.assign({ id: newId(), groupId: group.id, date: input.date, createdAt: nowStamp() }, norm.out);
     if (errors.length) return { ok: false, errors };
     const individual = group.mode === 'individual';
+    ev.partnerSharesSnapshot = spec.flow ? (group.partnerShares || []).map(row => ({ partnerId: row.partnerId, pct: row.pct })) : [];
     let animal = null;
     if (ev.animalId) {
       animal = getAnimal(state, ev.animalId);
@@ -592,8 +646,8 @@
     if (to && input.date < to.openedOn) errors.push(`Date is before the other group opened (${to.openedOn}).`);
     if (errors.length) return { ok: false, errors };
     const pairId = newId(), stamp = nowStamp();
-    const out = { id: newId(), type: 'transferout', groupId: from.id, animalId: a.id, date: input.date, count: 1, amount: value, flow: 'revenue', pairId, toGroupId: to.id, note: String(input.note || '').trim().slice(0, 300), createdAt: stamp };
-    const inn = { id: newId(), type: 'transferin', groupId: to.id, animalId: a.id, date: input.date, count: 1, amount: value, flow: 'cost', pairId, fromGroupId: from.id, note: out.note, createdAt: stamp };
+    const out = { id: newId(), type: 'transferout', groupId: from.id, animalId: a.id, date: input.date, count: 1, amount: value, flow: 'revenue', partnerSharesSnapshot: (from.partnerShares || []).map(row => ({ partnerId: row.partnerId, pct: row.pct })), pairId, toGroupId: to.id, note: String(input.note || '').trim().slice(0, 300), createdAt: stamp };
+    const inn = { id: newId(), type: 'transferin', groupId: to.id, animalId: a.id, date: input.date, count: 1, amount: value, flow: 'cost', partnerSharesSnapshot: (to.partnerShares || []).map(row => ({ partnerId: row.partnerId, pct: row.pct })), pairId, fromGroupId: from.id, note: out.note, createdAt: stamp };
     ls.events.push(out, inn); rebuild(state);
     return { ok: true, events: [out, inn] };
   }
@@ -625,7 +679,7 @@
           ls.events.splice(idx, 0, copy); return { ok: true, event: copy }; })()
       : (() => {
           const r = addEvent(state, Object.assign({}, merged, { type: ev.type, groupId: ev.groupId, date: merged.date }));
-          if (r.ok) { r.event.id = ev.id; r.event.createdAt = ev.createdAt; ls.events.splice(ls.events.indexOf(r.event), 1); ls.events.splice(idx, 0, r.event); }
+          if (r.ok) { r.event.id = ev.id; r.event.createdAt = ev.createdAt; r.event.partnerSharesSnapshot = Array.isArray(ev.partnerSharesSnapshot) ? ev.partnerSharesSnapshot.map(row => ({ partnerId: row.partnerId, pct: row.pct })) : []; ls.events.splice(ls.events.indexOf(r.event), 1); ls.events.splice(idx, 0, r.event); }
           return r;
         })();
     if (!res.ok) { ls.events = snapshot; ls.animals = animalSnap; rebuild(state); return res; }
@@ -793,10 +847,18 @@
     const costs = { purchase: 0, feed: 0, health: 0, labour: 0, transport: 0, shelter: 0, utilities: 0, other: 0, transferIn: 0 };
     const revenue = { animals: 0, milk: 0, eggs: 0, manure: 0, otherProducts: 0, transferOut: 0 };
     let missing = 0;
+    const realizedAllocation = new Map();
+    const addAllocation = (amount, shares) => {
+      const rows = Array.isArray(shares) ? shares : [], totalPct = rows.reduce((sum, row) => sum + (Number(row.pct) > 0 ? Number(row.pct) : 0), 0);
+      const ownerPct = Math.max(0, 100 - totalPct);
+      realizedAllocation.set('owner', (realizedAllocation.get('owner') || 0) + amount * ownerPct / 100);
+      rows.forEach(row => { const partnerId = String(row.partnerId || ''); if (partnerId && Number(row.pct) > 0) realizedAllocation.set(partnerId, (realizedAllocation.get(partnerId) || 0) + amount * Number(row.pct) / 100); });
+    };
     evs.forEach(e => {
       const cb = costBucket(e), rb = revenueBucket(e);
       if (cb) { if (e.amount == null) { if (e.type === 'feed' || e.type === 'health') missing++; } else costs[cb] += Number(e.amount) || 0; }
       if (rb && e.amount != null) revenue[rb] += Number(e.amount) || 0;
+      if (e.amount != null && (cb || rb)) addAllocation((cb ? -1 : 1) * (Number(e.amount) || 0), e.partnerSharesSnapshot || []);
     });
     const totalCost = sum(Object.values(costs)), totalRevenue = sum(Object.values(revenue));
     const count = countOn(state, groupId, asOf);
@@ -811,12 +873,22 @@
     const lastKg = lastKgSeries.length ? lastKgSeries[lastKgSeries.length - 1].kg : null;
     const needed = totalCost - totalRevenue;
     const breakEvenPerHead = count > 0 && g.status === 'active' ? round2(needed / count) : null;
+    const partners = Array.isArray(state.partners) ? state.partners : [];
+    const rowsFromMap = map => ({ owner: round2(map.get('owner') || 0), partners: [...map.entries()].filter(([id]) => id !== 'owner').map(([partnerId, amount]) => ({ partnerId, name: partners.find(partner => String(partner.id) === String(partnerId))?.name || 'Partner', amount: round2(amount) })) });
+    const realized = rowsFromMap(realizedAllocation), stockAllocation = new Map();
+    const stockShares = Array.isArray(g.partnerShares) ? g.partnerShares : [], stockPartnerPct = stockShares.reduce((sum, row) => sum + (Number(row.pct) > 0 ? Number(row.pct) : 0), 0);
+    stockAllocation.set('owner', stockValue * Math.max(0, 100 - stockPartnerPct) / 100);
+    stockShares.forEach(row => { if (row.partnerId && Number(row.pct) > 0) stockAllocation.set(String(row.partnerId), stockValue * Number(row.pct) / 100); });
+    const stockSplit = rowsFromMap(stockAllocation), resultSplitMap = new Map(realizedAllocation);
+    if (stockKnown) { resultSplitMap.set('owner', (resultSplitMap.get('owner') || 0) + stockAllocation.get('owner')); stockAllocation.forEach((amount, id) => { if (id !== 'owner') resultSplitMap.set(id, (resultSplitMap.get(id) || 0) + amount); }); }
+    const resultSplit = basis === null ? null : rowsFromMap(resultSplitMap);
     return { costs, revenue, totalCost: round2(totalCost), totalRevenue: round2(totalRevenue), net: round2(net),
       count, stock: { known: stockKnown, perHead: g.stockValuePerHead, date: g.stockValueDate, value: round2(stockValue) },
       netWithStock: stockKnown ? round2(netWithStock) : null, resultBasis: basis === null ? null : round2(basis),
       days, headDays: hd, resultPerHeadMonth: basis !== null && hd > 0 ? round2(basis / (hd / 30.4)) : null,
       breakEvenPerHead, breakEvenPerKg: breakEvenPerHead != null && lastKg ? round2(breakEvenPerHead / lastKg) : null,
-      missingCostRecords: missing };
+      missingCostRecords: missing,
+      allocations: { realized, stock: stockSplit, result: resultSplit, note: 'Money events retain the group ownership percentages recorded when entered. Older events without a saved split remain owner-only; stock estimates use the group shares currently set.' } };
   }
 
   function runningCostBetween(evs, from, to) {

@@ -524,6 +524,26 @@
         if(!['daily_mean_minus_base_zero_if_max_above_ceiling','daily_mean_clamped_to_base_ceiling'].includes(model.method))throw new Error(`Climate thermal model ${profile.id}/${model.id} has an unsupported method.`);
         for(const source of model.source_ids||[])if(!sourceIds.has(source))throw new Error(`Climate thermal model ${profile.id}/${model.id} references unknown source ${source}.`);
       }
+      const windows=profile.sowing_windows||[];ids(windows);
+      const guide=db.field_guides.find(row=>row.scope==='crop'&&row.crop_id===profile.crop_id);
+      const guideStages=new Set((guide?.stages||[]).map(stage=>stage.id));
+      for(const window of windows){
+        for(const field of ['title','transfer_limit'])if(!String(window[field]||'').trim())throw new Error(`Climate sowing window ${profile.id}/${window.id} is missing ${field}.`);
+        const candidates=window.candidate_month_days||[],preferred=window.preferred_month_days||[];
+        if(!candidates.length||new Set(candidates).size!==candidates.length)throw new Error(`Climate sowing window ${profile.id}/${window.id} needs unique candidate dates.`);
+        const validMonthDay=value=>/^\d{2}-\d{2}$/.test(String(value||''))&&(()=>{const [month,day]=value.split('-').map(Number),d=new Date(Date.UTC(2000,month-1,day));return d.getUTCMonth()+1===month&&d.getUTCDate()===day;})();
+        if(candidates.some(value=>!validMonthDay(value))||preferred.some(value=>!candidates.includes(value)))throw new Error(`Climate sowing window ${profile.id}/${window.id} has an invalid or unsupported preferred date.`);
+        for(const source of window.source_ids||[])if(!sourceIds.has(source))throw new Error(`Climate sowing window ${profile.id}/${window.id} references unknown source ${source}.`);
+        const projection=window.projection||{};
+        if(!Number.isInteger(Number(projection.baseline_start_year))||!Number.isInteger(Number(projection.baseline_end_year))||Number(projection.baseline_end_year)<Number(projection.baseline_start_year)||!Number.isInteger(Number(projection.future_years))||Number(projection.future_years)<1)throw new Error(`Climate sowing window ${profile.id}/${window.id} has an invalid projection period.`);
+        for(const source of projection.source_ids||[])if(!sourceIds.has(source))throw new Error(`Climate projection ${profile.id}/${window.id} references unknown source ${source}.`);
+        const hazards=window.hazard_rules||[];ids(hazards);
+        if(!hazards.length)throw new Error(`Climate sowing window ${profile.id}/${window.id} has no sourced hazard rule.`);
+        for(const hazard of hazards){
+          if(!guideStages.has(hazard.stage_id)||hazard.metric!=='tmax_c'||hazard.operator!=='gte'||hazard.event!=='any_day'||!Number.isFinite(Number(hazard.threshold_c))||!String(hazard.label||'').trim()||!String(hazard.interpretation||'').trim())throw new Error(`Climate hazard ${profile.id}/${window.id}/${hazard.id} is incomplete or unsupported.`);
+          for(const source of hazard.source_ids||[])if(!sourceIds.has(source))throw new Error(`Climate hazard ${profile.id}/${window.id}/${hazard.id} references unknown source ${source}.`);
+        }
+      }
     }
     return true;
   }

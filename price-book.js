@@ -225,7 +225,7 @@ const MARKET_INTEL = (() => {
       id=`knowledge_${slug}`;
       const collision=book().custom.find(d=>d.id===id);
       if(collision&&collision.knowledgePriceKey!==key.id) id+=`_${Math.random().toString(36).slice(2,5)}`;
-      def={id,kind,label:key.title||key.id,emoji:kind==='commodity'?'🌾':'🧪',unit:kind==='commodity'?'per local sale unit':'per local purchase unit',category:String(key.id).split('.')[1]||'Other',cropKey:kind==='commodity'?key.crop_id||key.domain_id||null:null,knowledgePriceKey:key.id};
+      def={id,kind,label:key.title||key.id,emoji:kind==='commodity'?'🌾':'🧪',unit:key.price_unit||(kind==='commodity'?'per local sale unit':'per local purchase unit'),category:String(key.id).split('.')[1]||'Other',cropKey:kind==='commodity'?key.crop_id||key.domain_id||null:null,knowledgePriceKey:key.id};
       book().custom.push(def);
       save();
     }

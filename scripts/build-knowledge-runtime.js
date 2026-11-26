@@ -64,6 +64,29 @@ function buildKnowledgeRuntime() {
       if (!['daily_mean_minus_base_zero_if_max_above_ceiling', 'daily_mean_clamped_to_base_ceiling'].includes(model.method)) throw new Error(`Climate thermal model has unsupported method: ${profile.id}/${model.id}`);
       for (const sourceId of model.source_ids || []) if (!sourceIds.has(sourceId)) throw new Error(`Climate thermal model references unknown source: ${profile.id}/${model.id}/${sourceId}`);
     }
+    unique(profile.sowing_windows || [], 'id', `${profile.id} sowing window`);
+    const guide = fieldGuides.find(row => row.scope === 'crop' && row.crop_id === profile.crop_id);
+    const stageIds = new Set((guide?.stages || []).map(stage => stage.id));
+    for (const window of profile.sowing_windows || []) {
+      for (const field of ['title', 'transfer_limit']) if (!String(window[field] || '').trim()) throw new Error(`Climate sowing window is missing ${field}: ${profile.id}/${window.id}`);
+      const validMonthDay = value => {
+        if (!/^\d{2}-\d{2}$/.test(String(value || ''))) return false;
+        const [month, day] = value.split('-').map(Number), date = new Date(Date.UTC(2000, month - 1, day));
+        return date.getUTCMonth() + 1 === month && date.getUTCDate() === day;
+      };
+      const candidates = window.candidate_month_days || [], preferred = window.preferred_month_days || [];
+      if (!candidates.length || new Set(candidates).size !== candidates.length || candidates.some(value => !validMonthDay(value)) || preferred.some(value => !candidates.includes(value))) throw new Error(`Climate sowing window has invalid candidate dates: ${profile.id}/${window.id}`);
+      for (const sourceId of window.source_ids || []) if (!sourceIds.has(sourceId)) throw new Error(`Climate sowing window references unknown source: ${profile.id}/${window.id}/${sourceId}`);
+      const projection = window.projection || {};
+      if (!Number.isInteger(Number(projection.baseline_start_year)) || !Number.isInteger(Number(projection.baseline_end_year)) || Number(projection.baseline_end_year) < Number(projection.baseline_start_year) || !Number.isInteger(Number(projection.future_years)) || Number(projection.future_years) < 1) throw new Error(`Climate sowing window has invalid projection years: ${profile.id}/${window.id}`);
+      for (const sourceId of projection.source_ids || []) if (!sourceIds.has(sourceId)) throw new Error(`Climate projection references unknown source: ${profile.id}/${window.id}/${sourceId}`);
+      unique(window.hazard_rules || [], 'id', `${profile.id}/${window.id} climate hazard`);
+      if (!(window.hazard_rules || []).length) throw new Error(`Climate sowing window has no hazard rule: ${profile.id}/${window.id}`);
+      for (const hazard of window.hazard_rules || []) {
+        if (!stageIds.has(hazard.stage_id) || hazard.metric !== 'tmax_c' || hazard.operator !== 'gte' || hazard.event !== 'any_day' || !Number.isFinite(Number(hazard.threshold_c)) || !String(hazard.label || '').trim() || !String(hazard.interpretation || '').trim()) throw new Error(`Climate hazard rule is incomplete or unsupported: ${profile.id}/${window.id}/${hazard.id}`);
+        for (const sourceId of hazard.source_ids || []) if (!sourceIds.has(sourceId)) throw new Error(`Climate hazard references unknown source: ${profile.id}/${window.id}/${hazard.id}/${sourceId}`);
+      }
+    }
   }
   for (const guide of fieldGuides) {
     const id = guide.id;

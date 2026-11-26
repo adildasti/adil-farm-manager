@@ -46,6 +46,11 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     check('group card on the list shows the name and 10 head', /Eid calves/.test(text()) && /10\s*head/.test(text()), text().slice(0, 300));
     ev(`window._wxCache={current:{temperature_2m:30,relative_humidity_2m:80,wind_speed_10m:5},daily:{time:['${iso(0)}','${iso(-1)}','${iso(-2)}'],temperature_2m_max:[41,39,37],temperature_2m_min:[2,4,5],precipitation_sum:[4,5,3],precipitation_probability_max:[70,60,50],wind_speed_10m_max:[10,12,9],weather_code:[61,3,2]}}`);
     ev(`LIVESTOCK_UI.openGroup('${gid}')`);
+    check('calf overview exposes the liveweight finance planner', /Buy, feed budget and sell-or-keep planner/.test(text()) && /Market Prices/.test(text()));
+    ev(`S.partners=[{id:'partner-one',name:'Partner One',share:50}]`); ev(`LIVESTOCK_UI.openGroupEdit('${gid}')`);
+    check('group edit offers optional partner ownership shares', !!d.getElementById('ls-ge-share-partner-one') && /earlier entries keep the split/i.test(d.getElementById('generic-modal-body').textContent));
+    setv('ls-ge-share-partner-one', '25'); ev(`LIVESTOCK_UI.saveGroupEdit('${gid}')`);
+    check('group ownership is stored by stable partner ID and does not rewrite old arrival split', ev(`S.livestock.groups[0].partnerShares[0].partnerId`) === 'partner-one' && ev(`S.livestock.events.find(e=>e.type==='arrival').partnerSharesSnapshot.length`) === 0);
     check('overview shows adaptation phase chip only while within 21 days', !/Arrival adaptation/.test(text()));
     check('overview warns that feed or health costs are missing only when they are', !/no cost/.test(text()));
     check('livestock weather checks use forecast and point to low-cost first steps', /Weather checks/.test(text()) && /clean water/.test(text()) && /Manual on Cow Comfort/.test(text()), text().slice(Math.max(0, text().indexOf('Weather checks') - 80), text().indexOf('Care reminders')));
@@ -67,6 +72,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     const add = (type, fields, date) => { ev(`LIVESTOCK_UI.openEvent('${gid}','${type}')`); setv('ls-date', date); Object.keys(fields).forEach(k => setv('ls-f-' + k, fields[k])); ev(`LIVESTOCK_UI.saveEvent('${gid}','${type}',null,false)`); };
     add('feed', { feedItem: 'Concentrate / wanda', qtyKg: '300', amount: '36000' }, iso(50));
     check('feed saved and modal closed', ev(`S.livestock.events.filter(e=>e.type==='feed').length`) === 1 && !modalOpen());
+    check('new money entries snapshot the group ownership split', ev(`S.livestock.events.find(e=>e.type==='feed').partnerSharesSnapshot[0].pct`) === 25);
     add('health', { kind: 'Vaccination', what: 'FMD vaccine', headCount: '10', amount: '3000' }, iso(45));
     add('weigh', { sampleN: '5', avgKg: '165', method: 'Weight tape' }, iso(30));
     add('weigh', { sampleN: '5', avgKg: '180' }, iso(10));
@@ -79,6 +85,12 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     check('result is withheld until stock is valued', /not valued yet/.test(text()));
     ev(`LIVESTOCK_UI.openGroupEdit('${gid}')`); setv('ls-ge-tdate', iso(-90)); setv('ls-ge-tw', '210'); ev(`LIVESTOCK_UI.saveGroupEdit('${gid}')`);
     check('calf sale planning calculates a weight pace and points to Market Prices', /Local sale quote/.test(text()) && /Required average gain: 0\.333 kg\/head\/day/.test(text()) && /Open this quote in Market Prices/.test(text()), text().slice(-1300));
+    ev(`LIVESTOCK_UI.openFinancePlan('${gid}')`);
+    check('finance planner modal captures purchase, target, and itemized feed assumptions', !!d.getElementById('ls-fp-heads') && !!d.getElementById('ls-fp-purchase') && !!d.getElementById('ls-fp-qty-4'));
+    setv('ls-fp-heads', '9'); setv('ls-fp-entry', '180'); setv('ls-fp-target', '210'); setv('ls-fp-date', iso(-120)); setv('ls-fp-adg', '0.5');
+    setv('ls-fp-purchase', '100000'); setv('ls-fp-saleprice', '600'); setv('ls-fp-futureprice', '600'); setv('ls-fp-hold', '30'); setv('ls-fp-loss', '0'); setv('ls-fp-other', '0'); setv('ls-fp-selling', '0');
+    setv('ls-fp-qty-0', '5'); setv('ls-fp-feedprice-0', '20'); ev(`LIVESTOCK_UI.saveFinancePlan('${gid}')`);
+    check('saved plan shows reverse buy date, priced feed budget, and sell-or-keep comparison', ev(`S.livestock.groups[0].financialPlan.feedItems[0].priceOverridePerKg`) === 20 && /Reverse plan/.test(text()) && /Feed budget/.test(text()) && /Sell now net scenario/.test(text()), text().slice(-1800));
 
     // invalid entries are blocked inside the form
     ev(`LIVESTOCK_UI.openEvent('${gid}','sale')`); setv('ls-date', iso(1)); setv('ls-f-count', '12'); setv('ls-f-amount', '100');

@@ -7,6 +7,7 @@
   root.LIVESTOCK_INTELLIGENCE = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
+  const C = typeof LIVESTOCK_CORE !== 'undefined' ? LIVESTOCK_CORE : globalThis.LIVESTOCK_CORE;
   const CLASS_DOMAIN = { goat: 'goat-farming', sheep: 'sheep-farming', calf: 'calf-fattening', dairy: 'dairy-farming', poultry: 'desi-poultry' };
   const DAY_MS = 86400000;
 
@@ -133,5 +134,90 @@
       quotePerKg: perKg,
     };
   }
-  return { buildTasks, newTasks, weatherRisks, weightTargetPlan, CLASS_DOMAIN };
+  function marketPerKg(quote) {
+    return !!quote && quote.status === 'current' && Number.isFinite(Number(quote.price)) && Number(quote.price) > 0 && /kg/i.test(String(quote.unit || '')) && !/head|animal/i.test(String(quote.unit || ''));
+  }
+  function marketPerHead(quote) {
+    return !!quote && quote.status === 'current' && Number.isFinite(Number(quote.price)) && Number(quote.price) > 0 && /head|animal/i.test(String(quote.unit || '')) && !/kg/i.test(String(quote.unit || ''));
+  }
+  function feedCostPerHeadDay(feedItems, quotes) {
+    const items = Array.isArray(feedItems) ? feedItems : [], priceBook = quotes || {}, active = items.filter(item => Number(item?.kgPerHeadDay) > 0);
+    if (!active.length) return { ok: false, reason: 'enter_feed_quantities', dailyCost: null, missingPrices: [] };
+    const missingPrices = [], priced = [];
+    active.forEach(item => {
+      const qty = Number(item.kgPerHeadDay), override = item.priceOverridePerKg == null || item.priceOverridePerKg === '' ? null : Number(item.priceOverridePerKg), quote = priceBook[item.priceKeyId];
+      const price = Number.isFinite(override) && override >= 0 ? override : marketPerKg(quote) ? Number(quote.price) : null;
+      if (price == null) missingPrices.push(item.priceKeyId);
+      else priced.push({ priceKeyId: item.priceKeyId, kgPerHeadDay: qty, pricePerKg: price, source: override != null ? 'plan_override' : 'market_price' });
+    });
+    if (missingPrices.length) return { ok: false, reason: 'missing_feed_prices', dailyCost: null, missingPrices, priced };
+    return { ok: true, dailyCost: priced.reduce((sum, row) => sum + row.kgPerHeadDay * row.pricePerKg, 0), priced, missingPrices: [] };
+  }
+  function buildBuyBudgetPlan(input) {
+    const p = input || {}, heads = Number(p.heads), entryWeightKg = Number(p.entryWeightKg), targetWeightKg = Number(p.targetWeightKg);
+    const adgRaw = p.expectedAdg == null || p.expectedAdg === '' ? p.observedAdg : p.expectedAdg, adg = Number(adgRaw);
+    const asOf = p.asOf || C.todayISO(), targetDate = String(p.targetDate || ''), errors = [];
+    if (!Number.isInteger(heads) || heads <= 0) errors.push('Set a whole planned head count above zero.');
+    if (!Number.isFinite(entryWeightKg) || entryWeightKg <= 0) errors.push('Enter the entry weight per head.');
+    if (!Number.isFinite(targetWeightKg) || targetWeightKg <= 0 || targetWeightKg < entryWeightKg) errors.push('Target weight must be at least the entry weight.');
+    if (!Number.isFinite(adg) || adg <= 0) errors.push('Enter a positive observed or planned daily gain.');
+    if (!C.isISO(targetDate) || C.diffDays(asOf, targetDate) <= 0) errors.push('Choose a future target sale date.');
+    if (errors.length) return { ok: false, errors };
+    const gainKg = targetWeightKg - entryWeightKg, days = gainKg <= 0 ? 0 : Math.ceil(gainKg / adg), buyDate = C.addDays(targetDate, -days);
+    const feed = feedCostPerHeadDay(p.feedItems, p.feedQuotes);
+    const perHeadDayOther = Number(p.otherCostPerHeadDay) || 0;
+    const purchaseOverride = p.purchasePricePerHead == null || p.purchasePricePerHead === '' ? null : Number(p.purchasePricePerHead);
+    const purchaseQuote = p.purchaseQuote || {}, purchasePrice = Number.isFinite(purchaseOverride) && purchaseOverride >= 0 ? purchaseOverride : marketPerHead(purchaseQuote) ? Number(purchaseQuote.price) : null;
+    const purchaseBudget = Number.isFinite(purchasePrice) && purchasePrice >= 0 ? purchasePrice * heads : null;
+    const feedBudget = feed.ok ? feed.dailyCost * heads * days : null;
+    const otherBudget = perHeadDayOther * heads * days;
+    const lossPct = Math.max(0, Math.min(100, Number(p.expectedLossPct) || 0)), saleOverride = p.salePriceOverridePerKg == null || p.salePriceOverridePerKg === '' ? null : Number(p.salePriceOverridePerKg);
+    const quote = p.saleQuote || {}, salePrice = Number.isFinite(saleOverride) && saleOverride > 0 ? saleOverride : marketPerKg(quote) ? Number(quote.price) : null;
+    const survivingHeads = heads * (1 - lossPct / 100), sellingCost = Math.max(0, Number(p.sellingCostPerHead) || 0);
+    const grossAtTarget = salePrice == null ? null : survivingHeads * targetWeightKg * salePrice;
+    const totalBudget = purchaseBudget != null && feedBudget != null ? purchaseBudget + feedBudget + otherBudget : null;
+    const saleFees = survivingHeads * sellingCost;
+    const netScenario = totalBudget != null && grossAtTarget != null ? grossAtTarget - saleFees - totalBudget : null;
+    const missing = [];
+    if (purchaseBudget == null) missing.push('current Market Prices purchase quote or plan-only purchase price override per head');
+    if (!feed.ok) missing.push(feed.reason === 'enter_feed_quantities' ? 'feed quantities' : `current Market Prices or plan-only feed prices for ${feed.missingPrices.join(', ')}`);
+    if (salePrice == null) missing.push('current liveweight quote or plan-only sale price');
+    return { ok: true, heads, entryWeightKg, targetWeightKg, gainKg, adg, days, targetDate, buyDate,
+      feedDailyCostPerHead: feed.ok ? feed.dailyCost : null, feedBudget, purchasePricePerHead: purchasePrice,
+      purchasePriceSource: purchaseOverride != null ? 'plan_override' : purchasePrice != null ? 'market_price_quote' : null, purchaseBudget, otherBudget, totalBudget,
+      grossAtTarget, netScenario, breakEvenPricePerKg: totalBudget != null && survivingHeads > 0 && targetWeightKg > 0 ? (totalBudget + saleFees) / (survivingHeads * targetWeightKg) : null,
+      salePricePerKg: salePrice, salePriceSource: saleOverride != null ? 'plan_override' : salePrice != null ? 'market_price_quote' : null,
+      projectedSurvivingHeads: survivingHeads, expectedLossPct: lossPct, missing, feed,
+      assumptions: ['All planned head-days are costed for the full duration even if expected losses occur.', 'Future sale uses the entered future target date and the stated price assumption.', 'No ration is prescribed; enter the actual planned kg as-fed per head per day and verify nutrition locally.'] };
+  }
+  function sellVsKeep(input) {
+    const p = input || {}, errors = [], heads = Number(p.heads), currentWeightKg = Number(p.currentWeightKg), days = Number(p.days);
+    const adg = Number(p.expectedAdg == null || p.expectedAdg === '' ? p.observedAdg : p.expectedAdg);
+    if (!Number.isInteger(heads) || heads <= 0) errors.push('Record the current head count.');
+    if (!Number.isFinite(currentWeightKg) || currentWeightKg <= 0) errors.push('Record a recent current weight.');
+    if (!Number.isInteger(days) || days <= 0) errors.push('Choose positive whole days to keep.');
+    if (!Number.isFinite(adg) || adg <= 0) errors.push('Enter observed or planned daily gain.');
+    if (errors.length) return { ok: false, errors };
+    const quote = p.saleQuote || {}, currentOverride = p.salePriceOverridePerKg == null || p.salePriceOverridePerKg === '' ? null : Number(p.salePriceOverridePerKg);
+    const futureOverride = p.futureSalePriceOverridePerKg == null || p.futureSalePriceOverridePerKg === '' ? null : Number(p.futureSalePriceOverridePerKg);
+    const currentPrice = Number.isFinite(currentOverride) && currentOverride > 0 ? currentOverride : marketPerKg(quote) ? Number(quote.price) : null;
+    const futurePrice = Number.isFinite(futureOverride) && futureOverride > 0 ? futureOverride : currentPrice;
+    const feed = feedCostPerHeadDay(p.feedItems, p.feedQuotes), other = Number(p.otherCostPerHeadDay) || 0;
+    const lossPct = Math.max(0, Math.min(100, Number(p.expectedLossPct) || 0)), saleCost = Math.max(0, Number(p.sellingCostPerHead) || 0);
+    const missing = [];
+    if (currentPrice == null) missing.push('fresh per-kg Market Price quote or plan-only current sale price');
+    if (futurePrice == null) missing.push('future sale price');
+    if (!feed.ok) missing.push(feed.reason === 'enter_feed_quantities' ? 'feed quantities' : `current Market Prices or plan-only feed prices for ${feed.missingPrices.join(', ')}`);
+    if (missing.length) return { ok: false, errors: missing, heads, currentWeightKg, days, adg, feed };
+    const currentGross = heads * currentWeightKg * currentPrice, sellNowNet = currentGross - heads * saleCost;
+    const futureWeightKg = currentWeightKg + adg * days, survivors = heads * (1 - lossPct / 100);
+    const futureGross = survivors * futureWeightKg * futurePrice, holdingCost = heads * (feed.dailyCost + other) * days;
+    const keepNet = futureGross - survivors * saleCost - holdingCost, incremental = keepNet - sellNowNet;
+    return { ok: true, heads, currentWeightKg, futureWeightKg, expectedAdg: adg, days, expectedLossPct: lossPct,
+      currentPricePerKg: currentPrice, futurePricePerKg: futurePrice, futurePriceAssumesCurrent: futureOverride == null,
+      currentGross, sellNowNet, futureGross, holdingCost, keepNet, incremental,
+      scenario: incremental > 0 ? 'keep_scenario_higher' : incremental < 0 ? 'sell_scenario_higher' : 'approximately_even',
+      assumptions: ['Purchase cost already spent is excluded as a sunk cost.', 'All current head-days are charged feed and other running costs for the full holding period.', 'Current price is assumed to hold in the future unless a plan-only future price is entered.', 'Expected deaths are not a forecast; the loss percentage is a user scenario.', 'Financing cost, price volatility, health changes, and changing grade or deductions are not included.'] };
+  }
+  return { buildTasks, newTasks, weatherRisks, weightTargetPlan, feedCostPerHeadDay, buildBuyBudgetPlan, sellVsKeep, CLASS_DOMAIN };
 });

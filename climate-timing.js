@@ -4,8 +4,10 @@
   'use strict';
 
   const CACHE_KEY = 'villicus_climate_archive_v1';
+  const WINDOW_CACHE_KEY = 'villicus_climate_window_v1';
+  const CLIMATE_MODELS = ['CMCC_CM2_VHR4', 'FGOALS_f3_H', 'HiRAM_SIT_HR', 'MRI_AGCM3_2_S', 'EC_Earth3P_HR', 'MPI_ESM1_2_XR', 'NICAM16_8S'];
   const CACHE_MAX_AGE_DAYS = 30;
-  const state = { cropId: '', cycleId: '', sowDate: '', years: 10, gddResult: null, scenarios: [] };
+  const state = { cropId: '', cycleId: '', sowDate: '', years: 10, gddResult: null, windowResult: null, scenarios: [] };
 
   function todayDate() {
     try { if (typeof global.todayStr === 'function') { const value = global.todayStr(); if (validDate(value)) return value; } } catch (_) {}
@@ -125,6 +127,48 @@
     const normalized = normalizeArchive(payload);
     return writeCache(opt.latitude, opt.longitude, years, normalized, opt.storage, opt.now);
   }
+  function projectionUrl(latitude, longitude, startYear, endYear) {
+    if (!validCoordinates(latitude, longitude)) throw new Error('Set valid farm coordinates in Settings before requesting climate projections.');
+    const first = Number(startYear), last = Number(endYear);
+    if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1950 || last > 2050 || last < first) throw new Error('Climate projection years must fall within the documented 1950–2050 period.');
+    const query = new URLSearchParams({
+      latitude: String(Number(latitude)), longitude: String(Number(longitude)),
+      start_date: `${first}-01-01`, end_date: `${last}-12-31`,
+      models: CLIMATE_MODELS.join(','), daily: 'temperature_2m_max', timezone: 'auto', temperature_unit: 'celsius'
+    });
+    return `https://climate-api.open-meteo.com/v1/climate?${query.toString()}`;
+  }
+  function normalizeProjection(payload) {
+    const daily = payload && payload.daily;
+    if (!daily || !Array.isArray(daily.time) || !daily.time.length || daily.time.length > 22000) throw new Error('Climate projection response has no supported daily date range.');
+    let previous = '';
+    daily.time.forEach(date => { if (!validDate(date) || (previous && date <= previous)) throw new Error('Climate projection dates are invalid, repeated, or out of order.'); previous = date; });
+    const models = CLIMATE_MODELS.map(id => {
+      const key = `temperature_2m_max_${id}`, values = daily[key];
+      if (!Array.isArray(values) || values.length !== daily.time.length) return null;
+      const rows = daily.time.map((date, index) => {
+        const raw = values[index], tmax = raw == null ? null : Number(raw);
+        if (tmax !== null && !Number.isFinite(tmax)) throw new Error(`Climate projection contains an invalid ${key} value for ${date}.`);
+        return { date, tmax };
+      });
+      return rows.filter(row => Number.isFinite(row.tmax)).length >= daily.time.length * 0.7 ? { id, rows } : null;
+    }).filter(Boolean);
+    if (models.length < 4) throw new Error(`Only ${models.length} climate models returned enough daily data; at least four are required to show multi-model spread.`);
+    return { models, startDate: daily.time[0], endDate: daily.time[daily.time.length - 1], modelCount: models.length,
+      latitude: Number.isFinite(Number(payload.latitude)) ? Number(payload.latitude) : null,
+      longitude: Number.isFinite(Number(payload.longitude)) ? Number(payload.longitude) : null,
+      timezone: String(payload.timezone || 'not reported'), provider: 'Open-Meteo CMIP6' };
+  }
+  async function fetchProjection(options) {
+    const opt = options || {}, fetchImpl = opt.fetchImpl || global.fetch;
+    if (typeof fetchImpl !== 'function') throw new Error('This device does not have a network request function.');
+    const url = projectionUrl(opt.latitude, opt.longitude, opt.startYear || 1991, opt.endYear || 2036);
+    const response = await fetchImpl(url, { cache: 'no-store', credentials: 'omit' });
+    if (!response || !response.ok) throw new Error(`Climate projection service returned ${response && response.status || 'no response'}.`);
+    const payload = await response.json();
+    if (payload && payload.error) throw new Error(String(payload.reason || 'Climate projection service rejected the request.'));
+    return normalizeProjection(payload);
+  }
   function makeDateForYear(year, monthDay) {
     const month = Number(String(monthDay).slice(0, 2)), day = Number(String(monthDay).slice(3, 5));
     const date = new Date(Date.UTC(Number(year), month - 1, day));
@@ -192,6 +236,98 @@
       });
     });
   }
+  function monthDayValid(value) { return /^\d{2}-\d{2}$/.test(String(value || '')) && !!makeDateForYear(2000, value); }
+  function hazardFrequency(rows, monthDay, band, rule, firstYear, lastYear) {
+    if (!Array.isArray(rows) || !rows.length || !monthDayValid(monthDay) || !band || !rule || rule.metric !== 'tmax_c' || rule.operator !== 'gte' || rule.event !== 'any_day') return null;
+    const threshold = Number(rule.threshold_c);
+    if (!Number.isFinite(threshold)) return null;
+    const byDate = new Map(rows.map(row => [row.date, row]));
+    const lastDate = rows[rows.length - 1].date, firstDate = rows[0].date, maxDay = Number(band.endDay);
+    if (!Number.isInteger(maxDay) || maxDay < 0) return null;
+    let seasons = 0, eventSeasons = 0, eventDays = 0;
+    for (let year = Number(firstYear); year <= Number(lastYear); year++) {
+      const anchor = makeDateForYear(year, monthDay);
+      if (!anchor || anchor < firstDate || addDays(anchor, maxDay) > lastDate) continue;
+      const start = addDays(anchor, Number(band.startDay)), end = addDays(anchor, Number(band.endDay));
+      let valid = 0, exposed = 0;
+      for (let date = start; date <= end; date = addDays(date, 1)) {
+        const row = byDate.get(date);
+        if (row && Number.isFinite(row.tmax)) { valid++; if (row.tmax >= threshold) exposed++; }
+      }
+      const expected = Math.max(1, Number(band.endDay) - Number(band.startDay) + 1);
+      if (valid < expected * 0.8) continue;
+      seasons++;
+      if (exposed > 0) eventSeasons++;
+      eventDays += exposed;
+    }
+    return seasons ? { seasons, eventSeasons, frequency: eventSeasons / seasons, meanExposedDays: eventDays / seasons } : null;
+  }
+  function buildSowingWindowAssessment(archive, projection, guide, sowingWindow, options) {
+    if (!sowingWindow || !Array.isArray(sowingWindow.candidate_month_days) || !sowingWindow.candidate_month_days.length) throw new Error('This regional climate profile has no candidate sowing dates.');
+    const opt = options || {}, years = Number(opt.currentYear || new Date().getFullYear()), horizon = Number(sowingWindow.projection?.future_years || 10);
+    const futureStart = Number(opt.futureStartYear || years), futureEnd = Math.min(2050, futureStart + horizon - 1);
+    const baselineStart = Number(sowingWindow.projection?.baseline_start_year || 1991), baselineEnd = Number(sowingWindow.projection?.baseline_end_year || 2020);
+    const bands = stageBands(guide), results = [];
+    for (const monthDay of sowingWindow.candidate_month_days) {
+      if (!monthDayValid(monthDay)) continue;
+      const hazards = (sowingWindow.hazard_rules || []).map(rule => {
+        const band = bands.find(row => row.id === rule.stage_id);
+        if (!band) return { ruleId: rule.id, label: rule.label, missingStage: true, historical: null, projection: null };
+        const historical = hazardFrequency(archive?.rows, monthDay, band, rule,
+          Number(archive?.startDate?.slice(0, 4) || 0), Number(archive?.endDate?.slice(0, 4) || 0));
+        const modelRows = (projection?.models || []).map(model => ({
+          id: model.id,
+          baseline: hazardFrequency(model.rows, monthDay, band, rule, baselineStart, baselineEnd),
+          future: hazardFrequency(model.rows, monthDay, band, rule, futureStart, futureEnd)
+        })).filter(row => row.baseline && row.future);
+        const deltas = modelRows.map(row => row.future.frequency - row.baseline.frequency);
+        const projectionSummary = modelRows.length >= 4 ? {
+          models: modelRows.length, baselineFrequency: median(modelRows.map(row => row.baseline.frequency)),
+          futureFrequency: median(modelRows.map(row => row.future.frequency)), medianChange: median(deltas),
+          modelsIncreasing: deltas.filter(value => value > 0.000001).length,
+          modelChanges: modelRows.map(row => ({ id: row.id, baseline: row.baseline.frequency, future: row.future.frequency, change: row.future.frequency - row.baseline.frequency }))
+        } : null;
+        return { ruleId: rule.id, label: rule.label, thresholdC: Number(rule.threshold_c), interpretation: rule.interpretation || '', historical, projection: projectionSummary };
+      });
+      const available = hazards.filter(row => row.historical && !row.missingStage);
+      const supported = (sowingWindow.preferred_month_days || []).includes(monthDay);
+      const projected = hazards.filter(row => row.projection && !row.missingStage);
+      results.push({ monthDay, supported, hazards,
+        historicalScore: available.length === hazards.length && available.length ? available.reduce((sum, row) => sum + row.historical.frequency, 0) / available.length : null,
+        futureScore: projected.length === hazards.length && projected.length ? projected.reduce((sum, row) => sum + row.projection.futureFrequency, 0) / projected.length : null,
+        historicalSeasonCount: available.length ? Math.min(...available.map(row => row.historical.seasons)) : 0,
+        rank: null, historicalRank: null });
+    }
+    const rank = (field, rankField) => {
+      const rankable = results.filter(row => row.supported && Number.isFinite(row[field])).sort((a, b) => a[field] - b[field] || a.monthDay.localeCompare(b.monthDay));
+      let previousScore = null, currentRank = 0;
+      rankable.forEach((row, index) => { if (previousScore === null || Math.abs(row[field] - previousScore) > 0.000001) currentRank = index + 1; row[rankField] = currentRank; previousScore = row[field]; });
+    };
+    rank('historicalScore', 'historicalRank');
+    rank('futureScore', 'rank');
+    const hasFutureRank = results.some(row => row.supported && Number.isFinite(row.futureScore));
+    if (!hasFutureRank) results.forEach(row => { row.rank = row.historicalRank; });
+    return {
+      profileWindowId: sowingWindow.id, calculatedAt: (opt.now || new Date()).toISOString(),
+      historicalModel: archive?.model || 'ERA5-Land reanalysis', historicalStart: archive?.startDate || null, historicalEnd: archive?.endDate || null,
+      baselineYears: [baselineStart, baselineEnd], futureYears: [futureStart, futureEnd], modelCount: projection?.modelCount || 0,
+      candidates: results, preferredMonthDays: sowingWindow.preferred_month_days || [], rankBasis: hasFutureRank ? 'cmip6_near_future' : 'historical_archive',
+      sourceIds: sowingWindow.source_ids || [], transferLimit: sowingWindow.transfer_limit || ''
+    };
+  }
+  function windowCacheKey(latitude, longitude, profile, guide, years, currentYear) {
+    const config = JSON.stringify({ windows: profile?.sowing_windows || [], stages: stageBands(guide), years, currentYear });
+    let hash = 2166136261;
+    for (let i = 0; i < config.length; i++) { hash ^= config.charCodeAt(i); hash = Math.imul(hash, 16777619); }
+    return `${WINDOW_CACHE_KEY}:${roundedCoordinate(latitude)}:${roundedCoordinate(longitude)}:${profile?.id || 'none'}:${(hash >>> 0).toString(36)}`;
+  }
+  function readWindowCache(latitude, longitude, profile, guide, years, currentYear, storage) {
+    try { const source = storage || global.localStorage; return JSON.parse(source.getItem(windowCacheKey(latitude, longitude, profile, guide, years, currentYear)) || 'null'); } catch (_) { return null; }
+  }
+  function writeWindowCache(latitude, longitude, profile, guide, years, currentYear, result, storage) {
+    try { (storage || global.localStorage).setItem(windowCacheKey(latitude, longitude, profile, guide, years, currentYear), JSON.stringify(result)); return result; }
+    catch (_) { return result; }
+  }
   function calculateGdd(rows, model, startDate, endDate) {
     if (!model || !Number.isFinite(Number(model.base_c)) || !Number.isFinite(Number(model.ceiling_c)) || Number(model.ceiling_c) <= Number(model.base_c)) throw new Error('The selected crop thermal profile is incomplete.');
     if (!validDate(startDate) || !validDate(endDate) || startDate > endDate) throw new Error('Choose a valid thermal-time date range.');
@@ -249,6 +385,44 @@
       return `<div class="sub" style="margin-top:7px"><b>${esc(trial.title)}</b><br>${esc(trial.finding)}<br><b>Trial context:</b> ${esc(trial.context)}<br><b>Transfer limit:</b> ${esc(trial.transfer_limit)}${dates ? `<br><b>Dates tested:</b> ${esc(dates)}` : ''}${sources ? `<br><b>Evidence:</b> ${sources}` : ''}</div>`;
     }).join('')}</div>`;
   }
+  function forecastSowingDay(monthDay) {
+    if (!monthDayValid(monthDay)) return null;
+    const today = todayDate(); let date = makeDateForYear(Number(today.slice(0, 4)), monthDay);
+    if (date < today) date = makeDateForYear(Number(today.slice(0, 4)) + 1, monthDay);
+    const wx = global.FARM_ADVISOR?.weatherSnapshot ? global.FARM_ADVISOR.weatherSnapshot() : null;
+    const row = (wx?.days || []).find(day => day.date === date);
+    return row ? { date, row } : null;
+  }
+  function sowingWindowHtml(profile, guide, archive) {
+    const window = profile && (profile.sowing_windows || [])[0];
+    if (!window) return '';
+    const coords = selectedCoordinates(), currentYear = Number(todayDate().slice(0, 4));
+    const expectedCacheKey = windowCacheKey(coords.latitude, coords.longitude, profile, guide, state.years, currentYear);
+    const saved = state.windowResult?.cacheKey === expectedCacheKey ? state.windowResult : readWindowCache(coords.latitude, coords.longitude, profile, guide, state.years, currentYear);
+    const result = saved && saved.profileId === profile.id ? saved.result || saved : null;
+    const sources = (window.source_ids || []).map(id => {
+      const source = global.FARM_KB?.sourceFor ? global.FARM_KB.sourceFor(id) : null;
+      return source?.url ? `<a href="${esc(source.url)}" target="_blank" rel="noopener">${esc(source.title || id)}</a>` : esc(source?.title || id);
+    }).join(' · ');
+    const hazardLabel = (window.hazard_rules || []).map(rule => rule.label).join('; ');
+    let rows = '';
+    if (result?.candidates?.length) rows = `<div style="overflow-x:auto"><table class="hf-table" style="width:100%;font-size:11px;margin-top:8px"><thead><tr><th>Sowing date tested</th><th>Local trial window</th><th>Historical hazard frequency</th><th>Near-future CMIP6 shift</th><th>Next sowing date forecast</th></tr></thead><tbody>${result.candidates.map(candidate => {
+      const forecast = forecastSowingDay(candidate.monthDay), heat = candidate.hazards?.[0], hist = heat?.historical;
+      const histText = hist ? `${hist.eventSeasons}/${hist.seasons} seasons (${Math.round(hist.frequency * 100)}%)` : 'Insufficient matching archive years';
+      const projection = heat?.projection;
+      const shiftText = projection
+        ? `${Math.round(projection.baselineFrequency * 100)}% baseline → ${Math.round(projection.futureFrequency * 100)}% near-future; ${projection.modelsIncreasing}/${projection.models} models rise`
+        : 'Model comparison unavailable';
+      const forecastText = forecast ? `${forecast.date}: max ${Number.isFinite(Number(forecast.row.tmax)) ? `${Number(forecast.row.tmax).toFixed(1)}°C` : '—'} · rain ${Number.isFinite(Number(forecast.row.rain)) ? `${Number(forecast.row.rain).toFixed(1)} mm` : '—'}` : 'Outside the loaded 7-day forecast';
+      const preference = candidate.rank === 1 ? (result.rankBasis === 'cmip6_near_future' ? ' · lowest modeled near-future exposure among local trial dates' : ' · lowest historical exposure among local trial dates') : candidate.rank ? ` · ${result.rankBasis === 'cmip6_near_future' ? 'near-future model' : 'historical'} screen rank ${candidate.rank}` : '';
+      const futureRisk = Number.isFinite(candidate.futureScore) ? `${Math.round(candidate.futureScore * 100)}% mean modeled hazard frequency` : '—';
+      return `<tr><td><b>${esc(candidate.monthDay)}</b>${preference ? `<div class="sub">${esc(preference)}</div>` : ''}</td><td>${candidate.supported ? 'Preferred dates tested in the local trial' : 'Later tested date'}</td><td>${esc(histText)}</td><td>${esc(shiftText)}<div class="sub">${esc(futureRisk)}</div></td><td>${esc(forecastText)}</td></tr>`;
+    }).join('')}</tbody></table></div>`;
+    const status = result ? `<div class="sub" style="margin-top:7px">ERA5-Land seasons: ${esc(result.historicalStart || '—')} to ${esc(result.historicalEnd || '—')}. CMIP6 model baseline: ${result.baselineYears?.join('–') || '—'}; near-future model years: ${result.futureYears?.join('–') || '—'} (${result.modelCount || 0} models).</div>` : `<div class="sub" style="margin-top:7px">Build this assessment only when online. It uses the saved farm coordinates for the request, then stores a compact summary for offline viewing; raw climate model daily data is not retained.</div>`;
+    const screenWinner = result?.candidates?.filter(candidate => candidate.supported && candidate.rank === 1) || [];
+    const screenMessage = screenWinner.length ? `<div class="hf-card" style="margin-top:8px"><b>Climate-screen preference among locally tested dates</b><div class="sub">${screenWinner.map(candidate => `${esc(candidate.monthDay)} (${Number.isFinite(candidate.futureScore) ? `${Math.round(candidate.futureScore * 100)}% mean modeled near-future hazard frequency` : `${Math.round((candidate.historicalScore || 0) * 100)}% historical hazard frequency`})`).join(' · ')} ranked lowest by ${result.rankBasis === 'cmip6_near_future' ? 'median hazard frequency across the available CMIP6 models for the near-future period' : 'the multi-year ERA5-Land historical archive'}. This is a screen across dates in the local trial, not a guaranteed optimum or a season-specific forecast.</div></div>` : '';
+    return `<div class="hf-sect">Evidence-bounded sowing-window assessment</div><div class="hf-card"><b>${esc(window.title || 'Regional sowing-window comparison')}</b><div class="sub" style="margin-top:5px">The marked dates are the exact sow dates tested in the linked local trial. Historical hazard frequency is the share of complete ERA5-Land seasons with the source-defined stage exposure. The 7-model CMIP6 comparison shows a climate-shift direction across model years; those model years are not a weather forecast or formal event probabilities.${hazardLabel ? `<br><b>Screened marker:</b> ${esc(hazardLabel)}` : ''}</div>${screenMessage}${rows}${status}<div class="sub" style="margin-top:7px"><b>Interpretation limit:</b> ${esc(window.transfer_limit || 'Regional field results and climate screening do not guarantee yield or replace local crop advice.')}${sources ? `<br><b>Sources:</b> ${sources}` : ''}</div><button class="btn-p mt8" id="climate-window-analyze" onclick="FARM_CLIMATE_TIMING.analyzeSowingWindow()">${result ? 'Refresh multi-year and climate-shift assessment' : 'Build multi-year sowing-window assessment'}</button></div>`;
+  }
   function gddHtml(profile, archive) {
     const models = profile && profile.thermal_models || [];
     if (!models.length) return `<div class="hf-card"><b>Thermal-time model not available for this crop and region</b><div class="sub">The knowledge base has no region-matched, sourced GDD profile here. Historical temperatures can still be compared with the crop guide, but Villicus will not invent a base temperature, growth threshold, or sowing recommendation.</div></div>`;
@@ -276,6 +450,8 @@
     const bands = stageBands(guide);
     const profiles = profilesFor(crop.id, selectedRegion());
     let html = sowingEvidenceHtml(profiles[0]);
+    const windowProfile = profiles.find(profile => profile.sowing_windows?.length);
+    if (windowProfile) html += sowingWindowHtml(windowProfile, guide, archive);
     if (!archive) return html + `<div class="hf-card"><b>Choose “Load historical weather” to compare this crop's guide bands against past local weather.</b></div>`;
     if (!bands.length) return html + `<div class="hf-card"><b>No staged crop guide is available for ${esc(crop.name)} yet.</b><div class="sub">The archive is ready, but a crop-stage overlay needs dated stages from the knowledge database.</div></div>`;
     const results = getStageHistory(archive, guide, date, state.years);
@@ -303,7 +479,7 @@
       return `<option value="${esc(row.id)}" data-crop="${esc(cropId)}" data-date="${esc(row.start)}" ${String(row.id) === state.cycleId ? 'selected' : ''}>${esc(label)}</option>`;
     }).join('');
     el.innerHTML = `<div style="padding:12px">
-      <div class="hf-card"><b>Climate timing and historical field context</b><div class="sub">Compare a crop's own staged guide with local historical weather. The archive is ERA5-Land reanalysis at roughly 11 km grid resolution; it estimates weather and is not a farm weather station or seasonal forecast. Climate history is loaded only when you tap the button. Your coordinates are sent to Open-Meteo for that request and the returned daily data is cached on this device.</div></div>
+      <div class="hf-card"><b>Climate timing and historical field context</b><div class="sub">Compare a crop's own staged guide with local historical weather. ERA5-Land is gridded reanalysis, not a farm weather station. A short-range forecast is shown separately when its sowing date falls within the loaded seven-day forecast. CMIP6 results compare multi-model climate baselines with near-future climate years; they do not forecast the weather for a particular planting season. Climate data is requested only after you tap an analysis button. Your coordinates are sent to Open-Meteo for that request; historical data and compact assessment summaries are cached on this device.</div></div>
       <div class="hf-card"><div class="hf-split"><label class="sub">Crop<br><select class="fsel" id="climate-crop" onchange="FARM_CLIMATE_TIMING.setCrop(this.value)"><option value="">Choose a crop</option>${cropOptions}</select></label><label class="sub">Active cycle (optional)<br><select class="fsel" id="climate-cycle" onchange="FARM_CLIMATE_TIMING.setCycle(this.value)"><option value="">No active cycle selected</option>${cycleOptions}</select></label><label class="sub">Sowing / cycle anchor date<br><input class="fi" type="date" id="climate-anchor-date" value="${esc(selectedDate)}" onchange="FARM_CLIMATE_TIMING.setSowDate(this.value)"></label><label class="sub">History depth<br><select class="fsel" id="climate-years" onchange="FARM_CLIMATE_TIMING.setYears(this.value)"><option value="10" ${state.years === 10 ? 'selected' : ''}>10 years</option><option value="20" ${state.years === 20 ? 'selected' : ''}>20 years</option><option value="30" ${state.years === 30 ? 'selected' : ''}>30 years</option></select></label></div>
       <div class="sub" style="margin-top:8px">Farm location: ${hasCoords ? `${esc(coords.locationName || 'saved farm coordinates')} · ${Number(coords.latitude).toFixed(3)}, ${Number(coords.longitude).toFixed(3)}` : 'not set'}. ${hasCoords ? `Archive: ${archive ? `${archive.rows.length.toLocaleString()} daily records · ${esc(archive.startDate)} to ${esc(archive.endDate)} · cached ${age} day(s) ago${age > CACHE_MAX_AGE_DAYS ? ' · may be stale' : ''}` : 'not loaded on this device.'}` : 'Add latitude and longitude under Settings → Farm Location to use climate timing.'}</div>
       <div class="hf-split" style="margin-top:8px"><button class="btn-p" onclick="FARM_CLIMATE_TIMING.loadHistory()" ${hasCoords ? '' : 'disabled'}>${archive ? 'Refresh historical weather' : 'Load historical weather'}</button>${archive ? `<button class="btn-s" onclick="FARM_CLIMATE_TIMING.useCache()">Use saved archive offline</button>` : ''}</div>
@@ -311,16 +487,16 @@
       ${stageResultsHtml(archive)}
     </div>`;
   }
-  function setCrop(value) { state.cropId = String(value || ''); state.cycleId = ''; state.gddResult = null; state.scenarios = []; state.sowDate ||= todayDate(); renderPage(); }
+  function setCrop(value) { state.cropId = String(value || ''); state.cycleId = ''; state.gddResult = null; state.windowResult = null; state.scenarios = []; state.sowDate ||= todayDate(); renderPage(); }
   function setCycle(value) {
     const previousCrop = state.cropId;
     state.cycleId = String(value || ''); const cycle = selectedCycle();
     if (cycle) { state.cropId = String(cycle.cropId || global.FARM_KB?.cropId?.(cycle.crop) || ''); state.sowDate = String(cycle.start || state.sowDate); }
     if (previousCrop !== state.cropId) state.scenarios = [];
-    state.gddResult = null; renderPage();
+    state.gddResult = null; state.windowResult = null; renderPage();
   }
   function setSowDate(value) { if (validDate(value)) { state.sowDate = value; state.gddResult = null; renderPage(); } }
-  function setYears(value) { const years = Number(value); if ([10, 20, 30].includes(years)) { state.years = years; state.gddResult = null; renderPage(); } }
+  function setYears(value) { const years = Number(value); if ([10, 20, 30].includes(years)) { state.years = years; state.gddResult = null; state.windowResult = null; renderPage(); } }
   function setGddModel(value) { state.gddModelId = String(value || ''); state.gddResult = null; renderPage(); }
   function saveComparisonDate() {
     if (!selectedCrop() || !validDate(state.sowDate || todayDate())) { setStatus('Choose a crop and valid anchor date before saving a comparison.', true); return; }
@@ -333,6 +509,30 @@
   function setStatus(message, isError) {
     const node = global.document?.getElementById('climate-timing-status');
     if (node) { node.textContent = String(message || ''); node.style.color = isError ? 'var(--rd)' : 'var(--g4)'; }
+  }
+  async function analyzeSowingWindow() {
+    const crop = selectedCrop(), coords = selectedCoordinates(), profile = profilesFor(crop?.id, selectedRegion()).find(row => row.sowing_windows?.length), guide = crop && global.FARM_KB?.fieldGuide ? global.FARM_KB.fieldGuide(crop.id) : null;
+    if (!crop || !profile || !guide) { setStatus('A staged guide and a region-matched, source-backed sowing-window profile are required.', true); return; }
+    if (!validCoordinates(coords.latitude, coords.longitude)) { setStatus('Set valid farm coordinates in Settings first.', true); return; }
+    const button = global.document?.getElementById('climate-window-analyze');
+    if (button) button.disabled = true;
+    try {
+      let archive = cachedForCurrentSettings();
+      if (!archive) {
+        setStatus(`Loading ${state.years}-year ERA5-Land history for the sowing-window comparison…`);
+        archive = await fetchArchive({ latitude: coords.latitude, longitude: coords.longitude, years: state.years });
+      }
+      const currentYear = Number(todayDate().slice(0, 4)), horizon = Number(profile.sowing_windows[0].projection?.future_years || 10);
+      const futureStart = currentYear, futureEnd = Math.min(2048, futureStart + horizon - 1), requestEnd = Math.min(2049, futureEnd + 1);
+      setStatus(`Comparing local history with seven CMIP6 models for ${futureStart}–${futureEnd}. This may take a little while…`);
+      const projection = await fetchProjection({ latitude: coords.latitude, longitude: coords.longitude, startYear: Number(profile.sowing_windows[0].projection?.baseline_start_year || 1991), endYear: requestEnd });
+      const result = buildSowingWindowAssessment(archive, projection, guide, profile.sowing_windows[0], { currentYear, futureStartYear: futureStart });
+      const saved = { profileId: profile.id, cacheKey: windowCacheKey(coords.latitude, coords.longitude, profile, guide, state.years, currentYear), result };
+      state.windowResult = saved;
+      writeWindowCache(coords.latitude, coords.longitude, profile, guide, state.years, currentYear, saved);
+      state.gddResult = null; renderPage(); setStatus('Sowing-window assessment built and its compact summary saved for offline use.');
+    } catch (error) { setStatus(error.message || 'Sowing-window assessment could not be built.', true); }
+    finally { if (button && button.isConnected) button.disabled = false; }
   }
   async function loadHistory() {
     const coords = selectedCoordinates();
@@ -361,10 +561,10 @@
   function notifySettingsChanged() { renderPage(); }
 
   const API = {
-    CACHE_KEY, CACHE_MAX_AGE_DAYS, validCoordinates, archiveRange, archiveUrl, normalizeArchive, cacheKey, readCache, writeCache,
-    cacheAgeDays, fetchArchive, stageBands, getStageHistory, calculateGdd,
+    CACHE_KEY, WINDOW_CACHE_KEY, CACHE_MAX_AGE_DAYS, CLIMATE_MODELS, validCoordinates, archiveRange, archiveUrl, normalizeArchive, cacheKey, readCache, writeCache,
+    projectionUrl, normalizeProjection, fetchProjection, cacheAgeDays, fetchArchive, stageBands, getStageHistory, hazardFrequency, buildSowingWindowAssessment, windowCacheKey, readWindowCache, writeWindowCache, calculateGdd,
     renderPage, setCrop, setCycle, setSowDate, setYears, setGddModel, saveComparisonDate, removeComparisonDate,
-    loadHistory, useCache, calculateSelectedGdd, notifySettingsChanged,
+    loadHistory, analyzeSowingWindow, useCache, calculateSelectedGdd, notifySettingsChanged,
     _state: state
   };
   global.FARM_CLIMATE_TIMING = API;

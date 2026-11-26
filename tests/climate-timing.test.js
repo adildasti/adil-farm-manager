@@ -112,3 +112,65 @@ test('GDD requires a supported, source-selected model and obeys its ceiling rule
   assert.throws(() => CLIMATE.calculateGdd(rows, { base_c: 4, ceiling_c: 32.7, method: 'guess-a-threshold' }, '2026-01-01', '2026-01-03'), /not supported/i);
   assert.throws(() => CLIMATE.calculateGdd(rows.slice(0, 1), { base_c: 4, ceiling_c: 32.7, method: 'daily_mean_minus_base_zero_if_max_above_ceiling' }, '2026-01-01', '2026-01-03'), /covers 1 of 3/i);
 });
+
+test('CMIP6 projection request is bounded, requests all models, and parser keeps model arrays separate', () => {
+  const url = new URL(CLIMATE.projectionUrl(29.4, 71.7, 1991, 2036));
+  assert.equal(url.origin, 'https://climate-api.open-meteo.com');
+  assert.equal(url.pathname, '/v1/climate');
+  assert.equal(url.searchParams.get('models').split(',').length, 7);
+  assert.equal(url.searchParams.get('daily'), 'temperature_2m_max');
+  assert.throws(() => CLIMATE.projectionUrl(29.4, 71.7, 1991, 2051), /1950–2050/);
+  const daily = { time: ['2026-01-01', '2026-01-02'] };
+  CLIMATE.CLIMATE_MODELS.forEach((model, index) => { daily[`temperature_2m_max_${model}`] = [30 + index, 31 + index]; });
+  const parsed = CLIMATE.normalizeProjection({ latitude: 29.4, longitude: 71.7, timezone: 'Asia/Karachi', daily });
+  assert.equal(parsed.modelCount, 7);
+  assert.deepEqual(parsed.models[2].rows.map(row => row.tmax), [32, 33]);
+  daily.temperature_2m_max_CMCC_CM2_VHR4 = [30];
+  assert.equal(CLIMATE.normalizeProjection({ daily }).modelCount, 6, 'one incomplete model is omitted while the remaining model spread remains usable');
+});
+
+test('sowing-window assessment reports historical exposure frequency and multi-model shift separately', () => {
+  const archive = CLIMATE.normalizeArchive(archivePayload('2019-01-01', '2026-12-31', date => {
+    const year = Number(date.slice(0, 4));
+    return { max: year === 2020 || year === 2022 || year === 2023 ? 32 : 31, min: 10, rain: 0 };
+  }));
+  const guide = { stages: [
+    { id: 'reproductive', name: 'Reproductive stage', start_day: 0 },
+    { id: 'harvest', name: 'Harvest', start_day: 3 }
+  ] };
+  const times = [], first = new Date('1991-01-01T00:00:00Z'), last = new Date('2036-12-31T00:00:00Z');
+  for (let day = new Date(first); day <= last; day.setUTCDate(day.getUTCDate() + 1)) times.push(day.toISOString().slice(0, 10));
+  const models = CLIMATE.CLIMATE_MODELS.map(id => ({ id, rows: times.map(date => ({
+    date,
+    tmax: Number(date.slice(0, 4)) >= 2024 && date >= `${date.slice(0, 4)}-11-01` && date <= `${date.slice(0, 4)}-11-04` ? 33 : 31
+  })) }));
+  const projection = { models, modelCount: models.length };
+  const window = {
+    id: 'test-window', candidate_month_days: ['11-01', '11-16'], preferred_month_days: ['11-01', '11-16'],
+    hazard_rules: [{ id: 'hot', stage_id: 'reproductive', metric: 'tmax_c', operator: 'gte', threshold_c: 32, event: 'any_day', label: 'Hot exposure' }],
+    projection: { baseline_start_year: 2000, baseline_end_year: 2002, future_years: 3 }
+  };
+  const result = CLIMATE.buildSowingWindowAssessment(archive, projection, guide, window, { currentYear: 2024, futureStartYear: 2024 });
+  assert.equal(result.candidates[0].hazards[0].historical.eventSeasons, 3);
+  assert.equal(result.candidates[0].hazards[0].historical.seasons, 8);
+  assert.equal(result.candidates[0].hazards[0].projection.baselineFrequency, 0);
+  assert.equal(result.candidates[0].hazards[0].projection.futureFrequency, 1);
+  assert.equal(result.candidates[0].hazards[0].projection.modelsIncreasing, 7);
+  assert.equal(result.rankBasis, 'cmip6_near_future');
+  assert.equal(result.candidates[0].rank, 2, 'the higher near-future modeled hazard date ranks lower');
+  assert.equal(result.candidates[1].rank, 1, 'the lower near-future modeled hazard date ranks first');
+  assert.equal(result.candidates[1].historicalRank, result.candidates[0].historicalRank, 'the historical comparison remains separately visible');
+});
+
+test('hazard frequency rejects unsupported metrics and cache stores a compact summary only', () => {
+  const rows = [{ date: '2020-11-01', tmax: 35 }, { date: '2020-11-02', tmax: 25 }];
+  const band = { startDay: 0, endDay: 1 };
+  assert.equal(CLIMATE.hazardFrequency(rows, '11-01', band, { metric: 'rain', operator: 'gte', event: 'any_day', threshold_c: 32 }, 2020, 2020), null);
+  const entries = new Map(), storage = { getItem: key => entries.get(key) || null, setItem: (key, value) => entries.set(key, String(value)) };
+  const profile = { id: 'wheat-south-punjab', sowing_windows: [{ id: 'window', candidate_month_days: ['11-01'] }] }, guide = { stages: [{ id: 'reproductive', name: 'Reproductive', start_day: 0 }] };
+  const summary = { profileId: profile.id, result: { candidates: [{ monthDay: '11-01', hazards: [{ historical: { frequency: 0.5 } }] }] } };
+  CLIMATE.writeWindowCache(29.4, 71.7, profile, guide, 10, 2026, summary, storage);
+  const saved = CLIMATE.readWindowCache(29.4, 71.7, profile, guide, 10, 2026, storage);
+  assert.equal(saved.result.candidates[0].hazards[0].historical.frequency, 0.5);
+  assert.equal(JSON.stringify(saved).includes('temperature_2m_max_CMCC'), false);
+});
