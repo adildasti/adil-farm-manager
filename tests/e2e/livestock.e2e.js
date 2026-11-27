@@ -164,7 +164,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     process.exit(res.some(r => r.startsWith('FAIL')) || errors.length ? 1 : 0);
   };
   const wait = () => {
-    if (ev(`typeof LIVESTOCK_UI === 'object' && typeof S === 'object' && S && typeof showPage === 'function'`)) { try { run().catch(e => { console.log(res.join('\n')); console.error('E2E crashed:', e.message); process.exit(1); }); } catch (e) { console.log(res.join('\n')); console.error('E2E crashed:', e.message); process.exit(1); } return; }
+    if (ev(`typeof LIVESTOCK_UI === 'object' && typeof S === 'object' && S && typeof showPage === 'function' && typeof FARM_ADVISOR === 'object' && typeof MARKET_INTEL === 'object'`)) { try { run().catch(e => { console.log(res.join('\n')); console.error('E2E crashed:', e.message); process.exit(1); }); } catch (e) { console.log(res.join('\n')); console.error('E2E crashed:', e.message); process.exit(1); } return; }
     if (Date.now() - startedAt >= 15000) { console.log('startup errors:', errors); throw new Error('App did not finish loading'); }
     setTimeout(wait, 100);
   };
