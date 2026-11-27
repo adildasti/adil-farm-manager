@@ -376,12 +376,12 @@ const CROP_TRACKER = (() => {
         <div onclick="showPage('tracker')" style="background:${critAlerts ? 'var(--rl)' : 'var(--gp)'};border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer;border:1.5px solid ${critAlerts ? 'var(--rd)' : urgency ? '#ff9800' : 'var(--g2)'}">
           <div style="display:flex;justify-content:space-between;align-items:center">
             <div style="font-size:13px;font-weight:700;color:${critAlerts ? 'var(--rd)' : 'var(--gm)'}">${t.crop} — ${(t.fields||[]).join(', ')}</div>
-            ${critAlerts ? `<span style="font-size:10px;background:var(--rd);color:#fff;padding:2px 7px;border-radius:10px;font-weight:700">${critAlerts} ALERT${critAlerts>1?'S':''}</span>` : ''}
+            ${critAlerts ? `<span style="font-size:12px;background:var(--rd);color:#fff;padding:2px 7px;border-radius:10px;font-weight:700">${critAlerts} ALERT${critAlerts>1?'S':''}</span>` : ''}
           </div>
-          <div style="font-size:11px;color:var(--g4);margin-top:3px">${t.totalAcres} ac · Started ${_fmtDate(t.startDate)}</div>
+          <div style="font-size:12px;color:var(--g4);margin-top:3px">${t.totalAcres} ac · Started ${_fmtDate(t.startDate)}</div>
           ${next ? `<div style="font-size:12px;margin-top:5px;color:${urgency ? '#e65100' : 'var(--g7)'}">
             ⏭ <strong>${next.label}</strong>
-            ${daysToNext !== null ? `<span style="margin-left:6px;font-size:11px;color:${daysToNext<0?'var(--rd)':urgency?'#e65100':'var(--g4)'}">${daysToNext < 0 ? Math.abs(daysToNext)+'d OVERDUE' : daysToNext === 0 ? 'TODAY' : 'in '+daysToNext+'d'}</span>` : ''}
+            ${daysToNext !== null ? `<span style="margin-left:6px;font-size:12px;color:${daysToNext<0?'var(--rd)':urgency?'#e65100':'var(--g4)'}">${daysToNext < 0 ? Math.abs(daysToNext)+'d OVERDUE' : daysToNext === 0 ? 'TODAY' : 'in '+daysToNext+'d'}</span>` : ''}
           </div>` : `<div style="font-size:12px;color:var(--gl);margin-top:5px">✅ All milestones complete</div>`}
         </div>`;
     });
@@ -421,8 +421,8 @@ const CROP_TRACKER = (() => {
         <select id="ct-crop" class="fi" style="margin-bottom:8px" onchange="CROP_TRACKER.onCropChange()">
           ${cropOptions}
         </select>
-        <div id="ct-kb-note" style="font-size:11px;color:#856404;background:var(--al);border-radius:7px;padding:7px 9px;margin-bottom:8px;line-height:1.6"></div>
-        <label class="fl">Start Date <span style="font-size:10px;color:var(--g4)">(sow date or transplant date)</span></label>
+        <div id="ct-kb-note" style="font-size:12px;color:#856404;background:var(--al);border-radius:7px;padding:7px 9px;margin-bottom:8px;line-height:1.6"></div>
+        <label class="fl">Start Date <span style="font-size:12px;color:var(--g4)">(sow date or transplant date)</span></label>
         <input type="date" id="ct-start-date" class="fi" value="${todayStr()}" style="margin-bottom:8px">
         <label class="fl">Fields (hold Ctrl/tap for multi)</label>
         <select id="ct-fields" class="fi" multiple size="3" style="margin-bottom:8px">${fieldOptions}</select>
@@ -462,7 +462,7 @@ const CROP_TRACKER = (() => {
     const warnAlerts = t.alerts.filter(a => a.level === 'warning');
 
     // Milestones
-    let msHtml = !t.knowledgeVersion ? '<div style="padding:8px 14px;background:#fff8e1;color:#795548;font-size:11px">This saved tracker uses an older embedded schedule. Its activity and milestone history is preserved; review future dates against the current region guide.</div>' : '';
+    let msHtml = !t.knowledgeVersion ? '<div style="padding:8px 14px;background:#fff8e1;color:#795548;font-size:12px">This saved tracker uses an older embedded schedule. Its activity and milestone history is preserved; review future dates against the current region guide.</div>' : '';
     t.milestones.forEach(ms => {
       const dfn  = _daysFromNow(ms.plannedDate);
       const vari  = ms.done ? _variance(ms.plannedDate, ms.actualDate) : null;
@@ -472,7 +472,7 @@ const CROP_TRACKER = (() => {
 
       msHtml += `
         <div style="display:flex;align-items:flex-start;gap:8px;padding:7px 0;border-bottom:1px solid var(--g1)">
-          <div style="flex-shrink:0;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;margin-top:1px;
+          <div style="flex-shrink:0;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;margin-top:1px;
             background:${ms.done ? 'var(--gl)' : overdue ? 'var(--rd)' : today ? '#ff9800' : 'var(--g2)'};
             color:${ms.done ? '#fff' : overdue ? '#fff' : today ? '#fff' : 'var(--g4)'}">
             ${ms.done ? '✓' : overdue ? '!' : today ? '!' : '○'}
@@ -480,17 +480,17 @@ const CROP_TRACKER = (() => {
           <div style="flex:1;min-width:0">
             <div style="font-size:12px;font-weight:${ms.critical ? '700' : '500'};color:${ms.done ? 'var(--g4)' : overdue ? 'var(--rd)' : today ? '#e65100' : 'var(--g7)'};
               ${ms.done ? 'text-decoration:line-through;opacity:.6' : ''}">
-              ${ms.label}${ms.critical ? ' <span style="font-size:9px;background:var(--rd);color:#fff;padding:1px 5px;border-radius:8px">CRITICAL</span>' : ''}
+              ${ms.label}${ms.critical ? ' <span style="font-size:12px;background:var(--rd);color:#fff;padding:1px 5px;border-radius:8px">CRITICAL</span>' : ''}
             </div>
-            <div style="font-size:10px;color:var(--g4);margin-top:2px">
+            <div style="font-size:12px;color:var(--g4);margin-top:2px">
               Planned: ${_fmtDate(ms.plannedDate)}
               ${ms.done ? `· Done: ${_fmtDate(ms.actualDate)} ${vari !== null ? `<span style="color:${vari>0?'var(--rd)':vari<0?'var(--gl)':'var(--g4)'}">(${vari > 0 ? '+' : ''}${vari}d)</span>` : ''}` : dfn !== null ? `<span style="color:${overdue?'var(--rd)':today?'#e65100':upcoming?'#ef6c00':'var(--g4)'}">${overdue ? Math.abs(dfn)+'d overdue' : today ? 'TODAY' : 'in '+dfn+'d'}</span>` : ''}
             </div>
-            ${ms.criticalNote ? `<div style="font-size:10px;color:#856404;margin-top:2px">⚠️ ${ms.criticalNote}</div>` : ''}
-            ${ms.done && ms.notes ? `<div style="font-size:10px;color:var(--g4);margin-top:2px">📝 ${esc(ms.notes)}</div>` : ''}
+            ${ms.criticalNote ? `<div style="font-size:12px;color:#856404;margin-top:2px">⚠️ ${ms.criticalNote}</div>` : ''}
+            ${ms.done && ms.notes ? `<div style="font-size:12px;color:var(--g4);margin-top:2px">📝 ${esc(ms.notes)}</div>` : ''}
           </div>
           ${!ms.done ? `<button onclick="CROP_TRACKER.openLogModal('${t.id}','${ms.key}')"
-            style="flex-shrink:0;background:${overdue||today?'var(--gm)':'var(--g1)'};color:${overdue||today?'#fff':'var(--g7)'};border:none;border-radius:7px;padding:5px 9px;font-size:11px;cursor:pointer;font-family:var(--fn);font-weight:600">
+            style="flex-shrink:0;background:${overdue||today?'var(--gm)':'var(--g1)'};color:${overdue||today?'#fff':'var(--g7)'};border:none;border-radius:7px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600">
             ${overdue||today ? '✓ Log Now' : 'Log'}
           </button>` : ''}
         </div>`;
@@ -505,21 +505,21 @@ const CROP_TRACKER = (() => {
               <div style="font-size:14px;font-weight:700;color:${critAlerts.length ? 'var(--rd)' : 'var(--gm)'}">
                 ${CROP_SEASON_DATA?.[t.crop]?.emoji||'🌱'} ${t.crop}
               </div>
-              <div style="font-size:11px;color:var(--g4);margin-top:2px">
+              <div style="font-size:12px;color:var(--g4);margin-top:2px">
                 ${(t.fields||[]).join(', ')} · ${t.totalAcres} ac · Started ${_fmtDate(t.startDate)}
               </div>
-              ${kb?.variety ? `<div style="font-size:10px;color:var(--g4);margin-top:1px">Variety: ${kb.variety}</div>` : ''}
+              ${kb?.variety ? `<div style="font-size:12px;color:var(--g4);margin-top:1px">Variety: ${kb.variety}</div>` : ''}
             </div>
             <div style="display:flex;gap:6px">
-              ${t.status === 'active' ? `<button onclick="CROP_TRACKER.markComplete('${t.id}')" style="background:var(--gl);color:#fff;border:none;border-radius:7px;padding:5px 9px;font-size:11px;cursor:pointer;font-family:var(--fn);font-weight:600">✓ Done</button>` : ''}
-              <button onclick="CROP_TRACKER.deleteTracker('${t.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:7px;padding:5px 9px;font-size:11px;cursor:pointer;font-family:var(--fn);font-weight:600">🗑</button>
+              ${t.status === 'active' ? `<button onclick="CROP_TRACKER.markComplete('${t.id}')" style="background:var(--gl);color:#fff;border:none;border-radius:7px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600">✓ Done</button>` : ''}
+              <button onclick="CROP_TRACKER.deleteTracker('${t.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:7px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600">🗑</button>
             </div>
           </div>
           <!-- Progress bar -->
           <div style="margin-top:9px">
             <div style="display:flex;justify-content:space-between;margin-bottom:3px">
-              <span style="font-size:10px;color:var(--g4)">${done}/${total} milestones done</span>
-              <span style="font-size:10px;font-weight:700;color:var(--gm)">${pct}%</span>
+              <span style="font-size:12px;color:var(--g4)">${done}/${total} milestones done</span>
+              <span style="font-size:12px;font-weight:700;color:var(--gm)">${pct}%</span>
             </div>
             <div style="background:var(--g2);border-radius:10px;height:6px">
               <div style="background:var(--gl);border-radius:10px;height:100%;width:${pct}%;transition:width .3s"></div>
@@ -530,13 +530,13 @@ const CROP_TRACKER = (() => {
         <!-- Alerts -->
         ${critAlerts.map(a => `
           <div style="padding:8px 14px;background:#fff3e0;border-bottom:1px solid var(--g1)">
-            <div style="font-size:11px;font-weight:700;color:#c62828">${a.title}</div>
-            <div style="font-size:11px;color:#e65100;margin-top:2px">${a.body}</div>
+            <div style="font-size:12px;font-weight:700;color:#c62828">${a.title}</div>
+            <div style="font-size:12px;color:#e65100;margin-top:2px">${a.body}</div>
           </div>`).join('')}
         ${warnAlerts.map(a => `
           <div style="padding:8px 14px;background:var(--al);border-bottom:1px solid var(--g1)">
-            <div style="font-size:11px;font-weight:700;color:#856404">${a.title}</div>
-            <div style="font-size:11px;color:#a05e00;margin-top:2px">${a.body}</div>
+            <div style="font-size:12px;font-weight:700;color:#856404">${a.title}</div>
+            <div style="font-size:12px;color:#a05e00;margin-top:2px">${a.body}</div>
           </div>`).join('')}
 
         <!-- Milestones -->
@@ -545,8 +545,8 @@ const CROP_TRACKER = (() => {
         <!-- Contingency note -->
         ${TRACKER_KB[t.crop]?.contingency ? `
           <div style="padding:8px 14px;background:#e8f5e9;border-top:1px solid var(--g1)">
-            <div style="font-size:10px;font-weight:700;color:var(--gm)">🔀 CONTINGENCY PLAN</div>
-            <div style="font-size:10px;color:#2e7d32;margin-top:2px">${TRACKER_KB[t.crop].contingency.note}</div>
+            <div style="font-size:12px;font-weight:700;color:var(--gm)">🔀 CONTINGENCY PLAN</div>
+            <div style="font-size:12px;color:#2e7d32;margin-top:2px">${TRACKER_KB[t.crop].contingency.note}</div>
           </div>` : ''}
       </div>`;
   }
@@ -568,7 +568,7 @@ const CROP_TRACKER = (() => {
           <div style="font-size:15px;font-weight:700;color:var(--gm)">✓ Log: ${ms.label}</div>
           <button onclick="CROP_TRACKER.closeLogModal()" style="background:var(--g1);border:none;border-radius:50%;width:28px;height:28px;font-size:16px;cursor:pointer;color:var(--g4)">×</button>
         </div>
-        ${ms.criticalNote ? `<div style="background:var(--al);border-radius:8px;padding:8px 10px;margin-bottom:12px;font-size:11px;color:#856404;line-height:1.5">⚠️ ${ms.criticalNote}</div>` : ''}
+        ${ms.criticalNote ? `<div style="background:var(--al);border-radius:8px;padding:8px 10px;margin-bottom:12px;font-size:12px;color:#856404;line-height:1.5">⚠️ ${ms.criticalNote}</div>` : ''}
         <label class="fl">Actual Date Done</label>
         <input type="date" id="ct-log-date" class="fi" value="${todayStr()}" style="margin-bottom:10px">
         <label class="fl">Item / Input Used (optional)</label>

@@ -77,9 +77,9 @@
   <div id="dash-wx-widget" style="margin:10px 12px 0;background:linear-gradient(90deg,#1565c0,#1976d2);border-radius:14px;padding:12px 14px;color:#fff;cursor:pointer" onclick="showPage('weather')">
     <div style="display:flex;align-items:center;justify-content:space-between">
       <div>
-        <div style="font-size:11px;opacity:.7"><span id="dash-wx-location">Farm Location</span> · <span id="dash-wx-time">loading…</span></div>
+        <div style="font-size:12px;opacity:.7"><span id="dash-wx-location">Farm Location</span> · <span id="dash-wx-time">loading…</span></div>
         <div style="font-size:20px;font-weight:700;margin-top:2px" id="dash-wx-main">⛅ Fetching weather…</div>
-        <div style="font-size:11px;opacity:.75;margin-top:2px" id="dash-wx-sub">Open-Meteo · Tap for full forecast</div>
+        <div style="font-size:12px;opacity:.75;margin-top:2px" id="dash-wx-sub">Open-Meteo · Tap for full forecast</div>
       </div>
       <div style="font-size:34px" id="dash-wx-icon">🌾</div>
     </div>
@@ -113,7 +113,7 @@
       <div class="qi qi-fert"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="7" ry="3"/><path d="M5 5v6c0 1.66 3.13 3 7 3s7-1.34 7-3V5"/><path d="M5 11v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6"/></svg></div>
       <div class="ql">Fertilizer</div>
     </div>
-    <div class="qb" onclick="openAddActivity('Irrigation')">
+    <div class="qb" onclick="openIrrigationEntry()">
       <div class="qi qi-irr"><svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z" stroke-dasharray="none"/><path d="M12 6v6l4 2"/><path d="M2 12h3"/><path d="M19 12h3"/><path d="M12 2v3"/><path d="M12 19v3"/></svg></div>
       <div class="ql">Irrigation</div>
     </div>
@@ -236,23 +236,23 @@
     <button class="erp-primary-btn" onclick="openAddActivity(null)">+ Activity</button>
   </div>
   <div class="erp-workflow-band">
-    <div class="erp-band-label">Workflow Backbone</div>
-    <div class="erp-flow">Farm -> Fields -> Seasons -> Crop Cycles -> Operations -> Costs -> Yield -> Settlement -> Profitability</div>
+    <div class="erp-band-label">Your farm records</div>
+    <div class="erp-flow">Farm → fields → crop cycles → field work → harvest → settlement</div>
   </div>
-  <div class="sh"><div class="st">Unified Activity Engine</div></div>
+  <div class="sh"><div class="st">Quick entry</div></div>
   <div class="qg">
-    <div class="qb" onclick="openAddActivity('Irrigation')"><div class="qi qi-irr"><svg viewBox="0 0 24 24"><path d="M12 2C7 7 5 10.5 5 14a7 7 0 0014 0c0-3.5-2-7-7-12z"/></svg></div><div class="ql">Irrigation</div></div>
+    <div class="qb" onclick="openIrrigationEntry()"><div class="qi qi-irr"><svg viewBox="0 0 24 24"><path d="M12 2C7 7 5 10.5 5 14a7 7 0 0014 0c0-3.5-2-7-7-12z"/></svg></div><div class="ql">Water session</div></div>
     <div class="qb" onclick="openAddActivity('Spray')"><div class="qi qi-spray"><svg viewBox="0 0 24 24"><path d="M3 3h4v4H3z"/><path d="M7 5h3"/><path d="M10 5c3 0 5 1.5 5 4s-2 4-5 4"/></svg></div><div class="ql">Spray</div></div>
     <div class="qb" onclick="openAddActivity('Fertilizer')"><div class="qi qi-fert"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="7" ry="3"/><path d="M5 5v12c0 1.7 3.1 3 7 3s7-1.3 7-3V5"/></svg></div><div class="ql">Fertilizer</div></div>
     <div class="qb" onclick="openAddActivity('Harvest')"><div class="qi qi-harv"><svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 017 7c0 5-7 13-7 13S5 14 5 9a7 7 0 017-7z"/></svg></div><div class="ql">Harvest</div></div>
   </div>
   <div class="sh"><div class="st">Operations Workspace</div></div>
   <div class="erp-hub-grid">
-    <button class="erp-hub-card" onclick="showPage('ledger')"><span>Activity Ledger</span><small>Single source for field work, costs, sales, and weather actions</small></button>
+    <button class="erp-hub-card" onclick="showPage('ledger')"><span>Activity Ledger</span><small>Field work, costs, sales, and weather notes in date order</small></button>
     <button class="erp-hub-card" onclick="showPage('cycles')"><span>Crop Cycles</span><small>Season execution by field, crop, status, cost, and yield</small></button>
     <button class="erp-hub-card" onclick="showPage('tasks')"><span>Tasks</span><small>Pending work, approvals, reminders, and follow-ups</small></button>
-    <button class="erp-hub-card" onclick="showPage('harvest-ledger')"><span>Harvest Ledger</span><small>All yield entries by crop, linked to settlement and partner split</small></button>
-    <button class="erp-hub-card" onclick="showPage('harvest-register')"><span>Harvest Register</span><small>Yield capture, picking logs, bags, and distribution</small></button>
+    <button class="erp-hub-card" onclick="showPage('harvest-ledger')"><span>Harvest & grain ledger</span><small>Crop yield, partner shares, grain transfers, and sales</small></button>
+    <button class="erp-hub-card" onclick="showPage('harvest-register')"><span>Weighing & picking register</span><small>Record sacks, cotton pickings, labor, and movement; send weights to the ledger</small></button>
     <button class="erp-hub-card" onclick="showPage('tracker')"><span>Crop Execution</span><small>Milestones and crop-stage variance tracking</small></button>
     <button class="erp-hub-card" onclick="showPage('plans')"><span>Season Planning</span><small>Crop season setup and agronomic plan templates</small></button>
     <button class="erp-hub-card" onclick="showPage('livestock')"><span>Livestock</span><small>Groups, animals, feed, health records, and result per batch</small></button>
@@ -348,7 +348,7 @@
 
 <!-- ===== KHATA (party ledger, loans) ===== -->
 <div class="page" id="page-khata">
-  <div class="ledger-header"><div><div class="pt">📒 Khata</div><div style="font-size:11px;color:var(--g4);margin-top:2px">Suppliers, customers, lenders. One rolling balance per person.</div></div>
+  <div class="ledger-header"><div><div class="pt">📒 Khata</div><div style="font-size:12px;color:var(--g4);margin-top:2px">Suppliers, customers, lenders. One rolling balance per person.</div></div>
     <div style="display:flex;gap:6px"><button class="kh-hbtn" onclick="khOpenExport()">⬇ Export</button><button class="kh-hbtn kh-hprimary" onclick="khOpenParty()">＋ Party</button></div></div>
   <div style="padding:0 12px">
     <div id="kh-summary"></div>
@@ -363,14 +363,14 @@
   <div class="sep16"></div>
 </div>
 <div class="page" id="page-khata-party">
-  <div class="ledger-header"><div style="display:flex;align-items:center;gap:10px"><button class="kh-back" onclick="showPage('khata')">←</button><div><div class="pt" id="kh-party-name"></div><div style="font-size:11px;color:var(--g4)" id="kh-party-type"></div></div></div></div>
+  <div class="ledger-header"><div style="display:flex;align-items:center;gap:10px"><button class="kh-back" onclick="showPage('khata')">←</button><div><div class="pt" id="kh-party-name"></div><div style="font-size:12px;color:var(--g4)" id="kh-party-type"></div></div></div></div>
   <div style="padding:0 12px" id="kh-party-body"></div>
   <div class="sep16"></div>
 </div>
 
 <!-- ===== HARVEST LEDGER ===== -->
 <div class="page" id="page-harvest-ledger">
-  <div class="ledger-header"><div><div class="pt">Harvest Ledger</div><div style="font-size:11px;color:var(--g4);margin-top:2px">All yield entries. Feeds crop cycles, settlement and partner split.</div></div><button style="background:none;border:none;font-size:22px;cursor:pointer;padding:0" onclick="openAddActivity('Harvest')">＋</button></div>
+  <div class="ledger-header"><div><div class="pt">Harvest Ledger</div><div style="font-size:12px;color:var(--g4);margin-top:2px">All yield entries. Feeds crop cycles, settlement and partner split.</div></div><button style="background:none;border:none;font-size:22px;cursor:pointer;padding:0" onclick="openAddActivity('Harvest')">＋</button></div>
   <div style="padding:0 12px 8px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
     <select class="fsel" id="hl-crop-filter" onchange="renderHarvestLedger()"><option value="all">All crops</option></select>
     <select class="fsel" id="hl-source-filter" onchange="renderHarvestLedger()">
@@ -403,20 +403,20 @@
     </div>
     <div class="chart-card"><div class="chart-title">Field Profit/Acre</div><div class="bar-chart" id="field-bench-chart"></div></div>
     <div class="chart-card"><div class="chart-title">Season Summary</div><div class="sg"><div class="st2" style="background:var(--gp)"><div class="stl">Revenue</div><div class="stv" style="color:var(--gd)" id="an-revenue">—</div></div><div class="st2" style="background:var(--rl)"><div class="stl">Expenses</div><div class="stv" style="color:var(--rd)" id="an-expenses">—</div></div><div class="st2" style="background:var(--bll)"><div class="stl">Net Profit</div><div class="stv" style="color:var(--bl)" id="an-profit">—</div></div><div class="st2" style="background:var(--al)"><div class="stl">ROI</div><div class="stv" style="color:#856404" id="an-roi">—</div></div></div></div>
-    <div class="chart-card"><div class="chart-title">📊 Mandi Prices <span style="font-size:11px;color:var(--g4);font-weight:400">(tap Edit to override)</span></div><div id="mandi-list"></div></div>
+    <div class="chart-card"><div class="chart-title">📊 Mandi Prices <span style="font-size:12px;color:var(--g4);font-weight:400">(tap Edit to override)</span></div><div id="mandi-list"></div></div>
     <div class="chart-card"><div class="chart-title">📈 Cycle P&amp;L Summary</div><div id="an-cycles-list"></div></div>
 
     <!-- Per-Field P&L (new) -->
     <div class="chart-card">
       <div class="chart-title">📍 Per-Field P&amp;L</div>
-      <div style="font-size:11px;color:var(--g4);margin-bottom:8px">Revenue, cost and net profit per field, prorated by acre. Yield from Harvest Register.</div>
+      <div style="font-size:12px;color:var(--g4);margin-bottom:8px">Revenue, cost and net profit per field, prorated by acre. Yield from Harvest Register.</div>
       <div id="an-field-pl"><div style="font-size:12px;color:var(--g4)">Loading…</div></div>
     </div>
 
     <!-- Season-over-season yield comparison (new) -->
     <div class="chart-card">
       <div class="chart-title">📅 Season-over-Season Yield</div>
-      <div style="font-size:11px;color:var(--g4);margin-bottom:8px">Actual yield vs target across all crop cycles. % badge shows variance from target.</div>
+      <div style="font-size:12px;color:var(--g4);margin-bottom:8px">Actual yield vs target across all crop cycles. % badge shows variance from target.</div>
       <div id="an-season-compare"><div style="font-size:12px;color:var(--g4)">Loading…</div></div>
     </div>
   </div>
@@ -484,7 +484,7 @@
   <div id="mgmt-content"></div>
   <div style="margin:0 12px 16px;background:#fff;border-radius:12px;padding:14px;border:1px solid var(--g2)">
     <div style="font-size:13px;font-weight:700;color:var(--g7);margin-bottom:4px">Data Backup</div>
-    <div style="font-size:11px;color:var(--g4);margin-bottom:10px;line-height:1.5">Backups, restore, storage status, and transfer between phones are managed in Data Sync.</div>
+    <div style="font-size:12px;color:var(--g4);margin-bottom:10px;line-height:1.5">Backups, restore, storage status, and transfer between phones are managed in Data Sync.</div>
     <button onclick="showPage('datasync')" style="width:100%;padding:10px;background:var(--gp);color:var(--gm);border:1.5px solid var(--gl);border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;font-family:var(--fn)">Open Data Sync</button>
   </div>
   <div class="sep16"></div>
@@ -534,8 +534,8 @@
   <div class="ph" style="padding-bottom:8px">
     <div class="pt">📓 My Notebook</div>
     <div id="nb-add-btns" style="display:flex;gap:6px">
-      <button style="background:var(--gm);color:#fff;border:none;padding:7px 13px;border-radius:20px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openNoteModal()">+ Note</button>
-      <button style="background:var(--bl);color:#fff;border:none;padding:7px 13px;border-radius:20px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openReminderModal()">+ Reminder</button>
+      <button style="background:var(--gm);color:#fff;border:none;padding:7px 13px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openNoteModal()">+ Note</button>
+      <button style="background:var(--bl);color:#fff;border:none;padding:7px 13px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openReminderModal()">+ Reminder</button>
     </div>
   </div>
   <div class="section-tabs">
@@ -563,19 +563,19 @@
   <div id="wx-current-card" style="margin:0 12px 10px;border-radius:14px;background:linear-gradient(135deg,#1a3a6a,#1565c0);color:#fff;padding:16px">
     <div id="wx-loading" style="text-align:center;padding:20px 0;font-size:13px;opacity:.7">Loading live weather…</div>
     <div id="wx-current-body" style="display:none">
-      <div style="font-size:11px;opacity:.6;margin-bottom:8px">📍 <span id="wx-location-label">Farm Location</span> · <span id="wx-updated">—</span></div>
+      <div style="font-size:12px;opacity:.6;margin-bottom:8px">📍 <span id="wx-location-label">Farm Location</span> · <span id="wx-updated">—</span></div>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
         <div><div style="font-size:48px;font-weight:700;line-height:1" id="wx-temp">—</div><div style="font-size:15px;opacity:.85;margin-top:4px" id="wx-desc">—</div></div>
         <div style="font-size:56px" id="wx-icon">⛅</div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;background:rgba(255,255,255,.1);border-radius:10px;padding:10px">
-        <div style="text-align:center"><div style="font-size:14px;font-weight:700" id="wx-humidity">—</div><div style="font-size:9px;opacity:.65;margin-top:2px">Humidity</div></div>
-        <div style="text-align:center"><div style="font-size:14px;font-weight:700" id="wx-wind">—</div><div style="font-size:9px;opacity:.65;margin-top:2px">Wind</div></div>
-        <div style="text-align:center"><div style="font-size:14px;font-weight:700" id="wx-rain">—</div><div style="font-size:9px;opacity:.65;margin-top:2px">Rain</div></div>
-        <div style="text-align:center"><div style="font-size:14px;font-weight:700" id="wx-uv">—</div><div style="font-size:9px;opacity:.65;margin-top:2px">UV</div></div>
+        <div style="text-align:center"><div style="font-size:14px;font-weight:700" id="wx-humidity">—</div><div style="font-size:12px;opacity:.65;margin-top:2px">Humidity</div></div>
+        <div style="text-align:center"><div style="font-size:14px;font-weight:700" id="wx-wind">—</div><div style="font-size:12px;opacity:.65;margin-top:2px">Wind</div></div>
+        <div style="text-align:center"><div style="font-size:14px;font-weight:700" id="wx-rain">—</div><div style="font-size:12px;opacity:.65;margin-top:2px">Rain</div></div>
+        <div style="text-align:center"><div style="font-size:14px;font-weight:700" id="wx-uv">—</div><div style="font-size:12px;opacity:.65;margin-top:2px">UV</div></div>
       </div>
     </div>
-    <div id="wx-error" style="display:none;text-align:center;padding:12px 0;font-size:13px">⚠️ Could not load weather.<br><span style="opacity:.7;font-size:11px">Check internet connection and retry.</span></div>
+    <div id="wx-error" style="display:none;text-align:center;padding:12px 0;font-size:13px">⚠️ Could not load weather.<br><span style="opacity:.7;font-size:12px">Check internet connection and retry.</span></div>
   </div>
 
   <div id="wx-advisory" style="margin:0 12px 10px;display:none">
@@ -592,9 +592,9 @@
       <div class="chart-card" style="padding:0">
         <div style="padding:12px 14px 8px;border-bottom:1px solid var(--g1);display:flex;align-items:center;justify-content:space-between">
           <div class="chart-title" style="margin:0">🐛 Regional Scouting Thresholds</div>
-          <div style="font-size:10px;color:var(--g4)" id="wx-pest-updated">Source-bound references</div>
+          <div style="font-size:12px;color:var(--g4)" id="wx-pest-updated">Source-bound references</div>
         </div>
-        <div id="wx-pest-conditions" style="padding:8px 14px;font-size:11px;color:var(--g4);border-bottom:1px solid var(--g1);line-height:1.6"></div>
+        <div id="wx-pest-conditions" style="padding:8px 14px;font-size:12px;color:var(--g4);border-bottom:1px solid var(--g1);line-height:1.6"></div>
         <div id="wx-pest-list" style="padding:8px 14px;display:flex;flex-direction:column;gap:10px"></div>
       </div>
     </div>
@@ -780,7 +780,7 @@
       <option value="custom">📌 Custom</option>
     </select>
   </div>
-  <div id="cal-profile-note" style="padding:0 12px 4px;font-size:11px;color:var(--g4);line-height:1.6;background:var(--bll);margin:0 12px 8px;border-radius:8px;padding:8px 12px">
+  <div id="cal-profile-note" style="padding:0 12px 4px;font-size:12px;color:var(--g4);line-height:1.6;background:var(--bll);margin:0 12px 8px;border-radius:8px;padding:8px 12px">
     📡 Regional events follow the selected farm profile. Add custom events for local crop timing.
   </div>
   <div style="padding:0 12px 80px" id="cal-body"></div>
@@ -815,7 +815,7 @@
   <div class="ph">
     <div>
       <div class="pt">Harvest Register</div>
-      <div style="font-size:11px;color:var(--g4);margin-top:2px">Sac calculator, cotton picker weights, handover and yield tracking</div>
+      <div style="font-size:12px;color:var(--g4);margin-top:2px">Sac calculator, cotton picker weights, handover and yield tracking</div>
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
       <button style="background:var(--gm);color:#fff;border:none;padding:8px 12px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openSacHarvestModal()">+ Sac</button>
@@ -878,11 +878,11 @@
 <div class="page" id="page-engine">
   <div class="ph">
     <div class="pt">🧠 Farm Intelligence</div>
-    <div style="font-size:11px;color:var(--g4)">Live · Offline-first</div>
+    <div style="font-size:12px;color:var(--g4)">Live · Offline-first</div>
   </div>
 
   <!-- Status banner -->
-  <div id="engine-status-banner" style="margin:0 12px 8px;padding:10px 12px;border-radius:10px;background:var(--gp);border:1px solid var(--gl);font-size:11px;color:var(--gm)">
+  <div id="engine-status-banner" style="margin:0 12px 8px;padding:10px 12px;border-radius:10px;background:var(--gp);border:1px solid var(--gl);font-size:12px;color:var(--gm)">
     🌱 Event-driven farm engine active. Reads actual sowing dates, irrigation logs, spray history, and live weather to compute real-time operations.
   </div>
 
@@ -899,7 +899,7 @@
   </div>
 
   <!-- Engine key -->
-  <div style="margin:4px 12px 16px;padding:10px 12px;background:var(--g1);border-radius:10px;font-size:10px;color:var(--g4);line-height:1.8">
+  <div style="margin:4px 12px 16px;padding:10px 12px;background:var(--g1);border-radius:10px;font-size:12px;color:var(--g4);line-height:1.8">
     <strong style="color:var(--g7)">Intelligence Sources:</strong>
     Crop stage computed from actual sow date · Irrigation interval adjusted for rainfall + clay soil · Fertilizer schedule propagated from sowing · Spray chemistry tracked for IRAC/FRAC resistance · PHI windows enforced vs planned harvest · Climate alerts from live Open-Meteo data
   </div>
@@ -910,7 +910,7 @@
   <div style="background:rgba(6,13,20,.97);border-bottom:1px solid #1e3650;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
     <div>
       <div style="font-size:12px;font-weight:700;color:#00c8ff;letter-spacing:1px">🗺️ MEASURE FIELD AREA</div>
-      <div style="font-size:10px;color:#3d6a90;margin-top:2px">Draw polygon → tap <b style="color:#00c8ff">📲 SEND TO FARM APP</b> button inside map, or tap ✅ below</div>
+      <div style="font-size:12px;color:#3d6a90;margin-top:2px">Draw polygon → tap <b style="color:#00c8ff">📲 SEND TO FARM APP</b> button inside map, or tap ✅ below</div>
     </div>
     <button onclick="closeMapMeasure()" style="background:none;border:none;color:#ff5252;font-size:22px;cursor:pointer;padding:4px">✕</button>
   </div>
@@ -941,7 +941,7 @@
         <div class="atg">
           <div class="atb" data-type="Spray" onclick="selectActType('Spray')"><div class="ati">🧴</div><div class="atl">Spray</div></div>
           <div class="atb" data-type="Fertilizer" onclick="selectActType('Fertilizer')"><div class="ati">🌿</div><div class="atl">Fertilizer</div></div>
-          <div class="atb" data-type="Irrigation" onclick="selectActType('Irrigation')"><div class="ati">💧</div><div class="atl">Irrigation</div></div>
+          <div class="atb" onclick="closeModalAct();openIrrigationEntry()"><div class="ati">💧</div><div class="atl">Water session</div></div>
           <div class="atb" data-type="Harvest" onclick="selectActType('Harvest')"><div class="ati">🌾</div><div class="atl">Harvest</div></div>
           <div class="atb" data-type="Seed" onclick="selectActType('Seed')"><div class="ati">🌱</div><div class="atl">Seed</div></div>
           <div class="atb" data-type="Labor (Shared)" onclick="selectActType('Labor (Shared)')"><div class="ati">👷</div><div class="atl">Labor (Shared)</div></div>
@@ -958,13 +958,15 @@
     <div class="step hidden" id="step-2">
       <div class="mhdr"><button class="back-btn" onclick="backToStep1()">←</button><div class="mttl" id="step2-title">Select Fields</div><button class="mclose" onclick="closeModalAct()">×</button></div>
       <div class="mbody">
+        <div id="act-form-error" class="activity-form-error hidden" role="alert" aria-live="assertive"></div>
         <!-- Field select -->
         <div id="activity-field-context">
         <div class="fg"><div class="fl">Select Fields</div><div class="field-select-list" id="field-select-list"></div></div>
         <!-- Crop -->
-        <div class="fg"><label class="fl">Crop</label><select class="fsel" id="act-crop-select" onchange="rebuildCycleSelectForAdd()"></select></div>
-        <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="act-cycle-select" onchange="applyCycleShareDefault()"></select><div style="font-size:10px;color:var(--g4);margin-top:3px">Auto links by crop, fields and date. Select a cycle if needed.</div></div>
+        <div class="fg"><label class="fl">Crop</label><select class="fsel" id="act-crop-select" onchange="rebuildCycleSelectForAdd();renderActivityGuidance()"></select></div>
+        <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="act-cycle-select" onchange="applyCycleShareDefault();renderActivityGuidance()"></select><div class="sub">Auto-linked by crop, fields and date. Change the cycle if needed.</div></div>
         </div>
+        <div class="fg hidden" id="activity-expense-scope-wrap"><label class="fl" for="act-expense-scope">Cost allocation</label><select class="fsel" id="act-expense-scope" onchange="toggleExpenseScope(this.value)"><option value="field">For selected field(s)</option><option value="farm">Farm-wide overhead · keep out of field costs</option></select><div class="sub">Use farm-wide for electricity, shared repairs, transport, or other costs that do not belong to one crop or field.</div></div>
         <!-- Harvest converter -->
         <div id="harvest-section" class="hidden">
           <div class="converter-box">
@@ -989,14 +991,28 @@
               <div class="fg"><label class="fl">Received now (Rs)</label><input class="fi" type="number" inputmode="decimal" id="harvest-received" placeholder="0"></div>
               <div class="fg"><label class="fl">Balance due on</label><input class="fi" type="date" id="harvest-due"></div>
             </div>
-            <div style="font-size:11px;color:var(--g4);line-height:1.5">With a buyer named, the sale goes on their Khata. It counts as cash only when they pay.</div>
+            <div style="font-size:12px;color:var(--g4);line-height:1.5">With a buyer named, the sale goes on their Khata. It counts as cash only when they pay.</div>
           </div>
         </div>
         <!-- Market price hint (injected by MARKET_INTEL.enrichActivityModal) -->
         <div id="market-price-hint" style="display:none"></div>
+        <div id="act-kb-guidance" class="act-kb-guidance hidden" aria-live="polite"></div>
         <div id="activity-input-purchase-fields" class="hidden"></div>
         <!-- Expense -->
         <div id="expense-section">
+          <div id="expense-line-fields" class="expense-line-fields hidden">
+            <div class="frow">
+              <div class="fg"><label class="fl" for="act-expense-category">Expense type</label><select class="fsel" id="act-expense-category"><option value="">Choose a type</option><option>Fuel / diesel</option><option>Electricity</option><option>Repairs / maintenance</option><option>Transport / freight</option><option>Rent / custom hire</option><option>Farm supplies</option><option>Other</option></select></div>
+              <div class="fg"><label class="fl" for="act-expense-item">Item or service</label><input class="fi" id="act-expense-item" placeholder="e.g. Tractor diesel"></div>
+            </div>
+            <div class="frow">
+              <div class="fg"><label class="fl" for="act-expense-qty">Quantity (optional)</label><input class="fi" type="number" min="0" step="any" inputmode="decimal" id="act-expense-qty" placeholder="e.g. 18" oninput="syncExpenseLineTotal()"></div>
+              <div class="fg"><label class="fl" for="act-expense-unit">Unit</label><select class="fsel" id="act-expense-unit" onchange="syncExpenseLineTotal()"><option value="">—</option><option value="L">Litre</option><option value="kWh">kWh</option><option value="hour">Hour</option><option value="day">Day</option><option value="acre">Acre</option><option value="trip">Trip</option><option value="load">Load</option><option value="km">Kilometre</option><option value="kg">kg</option><option value="bag">Bag</option><option value="item">Item</option></select></div>
+              <div class="fg"><label class="fl" for="act-expense-rate">Rate per unit (optional)</label><input class="fi" type="number" min="0" step="any" inputmode="decimal" id="act-expense-rate" placeholder="Use current bill rate" oninput="syncExpenseLineTotal()"></div>
+            </div>
+            <div class="fg"><label class="fl" for="act-expense-supplier">Supplier / payee (optional)</label><input class="fi" id="act-expense-supplier" placeholder="Dealer, workshop, driver"></div>
+            <div id="act-expense-math" class="sub">Add the bill total, or enter quantity and rate to calculate it.</div>
+          </div>
           <div id="stock-use-section" class="hidden" style="background:var(--gp);border-radius:10px;padding:10px 12px;margin-bottom:10px">
             <label class="fl">📦 Use from stock (optional)</label>
             <select class="fsel" id="stock-item" onchange="onStockItemChange()"><option value="">Not from stock</option></select>
@@ -1004,9 +1020,9 @@
               <div class="fg"><label class="fl" id="stock-qty-label">Quantity used</label><input class="fi" type="number" inputmode="decimal" id="stock-qty" oninput="onStockQtyChange()"></div>
               <div class="fg"><label class="fl">Cost per unit (Rs)</label><input class="fi" type="number" inputmode="decimal" id="stock-unit-cost" oninput="onStockQtyChange()"></div>
             </div>
-            <div id="stock-hint" style="font-size:11px;color:var(--g4);margin-top:4px"></div>
+            <div id="stock-hint" style="font-size:12px;color:var(--g4);margin-top:4px"></div>
           </div>
-          <div class="fg" id="amount-only-cost-row"><label class="fl">Total Amount</label><input class="fi" type="number" inputmode="decimal" placeholder="0" id="total-cost" oninput="calcDistribution()"></div>
+          <div class="fg" id="amount-only-cost-row"><label class="fl" id="amount-cost-label">Total Amount</label><input class="fi" type="number" inputmode="decimal" placeholder="0" id="total-cost" oninput="markExpenseTotalManual();calcDistribution()"></div>
           <div class="fg" id="paid-by-section">
             <label class="fl" id="paid-by-label">Who actually paid?</label>
             <div class="pb-row" id="paid-by-row">
@@ -1019,7 +1035,7 @@
               <select class="fsel" id="act-paid-partner"></select>
             </div>
             <div id="act-payer-contributions" class="hidden" style="margin-top:8px;background:#fff;border:1px solid var(--g2);border-radius:8px;padding:9px">
-              <div style="font-size:11px;color:var(--g4);margin-bottom:6px">Enter amounts each person actually paid. This is separate from the expense cost-share percentages below.</div>
+              <div style="font-size:12px;color:var(--g4);margin-bottom:6px">Enter amounts each person actually paid. This is separate from the expense cost-share percentages below.</div>
               <div id="act-payer-amount-rows"></div>
             </div>
             <div id="settlement-preview" class="hidden" style="font-size:12px;margin-top:5px;padding:6px 10px;background:var(--gp);border-radius:7px;color:var(--gm)"></div>
@@ -1027,14 +1043,14 @@
         </div>
         <!-- Share override -->
         <div class="share-override" id="activity-share-override">
-          <div class="so-title">Expense cost responsibility</div>
-          <div id="act-share-hint" style="font-size:11px;color:var(--gm);margin-bottom:6px">This percentage is the share each side bears. It is separate from who paid cash.</div>
+          <div class="so-title" id="act-share-title">Expense share</div>
+          <div id="act-share-hint" style="font-size:12px;color:var(--gm);margin-bottom:6px">This percentage is the share each side bears. It is separate from who paid cash.</div>
           <div class="so-row">
             <div><div class="so-label" style="color:var(--gm)">Owner %</div><input class="fi-sm" type="number" id="act-owner-pct" value="50" min="0" max="100" oninput="syncSplit('owner')"></div>
             <div class="so-eq">+</div>
             <div><div class="so-label" style="color:#856404">Partner %</div><input class="fi-sm" type="number" id="act-partner-pct" value="50" min="0" max="100" oninput="syncSplit('partner')"></div>
           </div>
-          <div id="split-warn" style="display:none;font-size:11px;color:var(--rd);margin-top:4px">⚠️ Must sum to 100%</div>
+          <div id="split-warn" style="display:none;font-size:12px;color:var(--rd);margin-top:4px">⚠️ Must sum to 100%</div>
           <div id="dist-preview" class="hidden" style="margin-top:8px">
             <div class="dist-table" id="dist-table"></div>
             <div class="dist-shares-row">
@@ -1047,7 +1063,7 @@
         <div id="labor-partner-note" class="hidden" style="background:#fce4ec;border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:12px;color:#880e4f;line-height:1.5">⚠️ This labor cost is <strong>deducted from partner's share only</strong>. Your 50% produce share is not affected.</div>
         <!-- Common -->
         <div class="frow">
-          <div class="fg" style="margin:0"><label class="fl">Date</label><input class="fi" type="date" id="act-date" onchange="rebuildCycleSelectForAdd()" style="padding:10px"></div>
+          <div class="fg" style="margin:0"><label class="fl">Date</label><input class="fi" type="date" id="act-date" onchange="rebuildCycleSelectForAdd();renderActivityGuidance()" style="padding:10px"></div>
           <div class="fg" id="act-note-wrap" style="margin:0"><label class="fl">Note</label><input class="fi" type="text" id="act-note" placeholder="optional" style="padding:10px"></div>
         </div>
         <div class="attachment-box">
@@ -1059,7 +1075,7 @@
           </div>
           <input class="hidden" id="act-photo-input" type="file" accept="image/*" capture="environment" multiple onchange="handleActivityPhotoFiles(this.files);this.value=''">
         </div>
-        <div style="background:var(--bll);border-radius:9px;padding:10px 12px;margin:10px 0 0">
+        <div id="activity-weather-toggle-wrap" class="hidden" style="background:var(--bll);border-radius:9px;padding:10px 12px;margin:10px 0 0">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--bl);font-weight:700">
             <input type="checkbox" id="act-wx-enabled" onchange="toggleActWeatherFields()" style="width:18px;height:18px;accent-color:var(--bl)"> Add to weather action log
           </label>
@@ -1102,7 +1118,7 @@
           <option value="0">Never</option><option value="1">Every day</option><option value="3">Every 3 days</option><option value="7">Every week</option><option value="14">Every 2 weeks</option>
         </select></div>
       <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13px;margin-top:6px"><input type="checkbox" id="bk-auto" onchange="setAutoBackup(this.checked)" style="width:18px;height:18px;margin-top:2px;accent-color:var(--gm)"><span>Also save an automatic copy on this phone (Documents/AdilFarm), keeping the last two</span></label>
-      <div id="bk-auto-status" style="font-size:11px;color:var(--g4);margin-top:6px"></div>
+      <div id="bk-auto-status" style="font-size:12px;color:var(--g4);margin-top:6px"></div>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
         <button class="btn-s" style="width:auto;padding:8px 12px;font-size:12px;margin:0" onclick="afmRestorePreImportSnapshot()">↩️ Undo last import</button>
         <button class="btn-s" style="width:auto;padding:8px 12px;font-size:12px;margin:0" onclick="afmCopyErrorLog()">🧾 Copy error log</button>
@@ -1186,6 +1202,7 @@ function filterTasks(el, filter) {
 }
 </script>
 <!-- Export libraries -->
+<script src="theme-adapter.js?v=contrast-2026-11-27"></script>
 <script src="settings.js"></script>
 <script src="farm-knowledge-data.js"></script>
 <script src="farm-knowledge.js"></script>
@@ -1311,7 +1328,7 @@ function filterTasks(el, filter) {
 </script>
 <style>
 /* ── Crop Season Plan styles ── */
-.csp-table th { font-size:10px; text-align:left; padding:7px 6px; background:var(--g1); color:var(--g4); text-transform:uppercase; letter-spacing:.3px; white-space:normal; line-height:1.3 }
+.csp-table th { font-size:12px; text-align:left; padding:7px 6px; background:var(--g1); color:var(--g4); text-transform:uppercase; letter-spacing:.3px; white-space:normal; line-height:1.3 }
 .csp-table td { padding:8px 6px; border-bottom:1px solid var(--g1); vertical-align:top }
 .csp-stage-header td { background:var(--gll); padding:5px 8px; border-bottom:none }
 .csp-row-critical td:first-child { border-left:3px solid var(--gm) }

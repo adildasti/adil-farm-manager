@@ -10,6 +10,12 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   } }).then(dom => setTimeout(async () => {
   const w = dom.window, ev = c => w.eval(c), res = [], d = w.document;
   const check = (n, ok, x) => res.push((ok ? 'PASS ' : 'FAIL ') + n + (x !== undefined ? '  -> ' + x : ''));
+  const startedAt=Date.now(); let ready=false;
+  while(!ready&&Date.now()-startedAt<20000) {
+    try { ready=ev(`typeof S==='object' && typeof showPage==='function' && typeof openSacHarvestModal==='function' && typeof FARM_SETTINGS==='object' && typeof _afmStorageReady!=='undefined' && _afmStorageReady===true`); } catch(_) {}
+    if(!ready) await new Promise(r=>setTimeout(r,100));
+  }
+  if(!ready) { console.log('startup/runtime errors:',JSON.stringify([...new Set(errors)])); throw new Error('App and local storage did not finish loading'); }
   const setv = (id, v) => { const e = d.getElementById(id); if(!e) { console.log(res.join('\n')); console.log('LAST TOAST:', d.getElementById('toast') && d.getElementById('toast').textContent); throw new Error('missing #' + id); } e.value = v; };
   ev(`S.fields=[{id:'f1',name:'Bans Wala',acres:5},{id:'f2',name:'Kikar',acres:4}]; S.partners=[{id:'pa',name:'Ali',share:50},{id:'pb',name:'Bilal',share:50}]; S.activities=[]; S.crops=[{id:'crop-cotton',knowledgeId:'cotton',name:'Cotton',emoji:'🌿'}];`);
   const cropOpt = ev(`(function(){const h=cropOptions('Cotton');return /Cotton/.test(h)})()`);
@@ -104,4 +110,4 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   console.log(res.join('\n'));
   console.log('\nJS errors:', errors.length ? errors.slice(0, 5) : 'none');
   process.exit(res.some(r => r.startsWith('FAIL')) || errors.length ? 1 : 0);
-}, 2500));
+}, 0));

@@ -772,13 +772,13 @@ const ENGINE = (() => {
       const st = SEVERITY_STYLE[ev.severity] || SEVERITY_STYLE.INFO;
       return `<div style="background:${st.bg};border-left:3px solid ${st.border};border-radius:8px;padding:8px 10px;margin-bottom:6px;cursor:pointer" onclick="showPage('engine')">
         <div style="font-size:12px;font-weight:700;color:${st.text}">${TYPE_ICON[ev.type] || '•'} ${ev.title}</div>
-        <div style="font-size:10px;color:var(--g4);margin-top:2px;line-height:1.4">${ev.detail.substring(0, 80)}${ev.detail.length > 80 ? '…' : ''}</div>
-        ${ev.salineAlert ? `<div style="font-size:10px;color:var(--rd);margin-top:3px;font-weight:600">${ev.salineAlert}</div>` : ''}
+        <div style="font-size:12px;color:var(--g4);margin-top:2px;line-height:1.4">${ev.detail.substring(0, 80)}${ev.detail.length > 80 ? '…' : ''}</div>
+        ${ev.salineAlert ? `<div style="font-size:12px;color:var(--rd);margin-top:3px;font-weight:600">${ev.salineAlert}</div>` : ''}
       </div>`;
     }).join('');
 
     if (state.dailyTimeline.length > shown.length) {
-      el.innerHTML += `<div style="text-align:center;padding:4px;font-size:11px;color:var(--gl);cursor:pointer;font-weight:600" onclick="showPage('engine')">+ ${state.dailyTimeline.length - shown.length} more actions →</div>`;
+      el.innerHTML += `<div style="text-align:center;padding:4px;font-size:12px;color:var(--gl);cursor:pointer;font-weight:600" onclick="showPage('engine')">+ ${state.dailyTimeline.length - shown.length} more actions →</div>`;
     }
   }
 
@@ -815,18 +815,18 @@ const ENGINE = (() => {
     let html = '';
 
     if (todayEvents.length) {
-      html += `<div style="font-size:11px;font-weight:700;color:var(--rd);text-transform:uppercase;letter-spacing:.6px;padding:12px 16px 6px">🔴 Today / Overdue</div>`;
+      html += `<div style="font-size:12px;font-weight:700;color:var(--rd);text-transform:uppercase;letter-spacing:.6px;padding:12px 16px 6px">🔴 Today / Overdue</div>`;
       html += todayEvents.map(ev => renderTimelineCard(ev)).join('');
     }
 
     if (upcomingEvents.length) {
-      html += `<div style="font-size:11px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.6px;padding:12px 16px 6px">📅 Upcoming</div>`;
+      html += `<div style="font-size:12px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.6px;padding:12px 16px 6px">📅 Upcoming</div>`;
       html += upcomingEvents.map(ev => renderTimelineCard(ev)).join('');
     }
 
     // Climate alerts section
     if (state.climateAlerts.length) {
-      html += `<div style="font-size:11px;font-weight:700;color:var(--bl);text-transform:uppercase;letter-spacing:.6px;padding:12px 16px 6px">🌦️ Climate Intelligence</div>`;
+      html += `<div style="font-size:12px;font-weight:700;color:var(--bl);text-transform:uppercase;letter-spacing:.6px;padding:12px 16px 6px">🌦️ Climate Intelligence</div>`;
       html += state.climateAlerts.map(a => {
         const st = SEVERITY_STYLE[a.severity] || SEVERITY_STYLE.MEDIUM;
         return `<div style="background:${st.bg};border-left:3px solid ${st.border};border-radius:10px;padding:11px 12px;margin:0 12px 7px">
@@ -841,18 +841,18 @@ const ENGINE = (() => {
   function renderTimelineCard(ev) {
     const st = SEVERITY_STYLE[ev.severity] || SEVERITY_STYLE.INFO;
     const icon = TYPE_ICON[ev.type] || '•';
-    const cropBadge = ev.crop ? `<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm);margin-left:4px">${ev.crop}</span>` : '';
-    const fieldBadge = ev.fields?.length ? `<span style="font-size:10px;color:var(--g4)">${ev.fields.join(', ')}</span>` : '';
+    const cropBadge = ev.crop ? `<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm);margin-left:4px">${ev.crop}</span>` : '';
+    const fieldBadge = ev.fields?.length ? `<span style="font-size:12px;color:var(--g4)">${ev.fields.join(', ')}</span>` : '';
 
     return `<div style="background:${st.bg};border-left:3px solid ${st.border};border-radius:10px;padding:11px 12px;margin:0 12px 7px">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:6px">
         <div style="flex:1">
           <div style="font-size:12px;font-weight:700;color:${st.text}">${icon} ${ev.title}</div>
           <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">${cropBadge}${fieldBadge}</div>
-          <div style="font-size:11px;color:var(--g7);margin-top:4px;line-height:1.5">${ev.detail}</div>
-          ${ev.salineAlert ? `<div style="font-size:11px;color:var(--rd);margin-top:3px;font-weight:600">${ev.salineAlert}</div>` : ''}
+          <div style="font-size:12px;color:var(--g7);margin-top:4px;line-height:1.5">${ev.detail}</div>
+          ${ev.salineAlert ? `<div style="font-size:12px;color:var(--rd);margin-top:3px;font-weight:600">${ev.salineAlert}</div>` : ''}
         </div>
-        <div style="font-size:9px;color:var(--g4);text-align:right;flex-shrink:0;margin-top:2px">${ev.date ? new Date(ev.date+'T00:00:00').toLocaleDateString('en-PK',{day:'numeric',month:'short'}) : 'Today'}</div>
+        <div style="font-size:12px;color:var(--g4);text-align:right;flex-shrink:0;margin-top:2px">${ev.date ? new Date(ev.date+'T00:00:00').toLocaleDateString('en-PK',{day:'numeric',month:'short'}) : 'Today'}</div>
       </div>
     </div>`;
   }
@@ -869,21 +869,21 @@ const ENGINE = (() => {
     el.innerHTML = sections.map(s => {
       if (!s.events.length) return '';
       return `<div style="margin-bottom:6px">
-        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;padding:12px 16px 6px;color:var(--g4)">${s.title}</div>
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;padding:12px 16px 6px;color:var(--g4)">${s.title}</div>
         ${s.events.slice(0, 6).map(ev => {
           const isProjected = ev.isProjected;
           return `<div style="background:#fff;border-left:3px solid ${s.color};border-radius:8px;padding:9px 12px;margin:0 12px 5px;${isProjected ? 'opacity:0.65;' : ''}">
             <div style="display:flex;justify-content:space-between;align-items:flex-start">
               <div style="flex:1">
-                <div style="font-size:12px;font-weight:700;color:var(--g7)">${ev.label}${isProjected ? ' <span style="font-size:9px;color:var(--g4)">(forecast)</span>' : ''}</div>
-                <div style="font-size:10px;color:var(--g4);margin-top:2px">${ev.detail}</div>
-                ${ev.fields?.length ? `<div style="font-size:10px;color:var(--gl);margin-top:2px">${ev.fields.join(', ')}</div>` : ''}
+                <div style="font-size:12px;font-weight:700;color:var(--g7)">${ev.label}${isProjected ? ' <span style="font-size:12px;color:var(--g4)">(forecast)</span>' : ''}</div>
+                <div style="font-size:12px;color:var(--g4);margin-top:2px">${ev.detail}</div>
+                ${ev.fields?.length ? `<div style="font-size:12px;color:var(--gl);margin-top:2px">${ev.fields.join(', ')}</div>` : ''}
               </div>
-              <div style="font-size:11px;font-weight:600;color:${s.color};text-align:right;flex-shrink:0;margin-left:8px">${ev.date ? new Date(ev.date+'T00:00:00').toLocaleDateString('en-PK',{day:'numeric',month:'short'}) : ''}</div>
+              <div style="font-size:12px;font-weight:600;color:${s.color};text-align:right;flex-shrink:0;margin-left:8px">${ev.date ? new Date(ev.date+'T00:00:00').toLocaleDateString('en-PK',{day:'numeric',month:'short'}) : ''}</div>
             </div>
           </div>`;
         }).join('')}
-        ${s.events.length > 6 ? `<div style="font-size:11px;color:var(--g4);text-align:center;padding:4px 0">+ ${s.events.length - 6} more events</div>` : ''}
+        ${s.events.length > 6 ? `<div style="font-size:12px;color:var(--g4);text-align:center;padding:4px 0">+ ${s.events.length - 6} more events</div>` : ''}
       </div>`;
     }).join('');
 
@@ -912,19 +912,19 @@ const ENGINE = (() => {
       const progressBar = `<div style="background:var(--g2);border-radius:3px;height:6px;margin:8px 0 4px;overflow:hidden">
         <div style="height:100%;background:var(--gl);border-radius:3px;width:${s.stageProgress}%"></div>
       </div>
-      <div style="display:flex;justify-content:space-between;font-size:9px;color:var(--g4)">
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--g4)">
         <span>Sown ${s.daysSinceSow !== null ? s.daysSinceSow + 'd ago' : '—'}</span>
         <span>${s.stageProgress}%</span>
         <span>${s.daysToHarvest !== null ? s.daysToHarvest + 'd to harvest' : '—'}</span>
       </div>`;
 
       const harvestNote = hf ? (
-        hf.isLater ? `<div style="font-size:10px;color:#856404;margin-top:4px">⚠️ Harvest may be ${Math.abs(hf.daysVariance)}d later than planned (climate adjustment).</div>`
-        : hf.isEarlier ? `<div style="font-size:10px;color:var(--gm);margin-top:4px">✅ Harvest may be ${Math.abs(hf.daysVariance)}d earlier than planned.</div>`
+        hf.isLater ? `<div style="font-size:12px;color:#856404;margin-top:4px">⚠️ Harvest may be ${Math.abs(hf.daysVariance)}d later than planned (climate adjustment).</div>`
+        : hf.isEarlier ? `<div style="font-size:12px;color:var(--gm);margin-top:4px">✅ Harvest may be ${Math.abs(hf.daysVariance)}d earlier than planned.</div>`
         : ''
       ) : '';
 
-      const irrNote = irr ? `<div style="font-size:11px;margin-top:8px;padding:6px 8px;background:var(--bll);border-radius:7px;color:${irrColor}">
+      const irrNote = irr ? `<div style="font-size:12px;margin-top:8px;padding:6px 8px;background:var(--bll);border-radius:7px;color:${irrColor}">
         💧 Next irrigation: ${irr.daysUntilIrr !== null ? (irr.daysUntilIrr <= 0 ? 'OVERDUE' : 'in ' + irr.daysUntilIrr + 'd') : '—'} (${irr.nextIrrDate ? new Date(irr.nextIrrDate+'T00:00:00').toLocaleDateString('en-PK',{day:'numeric',month:'short'}) : '—'})
         ${irr.salineBlendAlert ? '<br><span style="color:var(--rd)">⚠ Review irrigation-water test results and local guidance.</span>' : ''}
       </div>` : '';
@@ -932,17 +932,17 @@ const ENGINE = (() => {
       const upcomingFerts = cc.fertSchedule
         .filter(f => f.urgency !== 'UPCOMING' || f.daysUntil <= 14)
         .slice(0, 2);
-      const fertNote = upcomingFerts.length ? `<div style="font-size:11px;margin-top:6px;color:var(--gm)">${upcomingFerts.map(f => `🌿 ${f.item} (${f.daysUntil <= 0 ? 'OVERDUE' : 'in ' + f.daysUntil + 'd'})`).join('<br>')}</div>` : '';
+      const fertNote = upcomingFerts.length ? `<div style="font-size:12px;margin-top:6px;color:var(--gm)">${upcomingFerts.map(f => `🌿 ${f.item} (${f.daysUntil <= 0 ? 'OVERDUE' : 'in ' + f.daysUntil + 'd'})`).join('<br>')}</div>` : '';
 
       return `<div class="card" style="margin:0 12px 10px">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
           <div>
             <div style="font-size:15px;font-weight:700">${cycle.emoji || '🌱'} ${cycle.crop}</div>
-            <div style="font-size:11px;color:var(--g4)">${cycle.fields.join(', ')}</div>
+            <div style="font-size:12px;color:var(--g4)">${cycle.fields.join(', ')}</div>
           </div>
           <div style="text-align:right">
             <div style="font-size:12px;font-weight:700;color:var(--bl)">${s.currentStage}</div>
-            <div style="font-size:10px;color:var(--g4)">Day ${s.daysSinceSow ?? '?'} of ${s.totalDays}</div>
+            <div style="font-size:12px;color:var(--g4)">Day ${s.daysSinceSow ?? '?'} of ${s.totalDays}</div>
           </div>
         </div>
         ${progressBar}
@@ -964,26 +964,26 @@ const ENGINE = (() => {
     let html = '';
 
     if (rd.warnings.length) {
-      html += `<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;padding:12px 16px 6px;color:var(--rd)">⚠️ Resistance Warnings</div>`;
+      html += `<div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;padding:12px 16px 6px;color:var(--rd)">⚠️ Resistance Warnings</div>`;
       html += rd.warnings.map(w => {
         const st = SEVERITY_STYLE[w.severity] || SEVERITY_STYLE.MEDIUM;
         return `<div style="background:${st.bg};border-left:3px solid ${st.border};border-radius:8px;padding:10px 12px;margin:0 12px 6px">
           <div style="font-size:12px;font-weight:700;color:${st.text}">${w.type} Group ${w.group}: ${w.count} uses</div>
-          <div style="font-size:11px;color:var(--g7);margin-top:3px">${w.message}</div>
+          <div style="font-size:12px;color:var(--g7);margin-top:3px">${w.message}</div>
         </div>`;
       }).join('');
     }
 
     // Chemistry history by field
-    html += `<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;padding:12px 16px 6px;color:var(--g4)">🔬 Chemistry History</div>`;
+    html += `<div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;padding:12px 16px 6px;color:var(--g4)">🔬 Chemistry History</div>`;
     Object.entries(rd.memory).forEach(([field, crops]) => {
       Object.entries(crops).forEach(([crop, rec]) => {
         if (!rec.chemicals.length) return;
         html += `<div class="card-sm" style="margin:0 12px 5px">
           <div style="font-size:12px;font-weight:700">${rec.field} — ${rec.crop}</div>
-          <div style="font-size:11px;color:var(--g4);margin-top:2px">${rec.sprayCount} sprays · Last: ${rec.lastSprayDate ? new Date(rec.lastSprayDate+'T00:00:00').toLocaleDateString('en-PK',{day:'numeric',month:'short'}) : '—'}</div>
-          <div style="font-size:11px;color:var(--g7);margin-top:4px">Chemicals: ${rec.chemicals.join(', ')}</div>
-          ${Object.keys(rec.irac).length ? `<div style="font-size:10px;color:var(--g4);margin-top:2px">IRAC groups used: ${Object.entries(rec.irac).map(([g,c]) => `Gr.${g}×${c}`).join(', ')}</div>` : ''}
+          <div style="font-size:12px;color:var(--g4);margin-top:2px">${rec.sprayCount} sprays · Last: ${rec.lastSprayDate ? new Date(rec.lastSprayDate+'T00:00:00').toLocaleDateString('en-PK',{day:'numeric',month:'short'}) : '—'}</div>
+          <div style="font-size:12px;color:var(--g7);margin-top:4px">Chemicals: ${rec.chemicals.join(', ')}</div>
+          ${Object.keys(rec.irac).length ? `<div style="font-size:12px;color:var(--g4);margin-top:2px">IRAC groups used: ${Object.entries(rec.irac).map(([g,c]) => `Gr.${g}×${c}`).join(', ')}</div>` : ''}
         </div>`;
       });
     });
@@ -1604,7 +1604,7 @@ const ENGINE = (() => {
       const meta = TYPE_META[e.type] || {icon:'•'};
       return `<div style="background:${st.bg};border-left:3px solid ${st.border};border-radius:8px;padding:8px 10px;margin-bottom:6px;cursor:pointer" onclick="showPage('engine')">
         <div style="font-size:12px;font-weight:700;color:${st.text}">${meta.icon} ${escHtml(e.title)}</div>
-        <div style="font-size:10px;color:var(--g4);margin-top:2px;line-height:1.4">${escHtml(e.crop || 'Farm')}${e.fields.length ? ' · ' + escHtml(e.fields.join(', ')) : ''}</div>
+        <div style="font-size:12px;color:var(--g4);margin-top:2px;line-height:1.4">${escHtml(e.crop || 'Farm')}${e.fields.length ? ' · ' + escHtml(e.fields.join(', ')) : ''}</div>
       </div>`;
     }).join('');
   }
@@ -1660,21 +1660,21 @@ const ENGINE = (() => {
     const cycleSet = new Set(opsCycleFilter);
     const cycleOptions = (s.cycleComputations || []).filter(cc => !cropSet.size || cropSet.has(cc.cycle.crop));
     const hasFilter = cropSet.size || cycleSet.size;
-    const chipStyle = active => `border:1px solid ${active ? 'var(--gl)' : 'var(--g2)'};background:${active ? 'var(--gp)' : '#fff'};color:${active ? 'var(--gm)' : 'var(--g7)'};border-radius:18px;padding:6px 10px;font-size:11px;font-weight:800;font-family:var(--fn);cursor:pointer;white-space:nowrap`;
+    const chipStyle = active => `border:1px solid ${active ? 'var(--gl)' : 'var(--g2)'};background:${active ? 'var(--gp)' : '#fff'};color:${active ? 'var(--gm)' : 'var(--g7)'};border-radius:18px;padding:6px 10px;font-size:12px;font-weight:800;font-family:var(--fn);cursor:pointer;white-space:nowrap`;
     return `<div style="background:#fff;border:1px solid var(--g2);border-radius:12px;margin:10px 12px 8px;padding:10px 11px">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:8px">
         <div style="font-size:12px;font-weight:900;color:var(--g7)">Operations Filter</div>
         <div style="display:flex;gap:6px;align-items:center">
-          <span style="font-size:10px;color:var(--g4);font-weight:800">${filteredOpen}/${totalOpen} open</span>
-          ${hasFilter ? `<button onclick="ENGINE.clearOpsFilters()" style="border:none;background:var(--rl);color:var(--rd);border-radius:14px;padding:5px 9px;font-size:10px;font-weight:800;font-family:var(--fn);cursor:pointer">Clear</button>` : ''}
+          <span style="font-size:12px;color:var(--g4);font-weight:800">${filteredOpen}/${totalOpen} open</span>
+          ${hasFilter ? `<button onclick="ENGINE.clearOpsFilters()" style="border:none;background:var(--rl);color:var(--rd);border-radius:14px;padding:5px 9px;font-size:12px;font-weight:800;font-family:var(--fn);cursor:pointer">Clear</button>` : ''}
         </div>
       </div>
-      <div style="font-size:9px;color:var(--g4);text-transform:uppercase;font-weight:900;margin-bottom:5px">Crops</div>
+      <div style="font-size:12px;color:var(--g4);text-transform:uppercase;font-weight:900;margin-bottom:5px">Crops</div>
       <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none">
         <button onclick="ENGINE.clearOpsCropFilter()" style="${chipStyle(!cropSet.size)}">All Crops</button>
         ${crops.map(c => `<button onclick="ENGINE.toggleOpsCrop('${encodeURIComponent(c)}')" style="${chipStyle(cropSet.has(c))}">${cropEmoji(c)} ${escHtml(c)}</button>`).join('')}
       </div>
-      <div style="font-size:9px;color:var(--g4);text-transform:uppercase;font-weight:900;margin:3px 0 5px">Crop Cycles</div>
+      <div style="font-size:12px;color:var(--g4);text-transform:uppercase;font-weight:900;margin:3px 0 5px">Crop Cycles</div>
       <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none">
         <button onclick="ENGINE.clearOpsCycleFilter()" style="${chipStyle(!cycleSet.size)}">All Cycles</button>
         ${cycleOptions.map(cc => {
@@ -1703,12 +1703,12 @@ const ENGINE = (() => {
     const urgentFiltered = pending.filter(e => e.severity === 'HIGH').length;
     const cycleCount = activeOpsCycles(s).length;
     let html = filterHtml + `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 12px">
-      <div style="background:#fff;border:1px solid var(--g2);border-radius:9px;padding:8px;text-align:center"><div style="font-size:16px;font-weight:800;color:var(--rd)">${urgentFiltered}</div><div style="font-size:9px;color:var(--g4)">Urgent</div></div>
-      <div style="background:#fff;border:1px solid var(--g2);border-radius:9px;padding:8px;text-align:center"><div style="font-size:16px;font-weight:800;color:var(--gm)">${cycleCount}</div><div style="font-size:9px;color:var(--g4)">Cycles</div></div>
-      <div style="background:#fff;border:1px solid var(--g2);border-radius:9px;padding:8px;text-align:center"><div style="font-size:16px;font-weight:800;color:var(--bl)">${filteredObservationCount()}</div><div style="font-size:9px;color:var(--g4)">Field Logs</div></div>
+      <div style="background:#fff;border:1px solid var(--g2);border-radius:9px;padding:8px;text-align:center"><div style="font-size:16px;font-weight:800;color:var(--rd)">${urgentFiltered}</div><div style="font-size:12px;color:var(--g4)">Urgent</div></div>
+      <div style="background:#fff;border:1px solid var(--g2);border-radius:9px;padding:8px;text-align:center"><div style="font-size:16px;font-weight:800;color:var(--gm)">${cycleCount}</div><div style="font-size:12px;color:var(--g4)">Cycles</div></div>
+      <div style="background:#fff;border:1px solid var(--g2);border-radius:9px;padding:8px;text-align:center"><div style="font-size:16px;font-weight:800;color:var(--bl)">${filteredObservationCount()}</div><div style="font-size:12px;color:var(--g4)">Field Logs</div></div>
     </div>`;
-    if(todayItems.length) html += '<div style="font-size:11px;font-weight:800;color:var(--rd);text-transform:uppercase;padding:10px 16px 6px">Today / Overdue</div>' + todayItems.map(renderEventCard).join('');
-    if(upcoming.length) html += '<div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;padding:10px 16px 6px">Upcoming</div>' + upcoming.slice(0, 20).map(renderEventCard).join('');
+    if(todayItems.length) html += '<div style="font-size:12px;font-weight:800;color:var(--rd);text-transform:uppercase;padding:10px 16px 6px">Today / Overdue</div>' + todayItems.map(renderEventCard).join('');
+    if(upcoming.length) html += '<div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;padding:10px 16px 6px">Upcoming</div>' + upcoming.slice(0, 20).map(renderEventCard).join('');
     el.innerHTML = html;
   }
 
@@ -1720,26 +1720,26 @@ const ENGINE = (() => {
         <div style="flex:1;min-width:0">
           <div style="font-size:12px;font-weight:800;color:${st.text}">${meta.icon} ${escHtml(e.title)}</div>
           <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px">
-            ${e.crop ? `<span style="font-size:10px;background:var(--gp);color:var(--gm);border-radius:9px;padding:2px 7px">${escHtml(e.crop)}</span>` : ''}
-            ${e.fields.length ? `<span style="font-size:10px;color:var(--g4)">${escHtml(e.fields.join(', '))}</span>` : ''}
-            ${e.logged ? '<span style="font-size:10px;background:var(--gp);color:var(--gm);border-radius:9px;padding:2px 7px">logged</span>' : ''}
+            ${e.crop ? `<span style="font-size:12px;background:var(--gp);color:var(--gm);border-radius:9px;padding:2px 7px">${escHtml(e.crop)}</span>` : ''}
+            ${e.fields.length ? `<span style="font-size:12px;color:var(--g4)">${escHtml(e.fields.join(', '))}</span>` : ''}
+            ${e.logged ? '<span style="font-size:12px;background:var(--gp);color:var(--gm);border-radius:9px;padding:2px 7px">logged</span>' : ''}
           </div>
-          <div style="font-size:11px;color:var(--g7);margin-top:4px;line-height:1.5">${escHtml(e.detail)}</div>
-          ${e.actionHint ? `<div style="font-size:10px;color:var(--g4);margin-top:4px;line-height:1.45">${escHtml(e.actionHint)}</div>` : ''}
+          <div style="font-size:12px;color:var(--g7);margin-top:4px;line-height:1.5">${escHtml(e.detail)}</div>
+          ${e.actionHint ? `<div style="font-size:12px;color:var(--g4);margin-top:4px;line-height:1.45">${escHtml(e.actionHint)}</div>` : ''}
           ${renderEventButtons(e)}
         </div>
-        <div style="font-size:10px;color:var(--g4);font-weight:700;white-space:nowrap">${fmtDateShort(e.date)}</div>
+        <div style="font-size:12px;color:var(--g4);font-weight:700;white-space:nowrap">${fmtDateShort(e.date)}</div>
       </div>
     </div>`;
   }
 
   function renderEventButtons(e) {
     if(e.logged) return '';
-    if(e.type === 'FINANCE') return `<div style="display:flex;gap:6px;margin-top:8px"><button onclick="${e.pid ? `khOpenPartyPage('${e.pid}')` : 'khOpenForecast()'}" style="border:1px solid var(--bl);background:var(--bll);color:var(--bl);border-radius:8px;padding:6px 9px;font-size:11px;font-weight:800;font-family:var(--fn);cursor:pointer">${e.pid ? 'Open in Khata' : 'Open forecast'}</button></div>`;
+    if(e.type === 'FINANCE') return `<div style="display:flex;gap:6px;margin-top:8px"><button onclick="${e.pid ? `khOpenPartyPage('${e.pid}')` : 'khOpenForecast()'}" style="border:1px solid var(--bl);background:var(--bll);color:var(--bl);border-radius:8px;padding:6px 9px;font-size:12px;font-weight:800;font-family:var(--fn);cursor:pointer">${e.pid ? 'Open in Khata' : 'Open forecast'}</button></div>`;
     const quickLabel = e.type === 'IRRIGATION' ? '✓ Done' : (e.type === 'SCOUTING' || e.type === 'DISEASE' || e.type === 'WEED') ? '✓ Clear' : '';
     return `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
-      ${quickLabel ? `<button onclick="ENGINE.quickTick('${e.key}')" style="border:1px solid var(--gl);background:var(--gp);color:var(--gm);border-radius:8px;padding:6px 9px;font-size:11px;font-weight:800;font-family:var(--fn);cursor:pointer">${quickLabel}</button>` : ''}
-      <button onclick="ENGINE.openEventLog('${e.key}')" style="border:1px solid var(--bl);background:var(--bll);color:var(--bl);border-radius:8px;padding:6px 9px;font-size:11px;font-weight:800;font-family:var(--fn);cursor:pointer">Log Result</button>
+      ${quickLabel ? `<button onclick="ENGINE.quickTick('${e.key}')" style="border:1px solid var(--gl);background:var(--gp);color:var(--gm);border-radius:8px;padding:6px 9px;font-size:12px;font-weight:800;font-family:var(--fn);cursor:pointer">${quickLabel}</button>` : ''}
+      <button onclick="ENGINE.openEventLog('${e.key}')" style="border:1px solid var(--bl);background:var(--bll);color:var(--bl);border-radius:8px;padding:6px 9px;font-size:12px;font-weight:800;font-family:var(--fn);cursor:pointer">Log Result</button>
     </div>`;
   }
 
@@ -1759,23 +1759,23 @@ const ENGINE = (() => {
       const list = s.multiCalendar[key] || [];
       if(!list.length) {
         return `<div style="margin-bottom:8px">
-          <div style="font-size:11px;font-weight:800;text-transform:uppercase;padding:12px 16px 6px;color:var(--g4)">${title}</div>
+          <div style="font-size:12px;font-weight:800;text-transform:uppercase;padding:12px 16px 6px;color:var(--g4)">${title}</div>
           <div style="background:#fff;border-left:3px solid ${color};border-radius:8px;padding:9px 12px;margin:0 12px 5px">
             <div style="font-size:12px;font-weight:700;color:var(--g4)">No active events</div>
-            <div style="font-size:10px;color:var(--g4);margin-top:2px">This calendar will populate from crop cycles, field logs, weather, and ledger activity.</div>
+            <div style="font-size:12px;color:var(--g4);margin-top:2px">This calendar will populate from crop cycles, field logs, weather, and ledger activity.</div>
           </div>
         </div>`;
       }
       return `<div style="margin-bottom:8px">
-        <div style="font-size:11px;font-weight:800;text-transform:uppercase;padding:12px 16px 6px;color:var(--g4)">${title}</div>
+        <div style="font-size:12px;font-weight:800;text-transform:uppercase;padding:12px 16px 6px;color:var(--g4)">${title}</div>
         ${list.slice(0, 8).map(item => `<div style="background:#fff;border-left:3px solid ${color};border-radius:8px;padding:9px 12px;margin:0 12px 5px">
           <div style="display:flex;justify-content:space-between;gap:8px">
             <div style="flex:1;min-width:0">
-              <div style="font-size:12px;font-weight:800;color:var(--g7)">${escHtml(item.label)}${item.logged ? ' <span style="font-size:9px;color:var(--gm)">logged</span>' : ''}</div>
-              <div style="font-size:10px;color:var(--g4);margin-top:2px">${escHtml(item.detail || '')}</div>
-              ${item.fields?.length ? `<div style="font-size:10px;color:var(--gl);margin-top:2px">${escHtml(item.fields.join(', '))}</div>` : ''}
+              <div style="font-size:12px;font-weight:800;color:var(--g7)">${escHtml(item.label)}${item.logged ? ' <span style="font-size:12px;color:var(--gm)">logged</span>' : ''}</div>
+              <div style="font-size:12px;color:var(--g4);margin-top:2px">${escHtml(item.detail || '')}</div>
+              ${item.fields?.length ? `<div style="font-size:12px;color:var(--gl);margin-top:2px">${escHtml(item.fields.join(', '))}</div>` : ''}
             </div>
-            <div style="font-size:11px;font-weight:800;color:${color};white-space:nowrap">${fmtDateShort(item.date)}</div>
+            <div style="font-size:12px;font-weight:800;color:${color};white-space:nowrap">${fmtDateShort(item.date)}</div>
           </div>
         </div>`).join('')}
       </div>`;
@@ -1791,14 +1791,14 @@ const ENGINE = (() => {
       const c = cc.cycle, st = cc.stages, prof = profile(c.crop), obs = cc.actual.lastObservation;
       return `<div class="card" style="margin:0 12px 10px">
         <div style="display:flex;justify-content:space-between;gap:10px">
-          <div><div style="font-size:15px;font-weight:800">${cropEmoji(c.crop)} ${escHtml(c.crop)}</div><div style="font-size:11px;color:var(--g4)">${escHtml(c.fields.join(', '))}</div></div>
-          <div style="text-align:right"><div style="font-size:12px;font-weight:800;color:var(--bl)">${escHtml(st.currentStage)}</div><div style="font-size:10px;color:var(--g4)">${st.referenceOnly?'Reference stage · verify in field<br>':''}Day ${st.daysSinceSow ?? '-'}</div></div>
+          <div><div style="font-size:15px;font-weight:800">${cropEmoji(c.crop)} ${escHtml(c.crop)}</div><div style="font-size:12px;color:var(--g4)">${escHtml(c.fields.join(', '))}</div></div>
+          <div style="text-align:right"><div style="font-size:12px;font-weight:800;color:var(--bl)">${escHtml(st.currentStage)}</div><div style="font-size:12px;color:var(--g4)">${st.referenceOnly?'Reference stage · verify in field<br>':''}Day ${st.daysSinceSow ?? '-'}</div></div>
         </div>
         <div style="height:6px;background:var(--g2);border-radius:4px;margin:9px 0 4px;overflow:hidden"><div style="height:100%;width:${st.stageProgress}%;background:var(--gl)"></div></div>
-        <div style="display:flex;justify-content:space-between;font-size:9px;color:var(--g4)"><span>${st.stageProgress}% complete</span><span>${st.daysToHarvest !== null ? st.daysToHarvest + 'd to harvest' : 'Harvest not set'}</span></div>
-        <div style="font-size:11px;color:var(--g7);line-height:1.5;margin-top:8px"><b>Crop focus:</b> ${escHtml(prof.focus)}<br><b>Rule:</b> ${escHtml(prof.sprayRule)}</div>
-        <div style="font-size:10px;color:var(--g4);line-height:1.5;margin-top:5px">${prof.sensitivities.map(escHtml).join(' · ')}</div>
-        <div style="font-size:11px;margin-top:8px;background:var(--g1);border-radius:8px;padding:7px 8px;color:var(--g7)">
+        <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--g4)"><span>${st.stageProgress}% complete</span><span>${st.daysToHarvest !== null ? st.daysToHarvest + 'd to harvest' : 'Harvest not set'}</span></div>
+        <div style="font-size:12px;color:var(--g7);line-height:1.5;margin-top:8px"><b>Crop focus:</b> ${escHtml(prof.focus)}<br><b>Rule:</b> ${escHtml(prof.sprayRule)}</div>
+        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-top:5px">${prof.sensitivities.map(escHtml).join(' · ')}</div>
+        <div style="font-size:12px;margin-top:8px;background:var(--g1);border-radius:8px;padding:7px 8px;color:var(--g7)">
           Actuals: Irr ${cc.actual.lastIrrigation ? fmtDateShort(cc.actual.lastIrrigation) : '-'} · Fert ${cc.actual.lastFertilizer ? fmtDateShort(cc.actual.lastFertilizer) : '-'} · Spray ${cc.actual.lastSpray ? fmtDateShort(cc.actual.lastSpray) : '-'}<br>
           Last field log: ${obs ? `${escHtml(obs.kind)} ${obs.pest ? '(' + escHtml(obs.pest) + ')' : ''} on ${fmtDateShort(obs.date)}` : 'none'}
         </div>
@@ -1812,8 +1812,8 @@ const ENGINE = (() => {
       el.innerHTML = '<div style="padding:32px;text-align:center;color:var(--g4)">No spray history yet. Log active ingredient after every spray.</div>';
       return;
     }
-    const warnHtml = s.resistanceData.warnings.length ? '<div style="font-size:11px;font-weight:800;color:var(--rd);text-transform:uppercase;padding:12px 16px 6px">Warnings</div>' + s.resistanceData.warnings.map(w => `<div style="background:var(--rl);border-left:3px solid var(--rd);border-radius:8px;padding:10px 12px;margin:0 12px 6px"><div style="font-size:12px;font-weight:800;color:var(--rd)">${escHtml(w.group)} x${w.count}</div><div style="font-size:11px;color:var(--g7)">${escHtml(w.message)}</div></div>`).join('') : '';
-    el.innerHTML = warnHtml + '<div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;padding:12px 16px 6px">Chemistry Memory</div>' + recs.map(r => `<div class="card-sm" style="margin:0 12px 6px"><div style="font-size:12px;font-weight:800">${escHtml(r.field)} · ${escHtml(r.crop)}</div><div style="font-size:11px;color:var(--g4);margin-top:2px">${r.sprayCount} sprays · Last ${r.lastSprayDate ? fmtDateShort(r.lastSprayDate) : '-'}</div><div style="font-size:11px;color:var(--g7);margin-top:4px">${escHtml(r.chemicals.join(', ') || 'No chemical parsed')}</div><div style="font-size:10px;color:var(--g4);margin-top:2px">${escHtml(Object.entries(r.groups).map(([g,c]) => `${g} x${c}`).join(', '))}</div></div>`).join('');
+    const warnHtml = s.resistanceData.warnings.length ? '<div style="font-size:12px;font-weight:800;color:var(--rd);text-transform:uppercase;padding:12px 16px 6px">Warnings</div>' + s.resistanceData.warnings.map(w => `<div style="background:var(--rl);border-left:3px solid var(--rd);border-radius:8px;padding:10px 12px;margin:0 12px 6px"><div style="font-size:12px;font-weight:800;color:var(--rd)">${escHtml(w.group)} x${w.count}</div><div style="font-size:12px;color:var(--g7)">${escHtml(w.message)}</div></div>`).join('') : '';
+    el.innerHTML = warnHtml + '<div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;padding:12px 16px 6px">Chemistry Memory</div>' + recs.map(r => `<div class="card-sm" style="margin:0 12px 6px"><div style="font-size:12px;font-weight:800">${escHtml(r.field)} · ${escHtml(r.crop)}</div><div style="font-size:12px;color:var(--g4);margin-top:2px">${r.sprayCount} sprays · Last ${r.lastSprayDate ? fmtDateShort(r.lastSprayDate) : '-'}</div><div style="font-size:12px;color:var(--g7);margin-top:4px">${escHtml(r.chemicals.join(', ') || 'No chemical parsed')}</div><div style="font-size:12px;color:var(--g4);margin-top:2px">${escHtml(Object.entries(r.groups).map(([g,c]) => `${g} x${c}`).join(', '))}</div></div>`).join('');
   }
 
   function renderFieldLog(el, s) {
@@ -1826,11 +1826,11 @@ const ENGINE = (() => {
       <div style="display:flex;justify-content:space-between;gap:8px">
         <div style="flex:1;min-width:0">
           <div style="font-size:12px;font-weight:800">${escHtml(o.kind || 'Field Log')}${o.pest ? ' · ' + escHtml(o.pest) : ''}</div>
-          <div style="font-size:11px;color:var(--g4);margin-top:2px">${escHtml(o.crop || '')}${o.fields?.length ? ' · ' + escHtml(o.fields.join(', ')) : ''}</div>
-          ${o.note ? `<div style="font-size:11px;color:var(--g7);line-height:1.45;margin-top:4px">${escHtml(o.note)}</div>` : ''}
-          <div style="font-size:10px;color:${o.thresholdExceeded ? 'var(--rd)' : 'var(--gm)'};font-weight:800;margin-top:3px">${o.thresholdExceeded ? 'Threshold exceeded' : 'Below threshold / checked'}</div>
+          <div style="font-size:12px;color:var(--g4);margin-top:2px">${escHtml(o.crop || '')}${o.fields?.length ? ' · ' + escHtml(o.fields.join(', ')) : ''}</div>
+          ${o.note ? `<div style="font-size:12px;color:var(--g7);line-height:1.45;margin-top:4px">${escHtml(o.note)}</div>` : ''}
+          <div style="font-size:12px;color:${o.thresholdExceeded ? 'var(--rd)' : 'var(--gm)'};font-weight:800;margin-top:3px">${o.thresholdExceeded ? 'Threshold exceeded' : 'Below threshold / checked'}</div>
         </div>
-        <div style="text-align:right;flex-shrink:0"><div style="font-size:10px;color:var(--g4);font-weight:800">${fmtDateShort(o.date)}</div><button onclick="ENGINE.deleteObservation('${o.id}')" style="margin-top:4px;background:none;border:none;color:var(--rd);font-size:11px;cursor:pointer">Del</button></div>
+        <div style="text-align:right;flex-shrink:0"><div style="font-size:12px;color:var(--g4);font-weight:800">${fmtDateShort(o.date)}</div><button onclick="ENGINE.deleteObservation('${o.id}')" style="margin-top:4px;background:none;border:none;color:var(--rd);font-size:12px;cursor:pointer">Del</button></div>
       </div>
     </div>`).join('');
   }
@@ -1897,7 +1897,7 @@ const ENGINE = (() => {
     document.getElementById('generic-modal-body').innerHTML = `
       <div style="background:var(--g1);border-radius:10px;padding:10px 12px;margin-bottom:10px">
         <div style="font-size:12px;font-weight:800;color:var(--g7)">${escHtml(e.title)}</div>
-        <div style="font-size:11px;color:var(--g4);margin-top:3px;line-height:1.45">${escHtml(e.crop || 'Farm')} ${e.fields.length ? '· ' + escHtml(e.fields.join(', ')) : ''}</div>
+        <div style="font-size:12px;color:var(--g4);margin-top:3px;line-height:1.45">${escHtml(e.crop || 'Farm')} ${e.fields.length ? '· ' + escHtml(e.fields.join(', ')) : ''}</div>
       </div>
       <div class="frow">
         <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="eng-log-date" value="${today()}"></div>

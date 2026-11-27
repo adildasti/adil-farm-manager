@@ -353,17 +353,17 @@ function renderCropSeasonPlan() {
       <input class="csp-card-item${r.skip ? ' csp-item-muted' : ''}" style="width:100%;border:0;background:transparent;padding:4px 0;font-family:inherit;font-size:16px;font-weight:700;color:inherit" value="${esc(r.item)}" oninput="cspUpdateRow(${i},'item',this.value)" ${r.skip ? 'disabled' : ''}>
         <div class="csp-card-note">${esc(r.note)}${r.requiresReview?` <b style="color:#a16207">· Review before use</b>`:''}${r.referenceDosePerAc?` <span>Archived amount: ${esc(r.referenceDosePerAc)} ${esc(r.unit)} / acre</span>`:''}</div>
         <label class="csp-edit-label" style="display:block;margin:6px 0 3px">In-house advisory price key</label>
-        <select class="fsel" style="font-size:11px;padding:7px" onchange="cspLinkRowPrice(${i},this.value)" ${r.skip ? 'disabled' : ''}>
+        <select class="fsel" style="font-size:12px;padding:7px" onchange="cspLinkRowPrice(${i},this.value)" ${r.skip ? 'disabled' : ''}>
           <option value="">No linked price key · enter rate manually</option>
           ${(CROP_SEASON_DATA[_csp.crop]?.costPriceKeys||[]).map(k=>`<option value="${esc(k.id)}" ${r.knowledgePriceKey===k.id?'selected':''}>${esc(k.title)}</option>`).join('')}
         </select>
         <label class="csp-edit-label" style="display:block;margin:7px 0 3px">Exact Market Prices input ID</label>
-        <select class="fsel" style="font-size:11px;padding:7px" onchange="cspLinkRowInput(${i},this.value)" ${r.skip ? 'disabled' : ''}>
+        <select class="fsel" style="font-size:12px;padding:7px" onchange="cspLinkRowInput(${i},this.value)" ${r.skip ? 'disabled' : ''}>
           <option value="">No catalog input ID · use advisory key or plan override</option>
           ${(typeof MARKET_INTEL!=='undefined'?MARKET_INTEL.listPriceItems('input'):[]).map(x=>`<option value="${esc(x.id)}" ${String(r.marketItemId||'')===String(x.id)?'selected':''}>${esc(x.label)} · ${esc(x.unit||'')}</option>`).join('')}
         </select>
-        ${r.marketItemId?`<div style="font-size:10px;color:${r._priceStatus==='current'?'var(--gm)':r._priceStatus==='unit_mismatch'||r._priceStatus==='stale'?'#b45309':'var(--g4)'};margin-top:3px">Catalog ID ${esc(r.marketItemId)} · ${r._priceStatus==='unit_mismatch'?`Quote unit (${esc(r._priceUnit||'unknown')}) does not match this quantity unit (${esc(r.unit||'unknown')}); no quote applied.`:r._priceStatus==='current'?`Current exact-ID quote · ${esc(r._priceUnit||'')}`:r._priceStatus==='stale'?'Saved catalog quote is stale.':'No current catalog quote.'}</div>`:''}
-        ${r.knowledgePriceKey?`<div style="font-size:10px;color:${r._priceStatus==='current'?'var(--gm)':r._priceStatus==='unit_mismatch'||r._priceStatus==='stale'?'#b45309':'var(--g4)'};margin-top:3px">${r._priceStatus==='current'?`Current ${esc(afmCurrencyLabel())} quote · ${esc(r._priceUnit||'')}`:r._priceStatus==='manual'?'Using a manually entered rate; the exact price-key link is retained.':r._priceStatus==='unit_mismatch'?`Quote unit (${esc(r._priceUnit||'unknown')}) does not match this line (${esc(r.unit||'unknown')}); quote not used.`:r._priceStatus==='stale'?'Saved quote is stale; update it before using this cost estimate.':`No current quote · enter a rate or update it in Local Market.`}</div>`:''}
+        ${r.marketItemId?`<div style="font-size:12px;color:${r._priceStatus==='current'?'var(--gm)':r._priceStatus==='unit_mismatch'||r._priceStatus==='stale'?'#b45309':'var(--g4)'};margin-top:3px">Catalog ID ${esc(r.marketItemId)} · ${r._priceStatus==='unit_mismatch'?`Quote unit (${esc(r._priceUnit||'unknown')}) does not match this quantity unit (${esc(r.unit||'unknown')}); no quote applied.`:r._priceStatus==='current'?`Current exact-ID quote · ${esc(r._priceUnit||'')}`:r._priceStatus==='stale'?'Saved catalog quote is stale.':'No current catalog quote.'}</div>`:''}
+        ${r.knowledgePriceKey?`<div style="font-size:12px;color:${r._priceStatus==='current'?'var(--gm)':r._priceStatus==='unit_mismatch'||r._priceStatus==='stale'?'#b45309':'var(--g4)'};margin-top:3px">${r._priceStatus==='current'?`Current ${esc(afmCurrencyLabel())} quote · ${esc(r._priceUnit||'')}`:r._priceStatus==='manual'?'Using a manually entered rate; the exact price-key link is retained.':r._priceStatus==='unit_mismatch'?`Quote unit (${esc(r._priceUnit||'unknown')}) does not match this line (${esc(r.unit||'unknown')}); quote not used.`:r._priceStatus==='stale'?'Saved quote is stale; update it before using this cost estimate.':`No current quote · enter a rate or update it in Local Market.`}</div>`:''}
 
         <!-- EDIT ROW: dose + rate inputs side by side -->
         <div class="csp-edit-row${r.skip ? ' csp-edit-disabled' : ''}">
@@ -379,7 +379,7 @@ function renderCropSeasonPlan() {
           </div>
           <div class="csp-edit-sep">×</div>
           <div class="csp-edit-field">
-            <label class="csp-edit-label">Rate / ${esc(r._priceUnit||r.unit||'unit')} (${esc(afmCurrencyLabel())}) ${r._rateIsLive ? '<span style="font-size:9px;background:#e3f2fd;color:#1565c0;padding:1px 5px;border-radius:8px;font-weight:700;vertical-align:middle">Current quote</span>' : ''}</label>
+            <label class="csp-edit-label">Rate / ${esc(r._priceUnit||r.unit||'unit')} (${esc(afmCurrencyLabel())}) ${r._rateIsLive ? '<span style="font-size:12px;background:#e3f2fd;color:#1565c0;padding:1px 5px;border-radius:8px;font-weight:700;vertical-align:middle">Current quote</span>' : ''}</label>
             <div class="csp-edit-input-wrap">
               <input type="number" inputmode="decimal" class="csp-num-input"
                 value="${esc(r._ratePerUnit)}" min="0" step="0.01"
@@ -458,7 +458,7 @@ function renderCropSeasonPlan() {
         <div style="width:10px;height:10px;border-radius:50%;background:${color};flex-shrink:0"></div>
         <div style="flex:1;font-size:12px;color:var(--gl)">${esc(cat)}</div>
         <div style="font-size:12px;font-weight:700;color:var(--gl)">${fmtRs(cost)}/ac</div>
-        <div style="font-size:11px;color:var(--g4);width:32px;text-align:right">${pct}%</div>
+        <div style="font-size:12px;color:var(--g4);width:32px;text-align:right">${pct}%</div>
       </div>`;
     }).join('');
 
@@ -469,9 +469,9 @@ function renderCropSeasonPlan() {
 
       <!-- CROP SELECTOR -->
       <div style="background:var(--g1);border-radius:12px;padding:12px;margin-bottom:10px">
-        <div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Step 1 · Select Crop</div>
+        <div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Step 1 · Select Crop</div>
         <select class="fsel" id="csp-crop" onchange="cspChangeCrop(this.value)" style="font-size:15px;font-weight:700">${cropOpts}</select>
-        <div style="font-size:11px;color:var(--g4);margin-top:6px">
+        <div style="font-size:12px;color:var(--g4);margin-top:6px">
           ${cropData.emoji || ''} <strong>${_csp.crop}</strong> · ${cropData.season || ''} · ${cropData.days || 0} days · Sow: ${cropData.sowWindow || '—'}
         </div>
       </div>
@@ -479,7 +479,7 @@ function renderCropSeasonPlan() {
       <!-- FIELD SELECTOR -->
       <div style="background:var(--g1);border-radius:12px;padding:12px;margin-bottom:10px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-          <div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Step 2 · Select Fields</div>
+          <div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Step 2 · Select Fields</div>
           <div style="font-size:13px;font-weight:800;color:var(--gm)">
             ${totalAcres > 0 ? totalAcres.toFixed(2) + ' acres selected' : 'No fields selected'}
           </div>
@@ -499,11 +499,11 @@ function renderCropSeasonPlan() {
       </div>
 
       <!-- CARD LIST -->
-      <div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">Step 3 · Review & Adjust Stage-wise Plan</div>
-      <div style="font-size:11px;color:var(--g4);margin-bottom:10px;line-height:1.5">
+      <div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">Step 3 · Review & Adjust Stage-wise Plan</div>
+      <div style="font-size:12px;color:var(--g4);margin-bottom:10px;line-height:1.5">
       Enter actual quantities and current local prices. Template rows are reference tasks, not prescriptions. Toggle <strong>Skip</strong> to exclude.
       </div>
-      <div style="background:#e3f2fd;border-radius:9px;padding:9px 12px;margin-bottom:10px;font-size:11px;color:#1565c0">📒 Linked rates are read from Market Prices. You can change any rate for this plan only; that override does not change the saved market quote. <button class="btn-s" onclick="showPage('market')">Open Market Prices</button> · <button class="btn-s" onclick="cspRefreshMarketRates(false)">↻ Refresh linked quotes</button></div>
+      <div style="background:#e3f2fd;border-radius:9px;padding:9px 12px;margin-bottom:10px;font-size:12px;color:#1565c0">📒 Linked rates are read from Market Prices. You can change any rate for this plan only; that override does not change the saved market quote. <button class="btn-s" onclick="showPage('market')">Open Market Prices</button> · <button class="btn-s" onclick="cspRefreshMarketRates(false)">↻ Refresh linked quotes</button></div>
       <button class="btn-s" style="margin-bottom:8px" onclick="cspAddRow()">＋ Add a local cost line</button>
 
       <div id="csp-tbody">${cardRows}</div>
@@ -513,47 +513,47 @@ function renderCropSeasonPlan() {
       ${!enoughPriceCoverage?`<div class="hf-owe" style="margin-top:8px">Not enough prices for a reliable season total: about ${costCoverage.percent}% of estimated input cost value has a current Market Prices quote or plan override. Add or verify prices until coverage reaches 60%.</div>`:''}
       <div style="margin-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <div style="background:var(--g1);border-radius:12px;padding:14px">
-          <div style="font-size:11px;color:var(--g4);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Cost per Acre</div>
+          <div style="font-size:12px;color:var(--g4);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Cost per Acre</div>
           <div style="font-size:22px;font-weight:800;color:var(--gm)" id="csp-val-cpa">${enoughPriceCoverage?fmtRs(totalCostPerAc):'Not enough prices'}</div>
-          <div style="font-size:11px;color:var(--g4);margin-top:2px">${activeRows.length} active inputs / ${_csp.rows.length} total</div>
+          <div style="font-size:12px;color:var(--g4);margin-top:2px">${activeRows.length} active inputs / ${_csp.rows.length} total</div>
         </div>
         <div style="background:var(--gll);border-radius:12px;padding:14px;border:1.5px solid var(--gm)">
-          <div style="font-size:11px;color:var(--gm);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Total Season Cost</div>
+          <div style="font-size:12px;color:var(--gm);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Total Season Cost</div>
           <div style="font-size:22px;font-weight:800;color:var(--gm)" id="csp-val-gt">${enoughPriceCoverage?fmtRs(grandTotal):'Not enough prices'}</div>
-          <div style="font-size:11px;color:var(--gm);margin-top:2px">${totalAcres.toFixed(2)} acres</div>
+          <div style="font-size:12px;color:var(--gm);margin-top:2px">${totalAcres.toFixed(2)} acres</div>
         </div>
       </div>
 
       <!-- CATEGORY BREAKDOWN -->
       ${catSummary ? `<div style="background:var(--g1);border-radius:12px;padding:14px;margin-top:8px">
-        <div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">Cost Breakdown by Category</div>
+        <div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">Cost Breakdown by Category</div>
         ${catSummary}
       </div>` : ''}
 
       ${incompleteRows.length?`<div class="hf-owe" style="margin-top:8px">Forecast incomplete: ${incompleteRows.length} active line(s) still need a quantity, a matching current Market Prices quote, or a plan-only rate. Totals include only lines with both quantity and usable rate.</div>`:''}
 
       <div style="background:#f3f8f4;border:1px solid #b7d9c0;border-radius:12px;padding:14px;margin-top:10px">
-        <div style="font-size:11px;font-weight:800;color:var(--gm);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Market-linked feasibility · plan-editable prices</div>
+        <div style="font-size:12px;font-weight:800;color:var(--gm);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Market-linked feasibility · plan-editable prices</div>
         <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center">
-          <div><b>Main crop sale · ${esc(outputEconomics.key?.title||_csp.crop+' sale price')}</b><div id="csp-output-price-status" style="font-size:11px;color:var(--g4);margin-top:3px"></div></div>
+          <div><b>Main crop sale · ${esc(outputEconomics.key?.title||_csp.crop+' sale price')}</b><div id="csp-output-price-status" style="font-size:12px;color:var(--g4);margin-top:3px"></div></div>
           <button class="btn-s" onclick="MARKET_INTEL.openKnowledgePrice('${esc(CROP_SEASON_DATA[_csp.crop]?.outputPriceKey||'')}')">${outputEconomics.quote?.price?'Update quote':'Add quote'} in Market Prices</button>
         </div>
         <div class="fg" style="margin:10px 0 4px"><label class="fl">Price used per ${esc(outputEconomics.unit)} (${esc(afmCurrencyLabel())}) · editable for this plan</label><input class="fi" id="csp-output-price" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(outputEconomics.hasOverride?_csp.outputPriceOverride:(outputEconomics.quote?.status==='current'?outputEconomics.quote.price:''))}" placeholder="Uses current Market Prices quote when left blank" oninput="_csp.outputPriceOverride=this.value;cspRefreshRevenueEstimate()"><button class="btn-s" style="margin-top:5px" onclick="cspUseMarketOutputPrice()">Use current Market Prices quote</button></div>
         <div class="fg" style="margin:10px 0 4px"><label class="fl">Expected main-harvest saleable yield per acre (${esc(outputEconomics.unit)})</label><input class="fi" type="number" inputmode="decimal" min="0" step="0.1" value="${esc(_csp.expectedYieldPerAc)}" placeholder="Enter your expected yield" oninput="_csp.expectedYieldPerAc=this.value;cspRefreshRevenueEstimate()"></div>
         <div class="hf-sect">Additional revenue streams</div>
-        <div style="font-size:11px;color:var(--g4);margin-bottom:7px">Add straw, stalks, seed, manure or another by-product. Link its rate to a crop/by-product quote in Market Prices, then override the rate here if needed for this plan.</div>
+        <div style="font-size:12px;color:var(--g4);margin-bottom:7px">Add straw, stalks, seed, manure or another by-product. Link its rate to a crop/by-product quote in Market Prices, then override the rate here if needed for this plan.</div>
         <button class="btn-s" style="margin-bottom:4px" onclick="cspAddRevenueRow()">＋ Add a revenue line</button>
-        ${revenueCards||'<div style="font-size:11px;color:var(--g4);padding:6px 0">No secondary revenue lines yet.</div>'}
+        ${revenueCards||'<div style="font-size:12px;color:var(--g4);padding:6px 0">No secondary revenue lines yet.</div>'}
         ${revenueEconomics.unpriced.length?`<div class="hf-owe">${revenueEconomics.unpriced.length} revenue line(s) have a quantity but no usable Market Prices quote or plan rate. They are excluded until priced.</div>`:''}
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
-          <div style="background:#fff;border-radius:9px;padding:10px"><div style="font-size:10px;color:var(--g4)">Main harvest revenue / acre</div><b id="csp-output-main-revenue-ac">${outputEconomics.revenue===null?'—':fmtRs(outputEconomics.revenue)}</b></div>
-          <div style="background:#fff;border-radius:9px;padding:10px"><div style="font-size:10px;color:var(--g4)">Additional revenue / acre</div><b id="csp-output-byproduct-revenue-ac">${revenueEconomics.secondary>0?fmtRs(revenueEconomics.secondary):'—'}</b></div>
-          <div style="background:#fff;border-radius:9px;padding:10px"><div style="font-size:10px;color:var(--g4)">Total expected revenue / acre</div><b id="csp-output-revenue-ac">${revenueEconomics.revenue===null?'—':fmtRs(revenueEconomics.revenue)}</b></div>
-          <div style="background:#fff;border-radius:9px;padding:10px"><div style="font-size:10px;color:var(--g4)">Partial margin / acre</div><b id="csp-output-margin-ac">${revenueEconomics.margin===null?'—':fmtRs(revenueEconomics.margin)}</b></div>
-          <div style="background:#fff;border-radius:9px;padding:10px"><div style="font-size:10px;color:var(--g4)">Total revenue · selected fields</div><b id="csp-output-revenue-total">${revenueEconomics.revenue===null||!totalAcres?'—':fmtRs(revenueEconomics.revenue*totalAcres)}</b></div>
-          <div style="background:#fff;border-radius:9px;padding:10px"><div style="font-size:10px;color:var(--g4)">Partial margin · selected fields</div><b id="csp-output-margin-total">${revenueEconomics.margin===null||!totalAcres?'—':fmtRs(revenueEconomics.margin*totalAcres)}</b></div>
+          <div style="background:#fff;border-radius:9px;padding:10px"><div style="font-size:12px;color:var(--g4)">Main harvest revenue / acre</div><b id="csp-output-main-revenue-ac">${outputEconomics.revenue===null?'—':fmtRs(outputEconomics.revenue)}</b></div>
+          <div style="background:#fff;border-radius:9px;padding:10px"><div style="font-size:12px;color:var(--g4)">Additional revenue / acre</div><b id="csp-output-byproduct-revenue-ac">${revenueEconomics.secondary>0?fmtRs(revenueEconomics.secondary):'—'}</b></div>
+          <div style="background:#fff;border-radius:9px;padding:10px"><div style="font-size:12px;color:var(--g4)">Total expected revenue / acre</div><b id="csp-output-revenue-ac">${revenueEconomics.revenue===null?'—':fmtRs(revenueEconomics.revenue)}</b></div>
+          <div style="background:#fff;border-radius:9px;padding:10px"><div style="font-size:12px;color:var(--g4)">Partial margin / acre</div><b id="csp-output-margin-ac">${revenueEconomics.margin===null?'—':fmtRs(revenueEconomics.margin)}</b></div>
+          <div style="background:#fff;border-radius:9px;padding:10px"><div style="font-size:12px;color:var(--g4)">Total revenue · selected fields</div><b id="csp-output-revenue-total">${revenueEconomics.revenue===null||!totalAcres?'—':fmtRs(revenueEconomics.revenue*totalAcres)}</b></div>
+          <div style="background:#fff;border-radius:9px;padding:10px"><div style="font-size:12px;color:var(--g4)">Partial margin · selected fields</div><b id="csp-output-margin-total">${revenueEconomics.margin===null||!totalAcres?'—':fmtRs(revenueEconomics.margin*totalAcres)}</b></div>
         </div>
-        <div style="font-size:10px;color:var(--g4);line-height:1.45;margin-top:8px">Revenue uses your yield estimates and current linked Market Prices quotes unless you enter a plan-only override. The estimate excludes omitted labor, rent, finance, machinery, losses and selling deductions; this is a partial budget, not a guaranteed profit.</div>
+        <div style="font-size:12px;color:var(--g4);line-height:1.45;margin-top:8px">Revenue uses your yield estimates and current linked Market Prices quotes unless you enter a plan-only override. The estimate excludes omitted labor, rent, finance, machinery, losses and selling deductions; this is a partial budget, not a guaranteed profit.</div>
       </div>
 
       <!-- ACTIONS -->
@@ -859,18 +859,18 @@ function renderSavedCspPlans() {
         <div style="display:flex;justify-content:space-between;align-items:flex-start">
           <div style="flex:1">
             <div style="font-size:14px;font-weight:700">${p.emoji} ${esc(p.crop)} — ${esc((p.fields || []).join(', '))}</div>
-            <div style="font-size:11px;color:var(--g4);margin-top:2px">
+            <div style="font-size:12px;color:var(--g4);margin-top:2px">
               ${fmtDate(p.date)} · ${Number(p.totalAcres||0).toFixed(2)} ac · ${(p.rows || []).filter(r => !r.skip).length} cost lines · ${(p.revenueRows||[]).length} revenue lines
             </div>
             <div style="display:flex;gap:10px;margin-top:5px">
               <div style="font-size:12px;color:var(--g4)">Per acre: <strong style="color:var(--gl)">${p.costPerAc===null?'Not enough prices':fmtRs(p.costPerAc)}</strong></div>
               <div style="font-size:12px;color:var(--g4)">Total: <strong style="color:var(--gm)">${p.grandTotal===null?'Not enough prices':fmtRs(p.grandTotal)}</strong></div>
             </div>
-            ${p.outputPriceSnapshot&&p.expectedYieldPerAc?`<div style="font-size:11px;color:var(--g4);margin-top:5px">Yield estimate: ${Number(p.expectedYieldPerAc).toLocaleString()} ${esc(p.outputPriceSnapshot.unit)} / ac · Market quote: ${esc(p.outputPriceSnapshot.currency)} ${Number(p.outputPriceSnapshot.price||0).toLocaleString()} on ${esc(p.outputPriceSnapshot.date||'undated')} · Used rate: ${p.outputPriceUsed==null?'—':fmtRs(p.outputPriceUsed)} / ${esc(p.outputPriceSnapshot.unit)}${p.outputPriceSource==='plan_override'?' · plan override':''}</div>`:''}
-            ${(p.revenueRows||[]).length?`<div style="font-size:11px;color:var(--g4);margin-top:5px">${(p.revenueRows||[]).map(r=>`${esc(r.name)}: ${Number(r.quantityPerAc||0).toLocaleString()} ${esc(r.unit||'unit')}/ac × ${fmtRs(r._ratePerUnit||0)} = ${fmtRs((Number(r.quantityPerAc)||0)*(Number(r._ratePerUnit)||0))}/ac`).join('<br>')}</div>`:''}
-            ${p.estimatedRevenuePerAc!=null?`<div style="font-size:11px;font-weight:700;color:var(--gm);margin-top:5px">Total expected revenue/ac ${fmtRs(p.estimatedRevenuePerAc)} · Partial margin/ac ${fmtRs(p.partialMarginPerAc)}${p.estimatedRevenueTotal!=null?` · Total revenue ${fmtRs(p.estimatedRevenueTotal)}`:''}</div>`:''}
+            ${p.outputPriceSnapshot&&p.expectedYieldPerAc?`<div style="font-size:12px;color:var(--g4);margin-top:5px">Yield estimate: ${Number(p.expectedYieldPerAc).toLocaleString()} ${esc(p.outputPriceSnapshot.unit)} / ac · Market quote: ${esc(p.outputPriceSnapshot.currency)} ${Number(p.outputPriceSnapshot.price||0).toLocaleString()} on ${esc(p.outputPriceSnapshot.date||'undated')} · Used rate: ${p.outputPriceUsed==null?'—':fmtRs(p.outputPriceUsed)} / ${esc(p.outputPriceSnapshot.unit)}${p.outputPriceSource==='plan_override'?' · plan override':''}</div>`:''}
+            ${(p.revenueRows||[]).length?`<div style="font-size:12px;color:var(--g4);margin-top:5px">${(p.revenueRows||[]).map(r=>`${esc(r.name)}: ${Number(r.quantityPerAc||0).toLocaleString()} ${esc(r.unit||'unit')}/ac × ${fmtRs(r._ratePerUnit||0)} = ${fmtRs((Number(r.quantityPerAc)||0)*(Number(r._ratePerUnit)||0))}/ac`).join('<br>')}</div>`:''}
+            ${p.estimatedRevenuePerAc!=null?`<div style="font-size:12px;font-weight:700;color:var(--gm);margin-top:5px">Total expected revenue/ac ${fmtRs(p.estimatedRevenuePerAc)} · Partial margin/ac ${fmtRs(p.partialMarginPerAc)}${p.estimatedRevenueTotal!=null?` · Total revenue ${fmtRs(p.estimatedRevenueTotal)}`:''}</div>`:''}
           </div>
-          <button onclick="deleteCspPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:11px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
+          <button onclick="deleteCspPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
         </div>
       </div>`).join('');
 }

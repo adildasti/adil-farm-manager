@@ -336,7 +336,7 @@ const MARKET_INTEL = (() => {
     if(!hints.length) { el.innerHTML = ''; el.style.display = 'none'; return; }
     el.style.display = 'block';
     el.innerHTML = `<div style="background:var(--bll,#e3f2fd);border-radius:8px;padding:9px 12px;margin-bottom:8px;border:1px solid #90caf9">
-      <div style="font-size:11px;font-weight:700;color:#1565c0;margin-bottom:4px">📒 Your price book</div>
+      <div style="font-size:12px;font-weight:700;color:#1565c0;margin-bottom:4px">📒 Your price book</div>
       <div style="font-size:12px;color:var(--g7);line-height:1.7">${hints.map(ESC).join('<br>')}</div></div>`;
   }
 
@@ -428,14 +428,14 @@ const MARKET_INTEL = (() => {
     const arrow = p ? (p.trend === 'up' ? '▲' : p.trend === 'down' ? '▼' : '•') : '';
     const col = p ? (p.trend === 'up' ? '#2e7d32' : p.trend === 'down' ? '#c62828' : 'var(--g4)') : 'var(--g4)';
     const hist = e && e.history && e.history.length > 1 ? e.history.slice(-5).map(h => `${short(h.date)} ${Number(h.price).toLocaleString('en-US')}`).join(' · ') : '';
-    const competing=p?.conflict?`<div style="font-size:10px;color:#9a6700;margin-top:3px"><b>Price spread over 15% in 7 days:</b> ${p.competingQuotes.map(q=>`${ESC(q.currency||currency())} ${Number(q.price).toLocaleString()} · ${ESC(q.source==='own_purchase'?'own purchase':q.source==='realized_sale'?'realized sale':q.source||'manual')}${q.supplierName?' · '+ESC(q.supplierName):''} · ${ESC(q.date)}`).join(' | ')}</div>`:'';
+    const competing=p?.conflict?`<div style="font-size:12px;color:#9a6700;margin-top:3px"><b>Price spread over 15% in 7 days:</b> ${p.competingQuotes.map(q=>`${ESC(q.currency||currency())} ${Number(q.price).toLocaleString()} · ${ESC(q.source==='own_purchase'?'own purchase':q.source==='realized_sale'?'realized sale':q.source||'manual')}${q.supplierName?' · '+ESC(q.supplierName):''} · ${ESC(q.date)}`).join(' | ')}</div>`:'';
     const sourceLine=p?`<br>Source: ${ESC(p.source==='own_purchase'?'own purchase':p.source==='realized_sale'?'realized sale':p.source||'manual')}${p.supplierName?' · '+ESC(p.supplierName):''}`:'';
     return `<div class="hf-card" style="border-left-color:${p ? (p.stale ? '#f9a825' : '#2e7d32') : 'var(--g2)'}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
         <div style="min-width:0"><h4>${def.emoji || ''} ${ESC(def.label)}</h4><div class="sub">${p ? `Updated ${ageText(p.date)}${p.stale ? ' <b style="color:#e65100">- update it, the market has moved on</b>' : ''}${p.note ? '<br>' + ESC(p.note) : ''}${sourceLine}` : 'No price yet'}${hist ? '<br><span style="opacity:.7">' + ESC(hist) + '</span>' : ''}${competing}</div></div>
-        <div style="text-align:right;flex-shrink:0">${p ? `<div style="font-size:20px;font-weight:900;color:var(--g7)">${ESC(p.currency||currency())} ${Number(p.price).toLocaleString('en-US')}</div><div style="font-size:10px;color:var(--g4)">${ESC(p.unit)}</div>${p.currencyMismatch?`<div style="font-size:10px;color:#b45309">Saved in ${ESC(p.currency)} · update before using</div>`:''}<div style="font-size:11px;font-weight:800;color:${col}">${arrow} ${p.delta ? (p.delta > 0 ? '+' : '') + Number(p.delta).toLocaleString('en-US') : ''}</div>` : ''}</div>
+        <div style="text-align:right;flex-shrink:0">${p ? `<div style="font-size:20px;font-weight:900;color:var(--g7)">${ESC(p.currency||currency())} ${Number(p.price).toLocaleString('en-US')}</div><div style="font-size:12px;color:var(--g4)">${ESC(p.unit)}</div>${p.currencyMismatch?`<div style="font-size:12px;color:#b45309">Saved in ${ESC(p.currency)} · update before using</div>`:''}<div style="font-size:12px;font-weight:800;color:${col}">${arrow} ${p.delta ? (p.delta > 0 ? '+' : '') + Number(p.delta).toLocaleString('en-US') : ''}</div>` : ''}</div>
       </div>
-      <div class="btns"><button class="edit-btn" onclick="MARKET_INTEL.openPrice('${kind}','${def.id}')">${p ? 'Update price' : 'Set price'}</button>${String(def.id).indexOf('c_') === 0 ? `<button class="del-btn" onclick="MARKET_INTEL.removeItem('${def.id}')">Remove</button>` : ''}</div>${kind==='input'?`<div style="font-size:10px;color:var(--g4);margin-top:6px">Quote freshness limit <select class="fsel" style="display:inline-block;width:auto;padding:3px 6px;font-size:10px" onchange="MARKET_INTEL.setFreshnessDays('${def.id}',this.value)">${[7,14,30,60,90].map(n=>`<option value="${n}" ${(p?.freshnessDays||defaultFreshnessDays(kind,def))===n?'selected':''}>${n} days</option>`).join('')}</select></div>`:''}</div>`;
+      <div class="btns"><button class="edit-btn" onclick="MARKET_INTEL.openPrice('${kind}','${def.id}')">${p ? 'Update price' : 'Set price'}</button>${String(def.id).indexOf('c_') === 0 ? `<button class="del-btn" onclick="MARKET_INTEL.removeItem('${def.id}')">Remove</button>` : ''}</div>${kind==='input'?`<div style="font-size:12px;color:var(--g4);margin-top:6px">Quote freshness limit <select class="fsel" style="display:inline-block;width:auto;padding:3px 6px;font-size:12px" onchange="MARKET_INTEL.setFreshnessDays('${def.id}',this.value)">${[7,14,30,60,90].map(n=>`<option value="${n}" ${(p?.freshnessDays||defaultFreshnessDays(kind,def))===n?'selected':''}>${n} days</option>`).join('')}</select></div>`:''}</div>`;
   }
   function short(d) { return new Date(d + 'T00:00:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'short'}); }
 
@@ -463,7 +463,7 @@ const MARKET_INTEL = (() => {
     const defs = allDefs().commodities;
     const rows = defs.map(d => ({d, p: getPrice(d.id)})).filter(x => x.p).slice(0, 4);
     if(!rows.length) { el.innerHTML = '<div class="hf-owe" style="margin:0">No prices yet. <b style="cursor:pointer;text-decoration:underline" onclick="showPage(\'market\')">Add your crop prices</b> so the app can value your harvest.</div>'; return; }
-    el.innerHTML = rows.map(({d, p}) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--g1)"><span style="font-size:13px">${d.emoji} ${ESC(d.label)}</span><span style="font-size:14px;font-weight:800">${ESC(currency())} ${Number(p.price).toLocaleString('en-US')} <span style="font-size:11px;color:${p.trend === 'up' ? '#2e7d32' : p.trend === 'down' ? '#c62828' : 'var(--g4)'}">${p.trend === 'up' ? '▲' : p.trend === 'down' ? '▼' : ''}</span> <span style="font-size:10px;font-weight:500;color:${p.stale ? '#e65100' : 'var(--g4)'}">${ageText(p.date)}</span></span></div>`).join('');
+    el.innerHTML = rows.map(({d, p}) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--g1)"><span style="font-size:13px">${d.emoji} ${ESC(d.label)}</span><span style="font-size:14px;font-weight:800">${ESC(currency())} ${Number(p.price).toLocaleString('en-US')} <span style="font-size:12px;color:${p.trend === 'up' ? '#2e7d32' : p.trend === 'down' ? '#c62828' : 'var(--g4)'}">${p.trend === 'up' ? '▲' : p.trend === 'down' ? '▼' : ''}</span> <span style="font-size:12px;font-weight:500;color:${p.stale ? '#e65100' : 'var(--g4)'}">${ageText(p.date)}</span></span></div>`).join('');
   }
 
   return {

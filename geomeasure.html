@@ -32,10 +32,10 @@ body{font-family:'SF Mono','Fira Code',Consolas,'Courier New',monospace;color:va
   padding:7px 12px;padding-top:calc(7px + var(--st));
   display:flex;align-items:center;justify-content:space-between;gap:8px;
   flex-shrink:0;z-index:1000;backdrop-filter:blur(10px)}
-#logo{font-size:11px;font-weight:700;color:var(--c);letter-spacing:2px;flex-shrink:0;user-select:none}
+#logo{font-size:12px;font-weight:700;color:var(--c);letter-spacing:2px;flex-shrink:0;user-select:none}
 #logo em{color:var(--t3);font-style:normal;font-weight:400}
 #gpsrow{display:flex;align-items:center;gap:6px;flex-shrink:0}
-#gacc{font-size:10px;color:var(--t3);white-space:nowrap}
+#gacc{font-size:12px;color:var(--t3);white-space:nowrap}
 #gdot{width:8px;height:8px;border-radius:50%;background:var(--t4);flex-shrink:0;transition:all .4s}
 #gdot.acq{background:var(--a);animation:blink 1s infinite}
 #gdot.ok {background:var(--g)}
@@ -43,7 +43,7 @@ body{font-family:'SF Mono','Fira Code',Consolas,'Courier New',monospace;color:va
 #gdot.err{background:var(--r)}
 #livebadge{display:none;align-items:center;gap:5px;background:rgba(255,82,82,.12);
   border:1px solid var(--r);border-radius:12px;padding:3px 9px;
-  font-size:9px;color:var(--r);letter-spacing:1px;animation:lblink 1.4s infinite;flex-shrink:0}
+  font-size:12px;color:var(--r);letter-spacing:1px;animation:lblink 1.4s infinite;flex-shrink:0}
 #livebadge.on{display:flex}
 @keyframes blink {0%,100%{opacity:1}50%{opacity:.25}}
 @keyframes lblink{0%,100%{opacity:1}50%{opacity:.5}}
@@ -58,14 +58,14 @@ body{font-family:'SF Mono','Fira Code',Consolas,'Courier New',monospace;color:va
   padding:10px 13px;backdrop-filter:blur(12px);
   box-shadow:0 4px 24px rgba(0,0,0,.7)}
 #amain{font-size:21px;font-weight:700;color:var(--c);line-height:1.15;letter-spacing:.5px;pointer-events:none}
-#asub1{font-size:11px;color:var(--t2);margin-top:3px;min-height:14px;pointer-events:none}
-#asub2{font-size:10px;color:var(--t3);margin-top:2px;pointer-events:none}
-#ahint{font-size:10px;color:var(--t4);margin-top:5px;border-top:1px solid var(--bd);padding-top:5px;line-height:1.5;pointer-events:none}
-#alive{font-size:10px;color:var(--r);margin-top:3px;display:none;font-weight:600;letter-spacing:.4px;pointer-events:none}
+#asub1{font-size:12px;color:var(--t2);margin-top:3px;min-height:14px;pointer-events:none}
+#asub2{font-size:12px;color:var(--t3);margin-top:2px;pointer-events:none}
+#ahint{font-size:12px;color:var(--t4);margin-top:5px;border-top:1px solid var(--bd);padding-top:5px;line-height:1.5;pointer-events:none}
+#alive{font-size:12px;color:var(--r);margin-top:3px;display:none;font-weight:600;letter-spacing:.4px;pointer-events:none}
 
 #layers{position:absolute;top:10px;right:10px;z-index:500;display:flex;flex-direction:column;gap:3px}
 .lbtn{background:rgba(6,13,20,.93);border:1px solid var(--bd);border-radius:6px;
-  color:var(--t3);font-family:inherit;font-size:8px;letter-spacing:.6px;
+  color:var(--t3);font-family:inherit;font-size:12px;letter-spacing:.6px;
   padding:5px 2px;cursor:pointer;text-align:center;width:52px;
   transition:all .15s;backdrop-filter:blur(8px);user-select:none}
 .lbtn:active{transform:scale(.9)}
@@ -88,12 +88,12 @@ body{font-family:'SF Mono','Fira Code',Consolas,'Courier New',monospace;color:va
 
 #coord{position:absolute;bottom:14px;left:10px;z-index:500;
   background:rgba(6,13,20,.88);border:1px solid var(--bd);border-radius:20px;
-  padding:4px 11px;font-size:9px;color:var(--t3);pointer-events:none;
+  padding:4px 11px;font-size:12px;color:var(--t3);pointer-events:none;
   max-width:calc(100% - 74px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 #offl{display:none;position:absolute;top:0;left:0;right:0;z-index:700;
   background:#180e00;border-bottom:1px solid var(--a);
-  color:var(--a);font-size:10px;text-align:center;padding:5px;pointer-events:none}
+  color:var(--a);font-size:12px;text-align:center;padding:5px;pointer-events:none}
 #offl.on{display:block}
 
 .gpswrap{position:relative;width:24px;height:24px}
@@ -106,7 +106,7 @@ body{font-family:'SF Mono','Fira Code',Consolas,'Courier New',monospace;color:va
 @keyframes gpsex{0%{width:14px;height:14px;opacity:.8}100%{width:44px;height:44px;opacity:0}}
 .ptmark{background:var(--c);border:2px solid #060d14;border-radius:50%;
   width:18px;height:18px;display:flex;align-items:center;justify-content:center;
-  font-size:7px;font-family:inherit;color:#060d14;font-weight:700;
+  font-size:12px;font-family:inherit;color:#060d14;font-weight:700;
   box-shadow:0 1px 8px rgba(0,0,0,.8)}
 .livdot{background:var(--r);border:1.5px solid #060d14;border-radius:50%;
   width:9px;height:9px;box-shadow:0 1px 4px rgba(0,0,0,.7);opacity:.75}
@@ -116,7 +116,7 @@ body{font-family:'SF Mono','Fira Code',Consolas,'Courier New',monospace;color:va
 #trow{display:flex;border-bottom:1px solid var(--bd)}
 .tbtn{flex:1;padding:9px 1px 8px;background:transparent;border:none;
   border-right:1px solid var(--bd);color:var(--t3);font-family:inherit;
-  font-size:8px;letter-spacing:.4px;cursor:pointer;user-select:none;
+  font-size:12px;letter-spacing:.4px;cursor:pointer;user-select:none;
   display:flex;flex-direction:column;align-items:center;gap:3px;
   transition:background .1s,color .1s;min-height:50px}
 .tbtn:last-child{border-right:none}
@@ -131,37 +131,37 @@ body{font-family:'SF Mono','Fira Code',Consolas,'Courier New',monospace;color:va
 .spanel{overflow:hidden;max-height:0;transition:max-height .28s ease;border-bottom:1px solid var(--bd)}
 .spanel.open{max-height:220px}
 .spin{padding:9px 12px;display:flex;flex-direction:column;gap:7px}
-#ltitle{font-size:9px;color:var(--r);letter-spacing:1.2px;display:flex;align-items:center;gap:7px;font-weight:700}
+#ltitle{font-size:12px;color:var(--r);letter-spacing:1.2px;display:flex;align-items:center;gap:7px;font-weight:700}
 #ld2{width:7px;height:7px;border-radius:50%;background:var(--r);flex-shrink:0;animation:blink 1s infinite}
-#lstats{font-size:10px;color:var(--t2);display:flex;gap:14px;flex-wrap:wrap}
-.srow{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--t3)}
+#lstats{font-size:12px;color:var(--t2);display:flex;gap:14px;flex-wrap:wrap}
+.srow{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--t3)}
 .srow input[type=range]{flex:1;accent-color:var(--c);cursor:pointer;height:4px}
-.srow span.sv{color:var(--c);min-width:34px;font-size:10px}
-#dltitle{font-size:9px;color:var(--t3);letter-spacing:1px;font-weight:600}
-#dlinfo {font-size:10px;color:var(--t4);line-height:1.5}
+.srow span.sv{color:var(--c);min-width:34px;font-size:12px}
+#dltitle{font-size:12px;color:var(--t3);letter-spacing:1px;font-weight:600}
+#dlinfo {font-size:12px;color:var(--t4);line-height:1.5}
 #dlprogwrap{background:var(--bg3);border-radius:4px;height:5px;overflow:hidden;display:none}
 #dlbar {height:100%;background:var(--c);width:0%;transition:width .2s;border-radius:4px}
 #dlbtns{display:flex;gap:8px}
 .dlbtn{flex:1;padding:7px;border-radius:5px;border:1px solid var(--bd);background:transparent;
-  color:var(--t2);font-family:inherit;font-size:10px;cursor:pointer;text-align:center;transition:opacity .1s}
+  color:var(--t2);font-family:inherit;font-size:12px;cursor:pointer;text-align:center;transition:opacity .1s}
 .dlbtn.pri{border-color:var(--c);color:var(--c);background:var(--clo)}
 .dlbtn:active{opacity:.6}
 
 #saved{max-height:145px;overflow-y:auto;-webkit-overflow-scrolling:touch}
 #shdr{display:flex;align-items:center;justify-content:space-between;
-  padding:6px 12px 5px;font-size:9px;color:var(--t4);letter-spacing:1px}
-#sbadge{background:var(--bg3);border:1px solid var(--bd);border-radius:10px;padding:1px 7px;font-size:9px;color:var(--c)}
+  padding:6px 12px 5px;font-size:12px;color:var(--t4);letter-spacing:1px}
+#sbadge{background:var(--bg3);border:1px solid var(--bd);border-radius:10px;padding:1px 7px;font-size:12px;color:var(--c)}
 .locrow{display:flex;align-items:center;justify-content:space-between;
   padding:7px 12px;border-bottom:1px solid var(--bd);cursor:pointer;transition:background .1s;gap:8px}
 .locrow:active{background:var(--bgh)}
 .locl{flex:1;min-width:0}
 .locn{font-size:12px;color:var(--t);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.loca{font-size:11px;color:var(--c);margin-top:1px}
-.locm{font-size:9px;color:var(--t4);margin-top:1px}
-.locd{background:none;border:1px solid var(--bd);color:var(--t4);font-size:11px;
+.loca{font-size:12px;color:var(--c);margin-top:1px}
+.locm{font-size:12px;color:var(--t4);margin-top:1px}
+.locd{background:none;border:1px solid var(--bd);color:var(--t4);font-size:12px;
   cursor:pointer;padding:4px 8px;border-radius:4px;flex-shrink:0;transition:all .1s}
 .locd:active{border-color:var(--r);color:var(--r)}
-#emptymsg{padding:14px 12px;font-size:10px;color:var(--t4);text-align:center;letter-spacing:.5px}
+#emptymsg{padding:14px 12px;font-size:12px;color:var(--t4);text-align:center;letter-spacing:.5px}
 
 #mbg{display:none;position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:3000;
   align-items:flex-end;justify-content:center;padding-bottom:var(--sb)}
@@ -169,20 +169,20 @@ body{font-family:'SF Mono','Fira Code',Consolas,'Courier New',monospace;color:va
 #mbox{background:var(--bg2);border:1px solid var(--bdh);border-radius:14px 14px 0 0;
   padding:20px 16px 26px;width:100%;max-width:480px}
 #mbox h3{font-size:12px;color:var(--c);margin-bottom:6px;letter-spacing:1.5px}
-#mprev{font-size:11px;color:var(--t2);margin-bottom:14px;line-height:1.5}
+#mprev{font-size:12px;color:var(--t2);margin-bottom:14px;line-height:1.5}
 #minp{width:100%;background:var(--bg3);border:1px solid var(--bdh);border-radius:7px;
   color:var(--t);font-family:inherit;font-size:14px;padding:11px 12px;margin-bottom:12px;outline:none;
   transition:border-color .15s,box-shadow .15s}
 #minp:focus{border-color:var(--c);box-shadow:0 0 0 3px rgba(0,200,255,.15)}
 #mbtns{display:flex;gap:10px}
-.mbtn{flex:1;padding:11px;border-radius:7px;font-family:inherit;font-size:11px;cursor:pointer;border:1px solid}
+.mbtn{flex:1;padding:11px;border-radius:7px;font-family:inherit;font-size:12px;cursor:pointer;border:1px solid}
 #mcanc{background:transparent;border-color:var(--bd);color:var(--t3)}
 #msave{background:var(--clo);border-color:var(--c);color:var(--c)}
 #msave:active{opacity:.7}
 
 #toast{position:fixed;bottom:76px;left:50%;transform:translateX(-50%);z-index:5000;
   background:var(--bg3);border:1px solid var(--bdh);border-radius:20px;padding:7px 16px;
-  font-size:11px;color:var(--t2);white-space:nowrap;pointer-events:none;
+  font-size:12px;color:var(--t2);white-space:nowrap;pointer-events:none;
   opacity:0;transition:opacity .22s;max-width:88vw;overflow:hidden;text-overflow:ellipsis;
   box-shadow:0 4px 18px rgba(0,0,0,.6)}
 #toast.on{opacity:1}
@@ -192,22 +192,22 @@ body{font-family:'SF Mono','Fira Code',Consolas,'Courier New',monospace;color:va
   background:var(--bg2);border-top:1px solid var(--bdh);
   padding:10px 14px;padding-bottom:calc(10px + var(--sb))}
 #instbar.on{display:flex}
-#instbar span{font-size:11px;color:var(--t2);flex:1}
+#instbar span{font-size:12px;color:var(--t2);flex:1}
 #iyes{background:var(--clo);border:1px solid var(--c);color:var(--c);
-  border-radius:6px;padding:7px 14px;font-family:inherit;font-size:11px;cursor:pointer}
-#ino{background:transparent;border:none;color:var(--t3);font-family:inherit;font-size:11px;cursor:pointer;padding:7px}
+  border-radius:6px;padding:7px 14px;font-family:inherit;font-size:12px;cursor:pointer}
+#ino{background:transparent;border:none;color:var(--t3);font-family:inherit;font-size:12px;cursor:pointer;padding:7px}
 
 /* ── DIST/PERIMETER UNIT STRIP ── */
 #peristrip{display:none;margin-top:7px;padding-top:7px;border-top:1px solid var(--bd)}
 #peristrip.on{display:block}
-#peristrip .pl{font-size:9px;color:var(--t4);letter-spacing:.8px;margin-bottom:5px}
+#peristrip .pl{font-size:12px;color:var(--t4);letter-spacing:.8px;margin-bottom:5px}
 #peristrip .prow{display:flex;flex-wrap:wrap;gap:5px}
 .punit{background:var(--bg3);border:1px solid var(--bd);border-radius:5px;
-  padding:4px 8px;font-size:9px;color:var(--t2);white-space:nowrap;cursor:pointer;transition:all .1s}
+  padding:4px 8px;font-size:12px;color:var(--t2);white-space:nowrap;cursor:pointer;transition:all .1s}
 .punit.on{border-color:var(--c);color:var(--c);background:var(--clo)}
 .punit:active{opacity:.6}
 #perdisplay{font-size:16px;font-weight:700;color:var(--g);margin-top:5px;letter-spacing:.3px}
-#perconv{font-size:10px;color:var(--t3);margin-top:2px;line-height:1.6}
+#perconv{font-size:12px;color:var(--t3);margin-top:2px;line-height:1.6}
 
 /* ── DIST MODE OVERRIDE on acard ── */
 #acard.distmode{border-color:var(--g)}
@@ -252,7 +252,7 @@ body{font-family:'SF Mono','Fira Code',Consolas,'Courier New',monospace;color:va
 
     <div id="seg-strip" style="display:none;margin-top:7px;padding-top:7px;border-top:1px solid var(--bd)">
       <div class="pl">POINT-TO-POINT DISTANCES</div>
-      <div id="seg-table" style="font-size:11px;color:var(--t2);max-height:120px;overflow-y:auto"></div>
+      <div id="seg-table" style="font-size:12px;color:var(--t2);max-height:120px;overflow-y:auto"></div>
     </div>
 
     <div id="export-strip" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid var(--bd)">
@@ -1109,7 +1109,7 @@ table{border-collapse:collapse;width:100%;margin-top:6px;font-size:13px}
 th,td{border:1px solid #ccc;padding:6px 10px;text-align:left}
 th{background:#bbdefb;font-weight:600}
 tr:nth-child(even){background:#f5f5f5}
-.footer{margin-top:24px;font-size:11px;color:#888;border-top:1px solid #eee;padding-top:8px;text-align:center}
+.footer{margin-top:24px;font-size:12px;color:#888;border-top:1px solid #eee;padding-top:8px;text-align:center}
 @media print{
   body{padding:12px}
   .map-section img{max-height:420px;object-fit:contain}

@@ -68,8 +68,9 @@ function defaultState() {
 // ================================================================
 const AFM_STORAGE_KEY = 'afm2';
 const AFM_DB_NAME = 'adil_farm_manager_db';
-const AFM_DB_VERSION = 1;
+const AFM_DB_VERSION = 2;
 const AFM_STATE_STORE = 'state';
+const AFM_ATTACHMENT_STORE = 'attachments';
 const AFM_STATE_ID = 'farm';
 const AFM_ARRAY_KEYS = ['activities','cycles','fields','partners','crops','fertPlans','irrPlans',
   'pestPlans','cropSeasonPlans','loans','repayments','receivables','receivablePayments','settlements','notes',
@@ -261,11 +262,21 @@ function afmEnsureCropPlaceholder(state, label) {
 function afmNormalizeRecordReferences(record, state, collection) {
   if(!record || typeof record !== 'object') return;
   collection = collection || 'records';
+  const farmWide = record.allocationScope === 'farm' || record.farmWide === true;
   const fields = Array.isArray(record.fields) ? record.fields : null;
   const fieldText = typeof record.fields === 'string' ? record.fields : null;
   const hasFieldIds = Array.isArray(record.fieldIds);
   const fieldIds = hasFieldIds ? record.fieldIds : [];
-  if(fields || fieldText || fieldIds.length) {
+  if(farmWide) {
+    // A display label is not a field link. Keep its readable snapshot, but never
+    // create a migration placeholder or attach farm overhead to field reports.
+    record.fieldIds = [];
+    record.fieldId = '';
+    record.field = '';
+    record.cropId = '';
+    record.crop = '';
+    record.cycleId = '';
+  } else if(fields || fieldText || fieldIds.length) {
     const refs = fields || (fieldText ? fieldText.split(',').map(x=>x.trim()).filter(Boolean) : fieldIds);
     const ids = [];
     const labels = [];
@@ -298,7 +309,7 @@ function afmNormalizeRecordReferences(record, state, collection) {
     if(fields) record.fields = labels;
     else if(fieldText !== null) record.fields = labels.join(', ');
   }
-  if(typeof record.field === 'string' || record.fieldId) {
+  if(!farmWide && (typeof record.field === 'string' || record.fieldId)) {
     const linkedId = String(record.fieldId || '').trim();
     let field = linkedId ? (state.fields || []).find(f => String(f.id) === linkedId) : null;
     if(!field && !linkedId && record.field) {
@@ -312,7 +323,7 @@ function afmNormalizeRecordReferences(record, state, collection) {
     if(field) { record.fieldId=String(field.id); if(typeof record.field==='string') record.field=field.name; }
     else if(linkedId) afmAddMigrationWarning(state,{recordId:record.id||'',collection,entity:'field',oldId:linkedId,reason:`Field ID "${linkedId}" is not present in Master Data; review this record before relinking it.`});
   }
-  if(typeof record.crop === 'string' || record.cropId) {
+  if(!farmWide && (typeof record.crop === 'string' || record.cropId)) {
     const linkedId=String(record.cropId||'').trim();
     let crop=linkedId?(state.crops||[]).find(c=>String(c.id)===linkedId):null;
     if(!crop&&!linkedId&&record.crop) {
@@ -339,6 +350,26 @@ function afmNormalizeReferences(state) {
     if(key === 'fields' || key === 'crops') return;
     (state[key] || []).forEach(row => afmNormalizeRecordReferences(row, state, key));
   });
+  // Older builds could create this migration placeholder by mistake when they
+  // read the overhead display label as a legacy field name. Remove it only if
+  // it is explicitly migration-generated and no canonical record uses its ID.
+  const usedFieldIds = new Set();
+  const collectFieldRefs = record => {
+    if(!record || typeof record !== 'object') return;
+    (Array.isArray(record.fieldIds) ? record.fieldIds : []).forEach(id => id != null && usedFieldIds.add(String(id)));
+    if(record.fieldId) usedFieldIds.add(String(record.fieldId));
+    (Array.isArray(record.assignedFields) ? record.assignedFields : []).forEach(id => id != null && usedFieldIds.add(String(id)));
+    Object.keys(record).forEach(key => {
+      if(['fields','fieldIds','field','fieldId','assignedFields','assignedFieldNames'].includes(key)) return;
+      const value = record[key];
+      if(Array.isArray(value)) value.forEach(item => { if(item && typeof item === 'object') collectFieldRefs(item); });
+      else if(value && typeof value === 'object') collectFieldRefs(value);
+    });
+  };
+  (AFM_ARRAY_KEYS || []).filter(key => !['fields','crops'].includes(key)).forEach(key => (state[key] || []).forEach(collectFieldRefs));
+  state.fields = (state.fields || []).filter(field =>
+    !(field?.migrationPlaceholder === true && afmRefKey(field.name) === afmRefKey('Farm-wide overhead') && !usedFieldIds.has(String(field.id)))
+  );
 }
 
 function afmNormalizePartnerFieldAssignments(state) {
@@ -365,6 +396,7 @@ function afmNormalizePartnerFieldAssignments(state) {
 
 function afmFieldIdsFor(record, state) {
   state = state || (typeof S !== 'undefined' ? S : {fields:[]});
+  if(record?.allocationScope === 'farm' || record?.farmWide === true) return [];
   if(record?.fieldReferenceUnresolved || (record?.unresolvedFieldRefs || []).length) {
     const ids=(record?.fieldIds || []).map(ref => String((state.fields || []).find(field => String(field.id) === String(ref))?.id || '')).filter(Boolean);
     const scalar=record?.fieldId && (state.fields || []).some(field=>String(field.id)===String(record.fieldId)) ? String(record.fieldId) : '';
@@ -720,6 +752,7 @@ function openAfmDb() {
     req.onupgradeneeded = () => {
       const db = req.result;
       if(!db.objectStoreNames.contains(AFM_STATE_STORE)) db.createObjectStore(AFM_STATE_STORE, { keyPath:'id' });
+      if(!db.objectStoreNames.contains(AFM_ATTACHMENT_STORE)) db.createObjectStore(AFM_ATTACHMENT_STORE, { keyPath:'key' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
@@ -743,6 +776,99 @@ function afmDbSet(id, value) {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
   }));
+}
+
+function afmAttachmentKey(activityId, attachmentId) {
+  return `activity:${String(activityId||'missing')}:${String(attachmentId||uid())}`;
+}
+
+function afmAttachmentDbGet(key) {
+  return openAfmDb().then(db => new Promise((resolve, reject) => {
+    if(!db.objectStoreNames.contains(AFM_ATTACHMENT_STORE)) return resolve(null);
+    const tx=db.transaction(AFM_ATTACHMENT_STORE,'readonly');
+    const req=tx.objectStore(AFM_ATTACHMENT_STORE).get(String(key||''));
+    req.onsuccess=()=>resolve(req.result||null);
+    req.onerror=()=>reject(req.error||new Error('Photo read failed'));
+  }));
+}
+
+async function afmSeparateInlineAttachments(state) {
+  const target=state||S, pending=[];
+  (target.activities||[]).forEach(activity=>{
+    (activity?.attachments||[]).forEach((attachment,index)=>{
+      if(typeof attachment?.dataUrl!=='string'||!/^data:image\//i.test(attachment.dataUrl)) return;
+      const key=String(attachment.storeKey||afmAttachmentKey(activity.id,attachment.id));
+      const {dataUrl,...metadata}=attachment;
+      pending.push({activity,index,key,metadata,record:{key,activityId:String(activity.id||''),attachmentId:String(attachment.id||''),dataUrl,...metadata,updatedAt:new Date().toISOString()}});
+    });
+  });
+  if(!pending.length) return false;
+  const db=await openAfmDb();
+  await new Promise((resolve,reject)=>{
+    const tx=db.transaction(AFM_ATTACHMENT_STORE,'readwrite');
+    const store=tx.objectStore(AFM_ATTACHMENT_STORE);
+    pending.forEach(item=>store.put(item.record));
+    tx.oncomplete=resolve;
+    tx.onerror=()=>reject(tx.error||new Error('Photo save failed'));
+    tx.onabort=()=>reject(tx.error||new Error('Photo save was cancelled'));
+  });
+  pending.forEach(({activity,index,key,metadata})=>{
+    if(!Array.isArray(activity.attachments)||!activity.attachments[index]) return;
+    activity.attachments[index]={...metadata,storeKey:key};
+  });
+  return true;
+}
+
+async function afmPruneStoredAttachments() {
+  const db=await openAfmDb();
+  if(!db.objectStoreNames.contains(AFM_ATTACHMENT_STORE)) return;
+  const keep=new Set((S.activities||[]).flatMap(activity=>(activity.attachments||[]).map(attachment=>attachment.storeKey).filter(Boolean).map(String)));
+  await new Promise((resolve,reject)=>{
+    const tx=db.transaction(AFM_ATTACHMENT_STORE,'readwrite'),store=tx.objectStore(AFM_ATTACHMENT_STORE),req=store.openCursor();
+    req.onsuccess=()=>{
+      const cursor=req.result;
+      if(!cursor) return;
+      const key=String(cursor.key||'');
+      if(key.startsWith('activity:')&&!keep.has(key)) cursor.delete();
+      cursor.continue();
+    };
+    req.onerror=()=>reject(req.error||new Error('Photo cleanup failed'));
+    tx.oncomplete=resolve;
+    tx.onerror=()=>reject(tx.error||new Error('Photo cleanup failed'));
+  });
+}
+
+async function afmAttachmentDataUrl(attachment) {
+  if(attachment?.dataUrl) return attachment.dataUrl;
+  if(!attachment?.storeKey) return '';
+  const record=await afmAttachmentDbGet(attachment.storeKey);
+  return String(record?.dataUrl||'');
+}
+
+async function afmStateWithInlineAttachments(state=S) {
+  const copy=JSON.parse(JSON.stringify(state||{}));
+  for(const activity of copy.activities||[]) for(const attachment of activity.attachments||[]) {
+    if(!attachment.dataUrl&&attachment.storeKey) {
+      attachment.dataUrl=await afmAttachmentDataUrl(attachment);
+      if(!attachment.dataUrl) throw new Error(`Could not load the saved photo "${attachment.name||'attachment'}". The backup was stopped to protect its evidence.`);
+    }
+    delete attachment.storeKey;
+  }
+  return copy;
+}
+
+function afmHydrateAttachmentImages(root=document) {
+  const images=[];
+  if(root instanceof Element&&root.matches('img[data-attachment-key]')) images.push(root);
+  root?.querySelectorAll?.('img[data-attachment-key]').forEach(image=>images.push(image));
+  images.forEach(image=>{
+    if(image.dataset.attachmentLoading==='1'||image.dataset.attachmentReady==='1') return;
+    image.dataset.attachmentLoading='1';
+    afmAttachmentDbGet(image.dataset.attachmentKey).then(record=>{
+      if(record?.dataUrl&&image.isConnected) { image.src=record.dataUrl; image.dataset.attachmentReady='1'; }
+      else if(image.isConnected) image.dataset.attachmentMissing='1';
+    }).catch(()=>{if(image.isConnected)image.dataset.attachmentMissing='1';}).finally(()=>{delete image.dataset.attachmentLoading;});
+  });
 }
 
 function loadState() {
@@ -797,13 +923,14 @@ async function initStateStorage() {
     S = afmPrepareFarmState(S);
     if(typeof afmNormalizeSupportedCrops === 'function') afmNormalizeSupportedCrops(S);
     const canonicalChanged = JSON.stringify(S) !== beforeCanonicalize;
+    const attachmentsChanged = await afmSeparateInlineAttachments(S);
     _afmStorageReady = true;
     if(canonicalChanged && !identityChanged && !await afmSavePreCanonicalRepairCopy(beforeCanonicalization)) {
       _afmStorageProblem = 'A data consistency repair was needed but its recovery copy could not be saved.';
     }
     // Use the same commit path as normal edits. This persists repairs even when a database
     // already carries an old migration marker, and keeps the mirror from reviving old IDs.
-    if(identityChanged || canonicalChanged || !dbState) {
+    if(identityChanged || canonicalChanged || attachmentsChanged || !dbState) {
       save();
       await _afmFlushPendingSave();
     }
@@ -819,6 +946,7 @@ async function initStateStorage() {
 async function _afmWriteNow() {
   try {
     if(_afmStorageReady) {
+      await afmSeparateInlineAttachments(S);
       await afmDbSet(AFM_STATE_ID, S);
       // Write-through mirror: keeps the fallback copy current (never stale) while the state fits in localStorage.
       try {
@@ -826,6 +954,7 @@ async function _afmWriteNow() {
         if(json.length <= AFM_MIRROR_MAX_CHARS) localStorage.setItem(AFM_STORAGE_KEY, json);
         else localStorage.removeItem(AFM_STORAGE_KEY); // too big to mirror: remove rather than leave a stale copy
       } catch(_) { try { localStorage.removeItem(AFM_STORAGE_KEY); } catch(__) {} }
+      await afmPruneStoredAttachments();
     } else {
       localStorage.setItem(AFM_STORAGE_KEY, JSON.stringify(S));
     }
@@ -851,7 +980,11 @@ function saveIndexedDbBackedState() {
   _afmSavePending = true;
   clearTimeout(_afmSaveTimer);
   _afmSaveTimer = setTimeout(() => { _afmSavePending = false; _afmWriteNow(); }, 120);
-  if(typeof AFM_CLOUD !== 'undefined') AFM_CLOUD.scheduleSync(S);
+  if(typeof AFM_CLOUD !== 'undefined' && typeof AFM_CLOUD.scheduleSync==='function') {
+    const hasExternalPhotos=(S.activities||[]).some(activity=>(activity.attachments||[]).some(attachment=>attachment.storeKey&&!attachment.dataUrl));
+    if(hasExternalPhotos) afmStateWithInlineAttachments(S).then(snapshot=>AFM_CLOUD.scheduleSync(snapshot)).catch(error=>console.warn('[storage] sync snapshot skipped:',error));
+    else AFM_CLOUD.scheduleSync(S);
+  }
 }
 save = saveIndexedDbBackedState;
 
@@ -933,7 +1066,7 @@ function recordAuditTrail(entity, recordId, action, before, after) {
 // ================================================================
 // EXPORT / IMPORT
 // ================================================================
-function buildBackupBlob() {
+async function buildBackupBlob() {
   // Include GeoMeasure saved plots so the backup is truly complete
   let geoMeasureSaved = [];
   try {
@@ -947,7 +1080,8 @@ function buildBackupBlob() {
     if(r) { settingsCopy = JSON.parse(r); delete settingsCopy.aiApiKey; delete settingsCopy.anthropicKey; }
   } catch(_) {}
   const backupIso = new Date().toISOString();
-  const backup = Object.assign({}, S, {
+  const exportState=await afmStateWithInlineAttachments(S);
+  const backup = Object.assign({}, exportState, {
     _geoMeasureSaved: geoMeasureSaved,
     _cropTracker: cropTracker,
     _settings: settingsCopy,
@@ -962,7 +1096,7 @@ function buildBackupBlob() {
 // Save the file AND open the share sheet (WhatsApp, Drive, email...). A backup only counts once the file was really written.
 async function exportData() {
   try {
-    const {blob, backupIso, geoCount} = buildBackupBlob();
+    const {blob, backupIso, geoCount} = await buildBackupBlob();
     const ok = await saveFileToDevice(blob, `afm-backup-${todayStr()}.json`, '✅ Backup saved - farm data + ' + geoCount + ' GeoMeasure plot' + (geoCount!==1?'s':''));
     if(ok) { setLastBackupDate(backupIso); S.dataMeta.backupSnoozeUntil = ''; save(); renderBackupBanner(); renderBackupSettings(); }
     return ok;
@@ -1006,7 +1140,7 @@ function renderBackupBanner() {
   if(!backupIsDue()) { el.innerHTML = ''; return; }
   const d = daysSinceBackup();
   const stale = d === Infinity || d >= backupReminderDays() * 2;
-  const auto = S?.dataMeta?.lastAutoBackupAt ? `<div style="font-size:11px;margin-top:3px;opacity:.85">An automatic copy is on this phone, but it is lost if the phone is.</div>` : '';
+  const auto = S?.dataMeta?.lastAutoBackupAt ? `<div style="font-size:12px;margin-top:3px;opacity:.85">An automatic copy is on this phone, but it is lost if the phone is.</div>` : '';
   el.innerHTML = `<div style="background:${stale ? 'var(--rl)' : 'var(--al)'};border:1px solid ${stale ? '#f5c6cb' : '#fde68a'};border-radius:12px;padding:11px 14px;margin:8px 0">
     <div style="font-size:13px;font-weight:700;color:${stale ? 'var(--rd)' : '#856404'}">💾 Back up your farm data</div>
     <div style="font-size:12px;color:var(--g7);margin-top:2px">${esc(d === Infinity ? 'No backup has been shared yet.' : backupAgeLabel(getLastBackupDate()) + '.')} Send a copy to WhatsApp or Google Drive.</div>${auto}
@@ -1039,7 +1173,7 @@ async function autoBackupIfDue(force) {
     const last = S.dataMeta.lastAutoBackupAt ? new Date(S.dataMeta.lastAutoBackupAt).getTime() : 0;
     const everyMs = Math.max(1, Math.min(7, backupReminderDays() || 7)) * 86400000;
     if(!force && Date.now() - last < everyMs) return false;
-    const {blob, backupIso} = buildBackupBlob();
+    const {blob, backupIso} = await buildBackupBlob();
     const data = await blobToBase64(blob);
     const slot = (S.dataMeta.autoBackupSlot === 1) ? 2 : 1;
     // Preferred: public Documents/AdilFarm (visible in the Files app). Android 10 without legacy storage
@@ -1081,7 +1215,7 @@ function afmValidateBackup(parsed) {
 
 // Keeps the data that is about to be replaced, so a wrong import can be undone.
 async function afmSnapshotBeforeImport() {
-  const snap = JSON.parse(JSON.stringify(S));
+  const snap = await afmStateWithInlineAttachments(S);
   try { await afmDbSet('pre-import-snapshot', { at: new Date().toISOString(), state: snap }); return true; } catch(_) {}
   try { localStorage.setItem('afm_pre_import', JSON.stringify({ at: new Date().toISOString(), state: snap })); return true; } catch(_) {}
   return false;
@@ -1271,7 +1405,7 @@ function runDataIntegrityCheck() {
   document.getElementById('generic-modal-body').innerHTML = problems.length
     ? `<div style="font-size:12px;color:var(--g4);line-height:1.6;margin-bottom:10px">${problems.length} issue(s) found.</div>` +
       problems.slice(0,80).map(p => `<div style="font-size:12px;padding:7px 0;border-bottom:1px solid var(--g1);color:var(--rd)">${esc(p)}</div>`).join('') +
-      `${problems.length>80?`<div style="font-size:11px;color:var(--g4);margin-top:8px">Showing first 80 issues.</div>`:''}<button class="btn-s" onclick="closeGenericModal()">Close</button>`
+      `${problems.length>80?`<div style="font-size:12px;color:var(--g4);margin-top:8px">Showing first 80 issues.</div>`:''}<button class="btn-s" onclick="closeGenericModal()">Close</button>`
     : `<div style="background:var(--gp);border:1px solid var(--gl);border-radius:10px;padding:12px;font-size:13px;color:var(--gm);line-height:1.6">All record IDs and field, crop, cycle, partner, and settlement links are valid.</div><button class="btn-s" onclick="closeGenericModal()">Close</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
 }
@@ -1727,11 +1861,73 @@ function hexToRGB(hex) {
 // ================================================================
 // ROUTING
 // ================================================================
+let _afmCurrentRoute='dash';
+let _afmHandlingPopState=false;
+let _afmBackObserver=null;
+
+function afmNormalizeRoute(page) {
+  return page==='liab'||page==='receivables'?'khata':page==='fields'?'mgmt':String(page||'dash');
+}
+
+function afmEnsureHistoryRoot() {
+  if(!window.history?.replaceState) return false;
+  if(!window.history.state?.__villicusApp) window.history.replaceState({__villicusApp:true,page:_afmCurrentRoute},'');
+  return true;
+}
+
+function afmPushRouteHistory(page) {
+  const route=afmNormalizeRoute(page);
+  if(_afmHandlingPopState||!afmEnsureHistoryRoot()) return;
+  const state=window.history.state||{};
+  if(state.page===route&&!state.modal) return;
+  window.history.pushState({__villicusApp:true,page:route},'');
+}
+
+function afmObserveModalHistory() {
+  if(_afmBackObserver||typeof MutationObserver==='undefined') return;
+  const modalIds=['modal-overlay','generic-modal'];
+  const sync=()=>{
+    if(_afmHandlingPopState||!window.history?.pushState) return;
+    const active=modalIds.find(id=>{const node=document.getElementById(id);return node&&!node.classList.contains('hidden');});
+    const state=window.history.state||{};
+    if(active) {
+      if(state.modal!==active) {
+        afmEnsureHistoryRoot();
+        window.history.pushState({__villicusApp:true,page:_afmCurrentRoute,modal:active},'');
+      }
+    } else if(state.modal&&modalIds.includes(state.modal)) window.history.back();
+  };
+  _afmBackObserver=new MutationObserver(sync);
+  modalIds.forEach(id=>{const node=document.getElementById(id);if(node)_afmBackObserver.observe(node,{attributes:true,attributeFilter:['class']});});
+  sync();
+}
+
+function afmHandlePopState(event) {
+  const activity=document.getElementById('modal-overlay');
+  const generic=document.getElementById('generic-modal');
+  const activityOpen=activity&&!activity.classList.contains('hidden');
+  const genericOpen=generic&&!generic.classList.contains('hidden');
+  _afmHandlingPopState=true;
+  if(activityOpen) closeModalAct();
+  else if(genericOpen) closeGenericModal();
+  const route=afmNormalizeRoute(event?.state?.page||'dash');
+  _afmCurrentRoute=route;
+  showPageNow(route);
+  _afmHandlingPopState=false;
+}
+
+if(typeof window!=='undefined'&&window.addEventListener) {
+  afmEnsureHistoryRoot();
+  window.addEventListener('popstate',afmHandlePopState);
+  afmObserveModalHistory();
+}
+
 function renderDashIfActive() {
   if(document.getElementById('page-dash')?.classList.contains('active')) renderDash();
 }
 
 function showPage(p) {
+  afmPushRouteHistory(p);
   const route = p === 'liab' || p === 'receivables' ? 'khata' : p === 'fields' ? 'mgmt' : p;
   const active = document.querySelector('.page.active');
   const target = document.getElementById('page-' + route);
@@ -1750,6 +1946,7 @@ function showPageNow(p) {
   if(p === 'liab' || p === 'receivables') p = 'khata';
   // Legacy field links now open the single field management surface in Master Data.
   if(p === 'fields') p = 'mgmt';
+  _afmCurrentRoute=String(p||'dash');
   document.querySelectorAll('.page').forEach(e => e.classList.remove('active'));
   document.querySelectorAll('.nb').forEach(e => e.classList.remove('active'));
   const pg = document.getElementById('page-'+p);
@@ -1837,22 +2034,22 @@ function attachmentList(item) {
 }
 
 function attachmentPreviewHtml(list, removeFn, activityId) {
-  if(!list.length) return '<div style="font-size:11px;color:var(--g4);padding:4px 0">No photo attached.</div>';
+  if(!list.length) return '<div style="font-size:12px;color:var(--g4);padding:4px 0">No photo attached.</div>';
   return list.map(att => `
     <div class="attachment-chip">
-      <img class="attachment-thumb" src="${esc(att.dataUrl)}" alt="${esc(att.name||'Attachment')}" onclick="event.stopPropagation();viewActivityAttachment('${activityId||''}','${att.id}')">
+      <img class="attachment-thumb" ${att.dataUrl?`src="${esc(att.dataUrl)}"`:'src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="'} ${att.storeKey?`data-attachment-key="${esc(att.storeKey)}"`:''} alt="${esc(att.name||'Attachment')}" onclick="event.stopPropagation();viewActivityAttachment('${activityId||''}','${att.id}')">
       ${removeFn ? `<button class="attachment-remove" onclick="event.preventDefault();event.stopPropagation();${removeFn}('${att.id}')">x</button>` : ''}
     </div>`).join('');
 }
 
 function renderActivityAttachmentDraft() {
   const el = document.getElementById('act-attachment-preview');
-  if(el) el.innerHTML = attachmentPreviewHtml(activityAttachmentDraft, 'removeActivityAttachmentDraft', '');
+  if(el) { el.innerHTML = attachmentPreviewHtml(activityAttachmentDraft, 'removeActivityAttachmentDraft', ''); afmHydrateAttachmentImages(el); }
 }
 
 function renderEditActivityAttachmentDraft() {
   const el = document.getElementById('ea-attachment-preview');
-  if(el) el.innerHTML = attachmentPreviewHtml(editActivityAttachmentDraft, 'removeEditActivityAttachmentDraft', '');
+  if(el) { el.innerHTML = attachmentPreviewHtml(editActivityAttachmentDraft, 'removeEditActivityAttachmentDraft', ''); afmHydrateAttachmentImages(el); }
 }
 
 function removeActivityAttachmentDraft(id) {
@@ -1979,21 +2176,25 @@ function activityAttachmentStrip(a) {
   const atts = attachmentList(a);
   if(!atts.length) return '';
   return `<div class="activity-attachments">${atts.slice(0,4).map(att => `
-    <img class="attachment-thumb" src="${esc(att.dataUrl)}" alt="${esc(att.name||'Attachment')}" onclick="event.stopPropagation();viewActivityAttachment('${a.id}','${att.id}')">
-  `).join('')}${atts.length>4?`<span style="font-size:11px;color:var(--g4);align-self:center">+${atts.length-4}</span>`:''}</div>`;
+    <img class="attachment-thumb" ${att.dataUrl?`src="${esc(att.dataUrl)}"`:'src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="'} ${att.storeKey?`data-attachment-key="${esc(att.storeKey)}"`:''} alt="${esc(att.name||'Attachment')}" onclick="event.stopPropagation();viewActivityAttachment('${a.id}','${att.id}')">
+  `).join('')}${atts.length>4?`<span style="font-size:12px;color:var(--g4);align-self:center">+${atts.length-4}</span>`:''}</div>`;
 }
 
 function viewActivityAttachment(activityId, attachmentId) {
   const a = (S.activities||[]).find(x => x.id === activityId);
   const att = attachmentList(a).find(x => x.id === attachmentId);
   if(!att) return;
-  document.getElementById('generic-modal-title').textContent = att.name || 'Ledger Photo';
-  document.getElementById('generic-modal-body').innerHTML = `
-    <img src="${esc(att.dataUrl)}" alt="${esc(att.name||'Ledger photo')}" style="width:100%;border-radius:10px;border:1px solid var(--g2);display:block">
-    <div style="font-size:11px;color:var(--g4);margin-top:8px">${att.createdAt ? new Date(att.createdAt).toLocaleString('en-PK') : ''}</div>
-    <button class="btn-s" onclick="closeGenericModal()">Close</button>`;
-  document.getElementById('generic-modal').classList.remove('hidden');
-  renderEditActivityAttachmentDraft();
+  const show=dataUrl=>{
+    if(!dataUrl){toast('Saved photo could not be loaded from this device.');return;}
+    document.getElementById('generic-modal-title').textContent = att.name || 'Ledger Photo';
+    document.getElementById('generic-modal-body').innerHTML = `
+      <img src="${esc(dataUrl)}" alt="${esc(att.name||'Ledger photo')}" style="width:100%;border-radius:10px;border:1px solid var(--g2);display:block">
+      <div style="font-size:12px;color:var(--g4);margin-top:8px">${att.createdAt ? new Date(att.createdAt).toLocaleString('en-PK') : ''}</div>
+      <button class="btn-s" onclick="closeGenericModal()">Close</button>`;
+    document.getElementById('generic-modal').classList.remove('hidden');
+  };
+  if(att.dataUrl) show(att.dataUrl);
+  else afmAttachmentDataUrl(att).then(show).catch(()=>show(''));
 }
 
 function renderOperationsHub() {
@@ -2652,18 +2853,18 @@ function renderDash() {
         const color = abs < 1 ? 'var(--gm)' : balance > 0 ? 'var(--bl)' : 'var(--rd)';
         return `<div onclick="event.stopPropagation();setSettlementPartner('${esc(p.id)}');showPage('settlement')" style="display:flex;justify-content:space-between;gap:8px;padding:5px 0;color:${color};font-size:12px"><b>${esc(p.name)}</b><span>${label}</span></div>`;
       }).join('');
-      balWidget.innerHTML = `<div style="background:var(--bll);border-radius:12px;padding:11px 14px"><div style="font-size:11px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Partner Balances · tap a partner to settle</div>${rows}</div>`;
+      balWidget.innerHTML = `<div style="background:var(--bll);border-radius:12px;padding:11px 14px"><div style="font-size:12px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Partner Balances · tap a partner to settle</div>${rows}</div>`;
     } else {
       const partnerId = partners[0]?.id;
       const balance = calcPartnerBalance(partnerId || undefined);
       const absBalance = Math.abs(balance);
       const partnerName = afmPartnerLabel(partnerId);
       if(absBalance < 1) {
-        balWidget.innerHTML = `<div style="background:var(--gp);border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between"><div><div style="font-size:11px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Partner Balance</div><div style="font-size:15px;font-weight:700;color:var(--gm);margin-top:2px">✅ Fully Settled</div></div><div style="font-size:12px;color:var(--gl)">View →</div></div>`;
+        balWidget.innerHTML = `<div style="background:var(--gp);border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between"><div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Partner Balance</div><div style="font-size:15px;font-weight:700;color:var(--gm);margin-top:2px">✅ Fully Settled</div></div><div style="font-size:12px;color:var(--gl)">View →</div></div>`;
       } else if(balance > 0) {
-        balWidget.innerHTML = `<div style="background:var(--bll);border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between"><div><div style="font-size:11px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Partner Balance</div><div style="font-size:15px;font-weight:700;color:var(--bl);margin-top:2px">🤝 ${esc(partnerName)} owes you <span style="color:var(--gd)">${fmtRs(absBalance)}</span></div></div><div style="font-size:12px;color:var(--bl)">Settle →</div></div>`;
+        balWidget.innerHTML = `<div style="background:var(--bll);border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between"><div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Partner Balance</div><div style="font-size:15px;font-weight:700;color:var(--bl);margin-top:2px">🤝 ${esc(partnerName)} owes you <span style="color:var(--gd)">${fmtRs(absBalance)}</span></div></div><div style="font-size:12px;color:var(--bl)">Settle →</div></div>`;
       } else {
-        balWidget.innerHTML = `<div style="background:var(--rl);border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between"><div><div style="font-size:11px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Partner Balance</div><div style="font-size:15px;font-weight:700;color:var(--rd);margin-top:2px">🧑 You owe ${esc(partnerName)} <span style="color:var(--gd)">${fmtRs(absBalance)}</span></div></div><div style="font-size:12px;color:var(--rd)">Settle →</div></div>`;
+        balWidget.innerHTML = `<div style="background:var(--rl);border-radius:12px;padding:11px 14px;display:flex;align-items:center;justify-content:space-between"><div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Partner Balance</div><div style="font-size:15px;font-weight:700;color:var(--rd);margin-top:2px">🧑 You owe ${esc(partnerName)} <span style="color:var(--gd)">${fmtRs(absBalance)}</span></div></div><div style="font-size:12px;color:var(--rd)">Settle →</div></div>`;
       }
     }
   }
@@ -2785,16 +2986,16 @@ function renderSettlementGrain() {
   }
   el.innerHTML = items.map(r => {
     const note = r.covered
-      ? '<div style="font-size:11px;color:#856404;margin-top:4px">A Partner Split already covers this crop, so it is not counted a second time.</div>'
-      : (!r.rate ? '<div style="font-size:11px;color:#856404;margin-top:4px">Enter a rate per Maund to include this in the balance.</div>'
+      ? '<div style="font-size:12px;color:#856404;margin-top:4px">A Partner Split already covers this crop, so it is not counted a second time.</div>'
+      : (!r.rate ? '<div style="font-size:12px;color:#856404;margin-top:4px">Enter a rate per Maund to include this in the balance.</div>'
         : (Math.abs(r.value) < 1 ? '<div style="font-size:12px;color:var(--g4);margin-top:4px">Balanced: both sides hold their share.</div>'
           : r.value > 0 ? `<div style="font-size:12px;color:var(--bl);margin-top:4px">${pn} holds ${round1(r.excess)} Mnd extra = <b>${fmtRs(r.value)}</b> owed to you</div>`
           : `<div style="font-size:12px;color:var(--rd);margin-top:4px">You hold ${round1(-r.excess)} Mnd extra = <b>${fmtRs(-r.value)}</b> owed to ${pn}</div>`));
     return `<div class="settlement-item">
       <div style="font-weight:600;font-size:13px">🌾 ${esc(r.label)}</div>
-      <div style="font-size:11px;color:var(--g4);margin-top:2px">Harvested ${round1(r.total)} Mnd - Sold ${round1(r.sold)} - Stored ${round1(r.stored)} - Unassigned ${round1(r.unassigned)}</div>
+      <div style="font-size:12px;color:var(--g4);margin-top:2px">Harvested ${round1(r.total)} Mnd - Sold ${round1(r.sold)} - Stored ${round1(r.stored)} - Unassigned ${round1(r.unassigned)}</div>
       <div style="font-size:12px;margin-top:4px">You hold <b>${round1(r.ownerHeld)}</b> Mnd - ${pn} holds <b>${round1(r.partnerHeld)}</b> Mnd - ${pn} is entitled to ${round1(r.partnerEnt)} of the ${round1(r.distributed)} handed out (${100 - r.ownerPct}%)</div>
-      <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:11px;color:var(--g4)">Rate ${esc(afmCurrencyLabel())}/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${r.rate || ''}" placeholder="0" onchange="setGrainRate('${argEnc(r.key)}', this.value)"><span style="font-size:10px;color:var(--g4)">${r.rate ? r.rateSrc : ''}</span></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:12px;color:var(--g4)">Rate ${esc(afmCurrencyLabel())}/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${r.rate || ''}" placeholder="0" onchange="setGrainRate('${argEnc(r.key)}', this.value)"><span style="font-size:12px;color:var(--g4)">${r.rate ? r.rateSrc : ''}</span></div>
       ${note}
     </div>`;
   }).join('');
@@ -2806,11 +3007,11 @@ function grainStockPanelHtml(cropFilter) {
   const cell = v => `<td style="padding:6px 5px;text-align:right">${v ? round1(v) : '-'}</td>`;
   return `<div style="font-size:12px;font-weight:700;color:var(--g7);margin:6px 0">📦 Grain Stock (Maund)</div>
     <div style="overflow-x:auto;border:1px solid var(--g2);border-radius:10px;margin-bottom:10px">
-    <table style="width:100%;border-collapse:collapse;font-size:11px">
+    <table style="width:100%;border-collapse:collapse;font-size:12px">
       <thead><tr style="background:var(--g1);color:var(--g4)"><th style="padding:6px 8px;text-align:left">Crop / Cycle</th><th style="padding:6px 5px;text-align:right">Total</th><th style="padding:6px 5px;text-align:right">Sold</th><th style="padding:6px 5px;text-align:right">Stored</th><th style="padding:6px 5px;text-align:right">You</th><th style="padding:6px 5px;text-align:right">Partner</th><th style="padding:6px 5px;text-align:right">Open</th></tr></thead>
       <tbody>${rows.map(r => `<tr style="border-top:1px solid var(--g1)"><td style="padding:6px 8px;font-weight:600">${esc(r.label)}</td>${cell(r.total)}${cell(r.sold)}${cell(r.stored)}${cell(r.ownerHeld)}${cell(r.partnerHeld)}${cell(r.unassigned)}</tr>`).join('')}</tbody>
     </table></div>
-    <div style="font-size:10px;color:var(--g4);margin-bottom:8px">Open = not yet allocated to You, Partner, Store or Sale. Allocate sacs in the register to close the gap.</div>`;
+    <div style="font-size:12px;color:var(--g4);margin-bottom:8px">Open = not yet allocated to You, Partner, Store or Sale. Allocate sacs in the register to close the gap.</div>`;
 }
 
 function hdPrefillFromRegister() {
@@ -2941,8 +3142,8 @@ function renderSettlementPage() {
           else balanceNote = `<span style="color:var(--rd)">You owe ${esc(partnerName)} ${fmtRs(ownerAmt)}</span>`;
         }
         const badge = a.paidBy === 'owner' ? '<span class="paid-badge paid-you">You paid</span>' : '<span class="paid-badge paid-partner">Partner paid</span>';
-        const settled = a.settledAmount > 0 ? `<div style="font-size:11px;color:var(--gm);margin-top:4px">${a.settlementStatus==='settled'?'✅ Settled':'◐ Partially settled'} · ${fmtRs(a.settledAmount)} applied</div>` : '';
-        return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">${esc(a.type)}${badge}</span><span style="font-size:13px;font-weight:700">Open ${fmtRs(a.remainingAmount)}</span></div><div style="font-size:11px;color:var(--g4);margin-top:2px">${esc((a.fields||[]).join(', '))} · ${fmtDate(a.date)} · ${esc(a.partnerName)}</div><div style="font-size:12px;margin-top:5px">${balanceNote}</div>${settled}</div>`;
+        const settled = a.settledAmount > 0 ? `<div style="font-size:12px;color:var(--gm);margin-top:4px">${a.settlementStatus==='settled'?'✅ Settled':'◐ Partially settled'} · ${fmtRs(a.settledAmount)} applied</div>` : '';
+        return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">${esc(a.type)}${badge}</span><span style="font-size:13px;font-weight:700">Open ${fmtRs(a.remainingAmount)}</span></div><div style="font-size:12px;color:var(--g4);margin-top:2px">${esc((a.fields||[]).join(', '))} · ${fmtDate(a.date)} · ${esc(a.partnerName)}</div><div style="font-size:12px;margin-top:5px">${balanceNote}</div>${settled}</div>`;
       }).join('');
     }
   }
@@ -2984,8 +3185,8 @@ function renderSettlementPage() {
           balLine = `<div style="font-size:12px;color:#856404;margin-top:4px">⚠️ Price disputed — not in balance calculation</div>`;
         }
         const bpLine = (d.byproducts||[]).length > 0
-          ? `<div style="font-size:11px;color:var(--g4);margin-top:2px">By-products: ${d.byproducts.map(bp=>`${esc(bp.name)} ${bp.ownerTakes||0}+${Math.round((Number(bp.partnerTakes)||0)*partnerRatio*100)/100} ${esc(bp.unit||'')}`).join(', ')}</div>` : '';
-        return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">🌾 ${esc(d.crop||'Harvest')} · ${esc((d.fields||[]).join(', '))}</span><button onclick="deleteHarvestDist('${d.id}')" style="background:none;border:none;color:var(--rd);font-size:16px;cursor:pointer;padding:2px">🗑</button></div><div style="font-size:11px;color:var(--g4);margin-top:2px">${fmtDate(d.date)} · Total: ${my.total||0} ${esc(my.unit||'Maund')}</div><div style="font-size:12px;margin-top:4px">You took <b>${my.ownerTakes||0}</b> · ${esc(partnerName)} took <b>${selectedPartnerTakes}</b>${my.agreedPrice?` · Rate: ${fmtRs(my.agreedPrice)}/${esc(my.unit||'Mnd')}`:''}${my.priceDisputed?' <span style="color:#856404">(disputed)</span>':''}</div>${bpLine}${balLine}${d.notes?`<div style="font-size:11px;color:var(--g4);margin-top:3px">${esc(d.notes)}</div>`:''}</div>`;
+          ? `<div style="font-size:12px;color:var(--g4);margin-top:2px">By-products: ${d.byproducts.map(bp=>`${esc(bp.name)} ${bp.ownerTakes||0}+${Math.round((Number(bp.partnerTakes)||0)*partnerRatio*100)/100} ${esc(bp.unit||'')}`).join(', ')}</div>` : '';
+        return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">🌾 ${esc(d.crop||'Harvest')} · ${esc((d.fields||[]).join(', '))}</span><button onclick="deleteHarvestDist('${d.id}')" style="background:none;border:none;color:var(--rd);font-size:16px;cursor:pointer;padding:2px">🗑</button></div><div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(d.date)} · Total: ${my.total||0} ${esc(my.unit||'Maund')}</div><div style="font-size:12px;margin-top:4px">You took <b>${my.ownerTakes||0}</b> · ${esc(partnerName)} took <b>${selectedPartnerTakes}</b>${my.agreedPrice?` · Rate: ${fmtRs(my.agreedPrice)}/${esc(my.unit||'Mnd')}`:''}${my.priceDisputed?' <span style="color:#856404">(disputed)</span>':''}</div>${bpLine}${balLine}${d.notes?`<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(d.notes)}</div>`:''}</div>`;
       }).join('');
     }
   }
@@ -3002,7 +3203,7 @@ function renderSettlementPage() {
         const fromLabel = s.from === 'owner' ? `You → ${esc(paymentPartner)}` : `${esc(paymentPartner)} → You`;
         const allocations = (s.allocations || []).filter(a => Number(a.amount) > 0);
         const detail = `${allocations.length} item${allocations.length===1?'':'s'} allocated${Number(s.unallocatedAmount)>0?` · ${fmtRs(s.unallocatedAmount)} unallocated`:''}`;
-        return `<div class="sett-pay-card"><div><div style="font-size:13px;font-weight:600">${fromLabel} · ${fmtRs(s.amount)}</div><div style="font-size:11px;color:var(--g4)">${fmtDate(s.date)} · ${detail}${s.note?' · '+esc(s.note):''}</div></div><button onclick="deleteSettlement('${s.id}')" style="background:none;border:none;color:var(--rd);font-size:18px;cursor:pointer;padding:4px">🗑</button></div>`;
+        return `<div class="sett-pay-card"><div><div style="font-size:13px;font-weight:600">${fromLabel} · ${fmtRs(s.amount)}</div><div style="font-size:12px;color:var(--g4)">${fmtDate(s.date)} · ${detail}${s.note?' · '+esc(s.note):''}</div></div><button onclick="deleteSettlement('${s.id}')" style="background:none;border:none;color:var(--rd);font-size:18px;cursor:pointer;padding:4px">🗑</button></div>`;
       }).join('');
     }
   }
@@ -3420,7 +3621,7 @@ function renderHarvestRegister() {
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
         <div style="flex:1;min-width:0">
           <div style="font-size:14px;font-weight:800;color:var(--g7)">${esc(l.crop||'Harvest')} <span style="font-weight:600;color:var(--g4)">· ${fmtDate(l.date)}</span></div>
-          <div style="font-size:11px;color:var(--g4);margin-top:2px">${esc((l.fields||[]).join(', '))}</div>
+          <div style="font-size:12px;color:var(--g4);margin-top:2px">${esc((l.fields||[]).join(', '))}</div>
         </div>
         <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end">${openBadge}${ledgerBadge}</div>
       </div>
@@ -3431,8 +3632,8 @@ function renderHarvestRegister() {
         ${sacs?`<span class="hr-badge hr-badge-sac">${sacs} sacks${rangeText?' · '+esc(rangeText):''}</span>`:''}
         ${labor?`<span class="hr-badge hr-badge-cost">${fmtRs(labor)}</span>`:''}
       </div>
-      ${(moveText||handoff||l.vehicle||l.slipNo)?`<div style="font-size:11px;color:var(--g7);background:var(--g1);border-radius:7px;padding:7px 9px;margin-top:7px;line-height:1.5">${moveText?`<b>${esc(moveText)}</b>`:''}${handoff?`<br>${esc(handoff)}`:''}${l.vehicle?`<br>Vehicle: ${esc(l.vehicle)}`:''}${l.slipNo?` · Ref: ${esc(l.slipNo)}`:''}</div>`:''}
-      ${l.note?`<div style="font-size:11px;color:var(--g4);margin-top:5px">${esc(l.note)}</div>`:''}
+      ${(moveText||handoff||l.vehicle||l.slipNo)?`<div style="font-size:12px;color:var(--g7);background:var(--g1);border-radius:7px;padding:7px 9px;margin-top:7px;line-height:1.5">${moveText?`<b>${esc(moveText)}</b>`:''}${handoff?`<br>${esc(handoff)}`:''}${l.vehicle?`<br>Vehicle: ${esc(l.vehicle)}`:''}${l.slipNo?` · Ref: ${esc(l.slipNo)}`:''}</div>`:''}
+      ${l.note?`<div style="font-size:12px;color:var(--g4);margin-top:5px">${esc(l.note)}</div>`:''}
       <div style="display:flex;gap:6px;margin-top:8px">
         <button class="edit-btn" onclick="openHarvestLogModal('${l.id}')">Edit</button>
         <button class="del-btn" onclick="deleteHarvestLog('${l.id}')">Del</button>
@@ -3666,10 +3867,10 @@ function renderHarvestAnalytics() {
   el.innerHTML = `
     <!-- Grand Total Banner -->
     <div style="background:var(--gp);border-radius:12px;padding:14px 16px;margin-bottom:14px;display:flex;gap:20px;flex-wrap:wrap">
-      <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Math.round(grandMnd*10)/10}</div><div style="font-size:11px;color:var(--gm);font-weight:600">Total Maund</div></div>
-      <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Math.round(grandMnd*40).toLocaleString()}</div><div style="font-size:11px;color:var(--gm);font-weight:600">Kg</div></div>
-      <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Object.keys(byCrop).length}</div><div style="font-size:11px;color:var(--gm);font-weight:600">Crops</div></div>
-      <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${allLogs.length}</div><div style="font-size:11px;color:var(--gm);font-weight:600">Yield Entries</div></div>
+      <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Math.round(grandMnd*10)/10}</div><div style="font-size:12px;color:var(--gm);font-weight:600">Total Maund</div></div>
+      <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Math.round(grandMnd*40).toLocaleString()}</div><div style="font-size:12px;color:var(--gm);font-weight:600">Kg</div></div>
+      <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Object.keys(byCrop).length}</div><div style="font-size:12px;color:var(--gm);font-weight:600">Crops</div></div>
+      <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${allLogs.length}</div><div style="font-size:12px;color:var(--gm);font-weight:600">Yield Entries</div></div>
     </div>
 
     <!-- Yield by Crop -->
@@ -3680,7 +3881,7 @@ function renderHarvestAnalytics() {
         return `<div style="padding:9px 12px;${i>0?'border-top:1px solid var(--g1)':''}">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
             <div style="font-size:12px;font-weight:700;color:var(--g7)">${esc(crop)}</div>
-            <div style="font-size:12px;font-weight:700;color:var(--gm)">${Math.round(mnd*10)/10} Mnd <span style="font-size:10px;color:var(--g4);font-weight:400">(${Math.round(mnd*40).toLocaleString()} kg)</span></div>
+            <div style="font-size:12px;font-weight:700;color:var(--gm)">${Math.round(mnd*10)/10} Mnd <span style="font-size:12px;color:var(--g4);font-weight:400">(${Math.round(mnd*40).toLocaleString()} kg)</span></div>
           </div>
           <div style="height:5px;background:var(--g1);border-radius:3px"><div style="height:5px;background:var(--gm);border-radius:3px;width:${pct}%"></div></div>
         </div>`;
@@ -3691,17 +3892,17 @@ function renderHarvestAnalytics() {
     ${fieldRows.length ? `
     <div style="font-size:13px;font-weight:700;color:var(--g7);margin-bottom:8px">📍 Yield by Field</div>
     <div style="border:1px solid var(--g2);border-radius:10px;overflow:hidden;margin-bottom:14px">
-      <table style="width:100%;border-collapse:collapse;font-size:11px">
+      <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:var(--g1)">
-          <th style="padding:6px 10px;text-align:left;font-size:10px;color:var(--g4)">Field</th>
-          <th style="padding:6px 6px;text-align:right;font-size:10px;color:var(--g4)">Acres</th>
-          <th style="padding:6px 6px;text-align:right;font-size:10px;color:var(--g4)">Total Mnd</th>
-          <th style="padding:6px 10px;text-align:right;font-size:10px;color:var(--g4)">Mnd/Acre</th>
+          <th style="padding:6px 10px;text-align:left;font-size:12px;color:var(--g4)">Field</th>
+          <th style="padding:6px 6px;text-align:right;font-size:12px;color:var(--g4)">Acres</th>
+          <th style="padding:6px 6px;text-align:right;font-size:12px;color:var(--g4)">Total Mnd</th>
+          <th style="padding:6px 10px;text-align:right;font-size:12px;color:var(--g4)">Mnd/Acre</th>
         </tr></thead>
         <tbody>
           ${fieldRows.map(r=>`
             <tr style="border-top:1px solid var(--g1)">
-              <td style="padding:8px 10px;font-weight:700;color:var(--g7)">${esc(r.fn)}<div style="font-size:9px;color:var(--g4);font-weight:400">${Object.keys(r.crops).join(', ')}</div></td>
+              <td style="padding:8px 10px;font-weight:700;color:var(--g7)">${esc(r.fn)}<div style="font-size:12px;color:var(--g4);font-weight:400">${Object.keys(r.crops).join(', ')}</div></td>
               <td style="padding:8px 6px;text-align:right;color:var(--g4)">${r.acres}</td>
               <td style="padding:8px 6px;text-align:right;font-weight:700;color:var(--bl)">${r.totalMnd}</td>
               <td style="padding:8px 10px;text-align:right;color:var(--gm);font-weight:600">${r.mndPerAcre||'—'}</td>
@@ -3717,16 +3918,16 @@ function renderHarvestAnalytics() {
       ${cycleRows.map((r,i)=>{
         const bar = r.target>0 ? Math.min(100,Math.round((r.actual||0)/r.target*100)) : 0;
         const colorBar = r.actual >= r.target ? 'var(--gm)' : (r.actual > r.target*0.8 ? 'var(--am)' : 'var(--rd)');
-        const pctBadge = r.pct!==null ? `<span style="font-size:9px;padding:2px 5px;border-radius:8px;background:${r.pct>=0?'#e8f5e9':'#ffebee'};color:${r.pct>=0?'#2e7d32':'#c62828'};margin-left:6px">${r.pct>0?'+':''}${r.pct}%</span>` : '';
+        const pctBadge = r.pct!==null ? `<span style="font-size:12px;padding:2px 5px;border-radius:8px;background:${r.pct>=0?'#e8f5e9':'#ffebee'};color:${r.pct>=0?'#2e7d32':'#c62828'};margin-left:6px">${r.pct>0?'+':''}${r.pct}%</span>` : '';
         return `<div style="padding:10px 12px;${i>0?'border-top:1px solid var(--g1)':''}">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:5px">
             <div>
               <div style="font-size:12px;font-weight:700;color:var(--g7)">${r.c.emoji} ${esc(r.c.crop)}</div>
-              <div style="font-size:10px;color:var(--g4)">${esc((r.c.fields||[]).join(', '))} · ${r.acres}ac</div>
+              <div style="font-size:12px;color:var(--g4)">${esc((r.c.fields||[]).join(', '))} · ${r.acres}ac</div>
             </div>
             <div style="text-align:right">
               <div style="font-size:13px;font-weight:800;color:${colorBar}">${r.actual} Mnd${pctBadge}</div>
-              <div style="font-size:9px;color:var(--g4)">Target: ${r.target} Mnd · ${r.yieldPerAcre} Mnd/ac</div>
+              <div style="font-size:12px;color:var(--g4)">Target: ${r.target} Mnd · ${r.yieldPerAcre} Mnd/ac</div>
             </div>
           </div>
           ${r.target>0?`<div style="height:6px;background:var(--g1);border-radius:3px"><div style="height:6px;background:${colorBar};border-radius:3px;width:${bar}%;transition:width .4s"></div></div>`:''}
@@ -3932,7 +4133,7 @@ function renderHarvestTotals() {
     return;
   }
   const unitNote = g === 'series' ? 'Sac code series = first two 4-letter parts (e.g. ABCD-WXYZ). Numbers run inside each series.' : (g === 'field' ? 'Weights of entries on several fields are split equally between them.' : '');
-  listEl.innerHTML = (unitNote ? `<div style="font-size:11px;color:var(--g4);margin:0 2px 8px">${unitNote}</div>` : '') + list.map(r => {
+  listEl.innerHTML = (unitNote ? `<div style="font-size:12px;color:var(--g4);margin:0 2px 8px">${unitNote}</div>` : '') + list.map(r => {
     const pct = totalKg ? Math.round(r.kg / totalKg * 100) : 0;
     const avg = r.sacs ? round1(r.sacKg / r.sacs) : 0;
     let range = '';
@@ -3943,7 +4144,7 @@ function renderHarvestTotals() {
     return `<div class="hr-card">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
         <div style="min-width:0"><div class="hr-code">${esc(r.key)}</div>
-        <div style="font-size:11px;color:var(--g4);margin-top:2px">${r.first ? fmtDate(r.first) + (r.last !== r.first ? ' to ' + fmtDate(r.last) : '') : ''}${range ? ' - sac ' + range : ''}</div></div>
+        <div style="font-size:12px;color:var(--g4);margin-top:2px">${r.first ? fmtDate(r.first) + (r.last !== r.first ? ' to ' + fmtDate(r.last) : '') : ''}${range ? ' - sac ' + range : ''}</div></div>
         <span class="hr-badge hr-badge-kg">${pct}% of total</span>
       </div>
       <div class="hr-card-grid" style="grid-template-columns:repeat(3,1fr)">
@@ -3954,7 +4155,7 @@ function renderHarvestTotals() {
         <div class="hr-mini"><div class="hr-mini-val">${r.sacs ? round1(r.min) + ' / ' + round1(r.max) : '-'}</div><div class="hr-mini-lbl">Min / Max Sac</div></div>
         <div class="hr-mini"><div class="hr-mini-val">${r.cottonKg ? round1(r.cottonKg) + ' kg' : '-'}</div><div class="hr-mini-lbl">Cotton Picked</div></div>
       </div>
-      ${r.sacs ? `<div style="font-size:11px;color:var(--g7);margin-top:6px">Owner/Home ${Math.round(r.owner)} kg - Partner ${Math.round(r.partner)} kg - Other ${Math.round(Math.max(0, r.sacKg - r.owner - r.partner))} kg</div>` : ''}
+      ${r.sacs ? `<div style="font-size:12px;color:var(--g7);margin-top:6px">Owner/Home ${Math.round(r.owner)} kg - Partner ${Math.round(r.partner)} kg - Other ${Math.round(Math.max(0, r.sacKg - r.owner - r.partner))} kg</div>` : ''}
     </div>`;
   }).join('');
 }
@@ -4018,9 +4219,9 @@ function renderHarvestLedger() {
       const pY = Math.round(mnd(a) * pctVal(a.partnerPct, 100 - pctVal(a.ownerPct, 50))) / 100;
       const cyc = findCycleForActivity(a);
       html += `<div class="card-sm" onclick="openHarvestLedgerEntry('${a.id}')">
-        <div class="act-header"><span class="act-badge bh">Harvest</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop ? `<span style="font-size:11px;color:var(--g4)">${esc(a.crop)}</span>` : ''}${cyc ? `<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm)">${esc(cyc.crop)} cycle</span>` : ''}</div>
+        <div class="act-header"><span class="act-badge bh">Harvest</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop ? `<span style="font-size:12px;color:var(--g4)">${esc(a.crop)}</span>` : ''}${cyc ? `<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm)">${esc(cyc.crop)} cycle</span>` : ''}</div>
         <div class="act-amounts"><span class="act-total yield">${a.amount} ${esc(a.unit || 'Maund')}</span><div class="act-shares"><span class="sc2 so2">You ${oY} Mnd</span><span class="sc2 sp2">Partner ${pY} Mnd</span></div></div>
-        <div style="font-size:11px;color:var(--g4);margin-top:3px">${srcBadge}${a.note ? ' - ' + esc(a.note) : ''}</div>
+        <div style="font-size:12px;color:var(--g4);margin-top:3px">${srcBadge}${a.note ? ' - ' + esc(a.note) : ''}</div>
       </div>`;
     });
   });
@@ -4241,7 +4442,7 @@ function renderSacRegister() {
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
         <div style="min-width:0">
           <div class="hr-code">${esc(l.seq || sacCode(l.seqPrefixA, l.seqPrefixB, l.seqNo))}</div>
-          <div style="font-size:11px;color:var(--g4);margin-top:2px">${fmtDate(l.date)} - ${esc(l.crop || '')} - ${esc((l.fields || []).join(', '))}</div>
+          <div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(l.date)} - ${esc(l.crop || '')} - ${esc((l.fields || []).join(', '))}</div>
         </div>
         <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end">
           ${l.ledgerActivityId ? '<span class="hr-badge hr-badge-ledger">Yield ledger</span>' : ''}
@@ -4257,7 +4458,7 @@ function renderSacRegister() {
         <div class="hr-mini"><div class="hr-mini-val">${esc(l.destination || '-')}</div><div class="hr-mini-lbl">Destination</div></div>
         <div class="hr-mini"><div class="hr-mini-val">${esc(l.receiver || '-')}</div><div class="hr-mini-lbl">Received By</div></div>
       </div>
-      ${l.note ? `<div style="font-size:11px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
+      ${l.note ? `<div style="font-size:12px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
       <div style="display:flex;gap:6px;margin-top:9px">
         <button class="edit-btn" onclick="openSacHarvestModal('${l.id}')">Edit</button>
         <button class="del-btn" onclick="deleteSacHarvest('${l.id}')">Del</button>
@@ -4308,18 +4509,18 @@ function renderCottonRegister() {
   const paymentRows = payments.slice(0, 12).map(p => `
     <div class="hr-card hr-card-pay">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-        <div><div style="font-size:14px;font-weight:800;color:#856404">${esc(p.picker)} paid ${fmtRs(p.amount || 0)}</div><div style="font-size:11px;color:var(--g4);margin-top:2px">${fmtDate(p.date)} - ${fmtDate(p.fromDate)} to ${fmtDate(p.toDate)}</div></div>
+        <div><div style="font-size:14px;font-weight:800;color:#856404">${esc(p.picker)} paid ${fmtRs(p.amount || 0)}</div><div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(p.date)} - ${fmtDate(p.fromDate)} to ${fmtDate(p.toDate)}</div></div>
         <span class="hr-badge hr-badge-paid">Paid</span>
       </div>
       <div style="font-size:12px;color:var(--g7);margin-top:6px">${round1(p.totalKg)} kg${p.rateKg ? ' @ ' + esc(afmCurrencyLabel()) + ' ' + p.rateKg + '/kg' : ' mixed rates'} - ${(p.records || []).length} entries</div>
-      ${p.note ? `<div style="font-size:11px;color:var(--g4);margin-top:4px">${esc(p.note)}</div>` : ''}
+      ${p.note ? `<div style="font-size:12px;color:var(--g4);margin-top:4px">${esc(p.note)}</div>` : ''}
       <div style="display:flex;gap:6px;margin-top:8px"><button class="del-btn" onclick="deleteCottonPickerPayment('${p.id}')">Delete Payment</button></div>
     </div>`).join('');
 
   const logRows = logs.map(l => `
     <div class="hr-card hr-card-cotton">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-        <div><div style="font-size:14px;font-weight:800;color:var(--g7)">${esc(l.picker || 'Picker')} - ${round1(l.weightKg)} kg</div><div style="font-size:11px;color:var(--g4);margin-top:2px">${fmtDate(l.date)} - ${esc((l.fields || []).join(', '))}</div></div>
+        <div><div style="font-size:14px;font-weight:800;color:var(--g7)">${esc(l.picker || 'Picker')} - ${round1(l.weightKg)} kg</div><div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(l.date)} - ${esc((l.fields || []).join(', '))}</div></div>
         <span class="hr-badge ${l.paid ? 'hr-badge-paid' : 'hr-badge-unpaid'}">${l.paid ? 'Paid' : 'Unpaid'}</span>
       </div>
       <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px">
@@ -4327,14 +4528,14 @@ function renderCottonRegister() {
         <span class="hr-badge hr-badge-cost">${esc(afmCurrencyLabel())} ${Number(l.rateKg || 0)}/kg</span>
         ${l.ledgerActivityId ? '<span class="hr-badge hr-badge-ledger">Yield ledger</span>' : ''}
       </div>
-      ${l.note ? `<div style="font-size:11px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
+      ${l.note ? `<div style="font-size:12px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
       <div style="display:flex;gap:6px;margin-top:9px">
         <button class="edit-btn" onclick="openCottonPickingModal('${l.id}')">Edit</button>
         <button class="del-btn" onclick="deleteCottonPicking('${l.id}')">Del</button>
       </div>
     </div>`).join('');
 
-  listEl.innerHTML = `${pickerRows ? `<div style="margin-bottom:10px">${pickerRows}</div>` : ''}${paymentRows ? `<div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;margin:4px 0 7px">Recent Payments</div>${paymentRows}` : ''}<div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;margin:8px 0 7px">Picking Entries</div>${logRows}`;
+  listEl.innerHTML = `${pickerRows ? `<div style="margin-bottom:10px">${pickerRows}</div>` : ''}${paymentRows ? `<div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;margin:4px 0 7px">Recent Payments</div>${paymentRows}` : ''}<div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;margin:8px 0 7px">Picking Entries</div>${logRows}`;
 }
 
 function openSacHarvestModal(id) {
@@ -5043,21 +5244,22 @@ function renderLedger(filter) {
         ? (a.paidBy==='owner' ? `<span class="paid-badge paid-you">💳 You paid</span>` : a.paidBy==='partner' ? `<span class="paid-badge paid-partner">💳 Partner paid</span>` : `<span class="paid-badge paid-split">⚖️ Split</span>`)
         : '';
       const linkedCycle = findCycleForActivity(a);
-      const cycleBadge = linkedCycle ? `<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm)">${esc(linkedCycle.crop)} cycle</span>` : '';
+      const cycleBadge = linkedCycle ? `<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm)">${esc(linkedCycle.crop)} cycle</span>` : '';
       const wxBadge = (a.weatherTrigger || a.weatherActionType || a.type === 'Weather Action')
-        ? `<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--bll);color:var(--bl)">weather log</span>`
+        ? `<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--bll);color:var(--bl)">weather log</span>`
         : '';
       const inputDetailsBadge = typeof INPUT_PURCHASES!=='undefined' && ['Seed','Fertilizer','Spray'].includes(a.type)
-        ? `<button onclick="event.stopPropagation();INPUT_PURCHASES.openActivityDetails('${a.id}')" style="font-size:10px;padding:3px 7px;border-radius:10px;border:0;background:${a.inputPurchaseDetails?.status==='incomplete'?'var(--al)':'var(--bll)'};color:${a.inputPurchaseDetails?.status==='incomplete'?'#856404':'var(--bl)'};cursor:pointer">${a.inputPurchaseDetails?.status==='complete'?'purchase details':a.inputPurchaseDetails?'complete details':'＋ Add details'}</button>`
+        ? `<button onclick="event.stopPropagation();INPUT_PURCHASES.openActivityDetails('${a.id}')" style="font-size:12px;padding:3px 7px;border-radius:10px;border:0;background:${a.inputPurchaseDetails?.status==='incomplete'?'var(--al)':'var(--bll)'};color:${a.inputPurchaseDetails?.status==='incomplete'?'#856404':'var(--bl)'};cursor:pointer">${a.inputPurchaseDetails?.status==='complete'?'purchase details':a.inputPurchaseDetails?'complete details':'＋ Add details'}</button>`
         : '';
       const distBtn = (a.type==='Harvest' && isYield)
-        ? `<div style="margin-top:6px"><button onclick="event.stopPropagation();openHarvestDistModal()" style="background:var(--gp);color:var(--gm);border:none;border-radius:7px;padding:5px 12px;font-size:11px;font-weight:600;cursor:pointer">⚖️ Log Distribution</button></div>`
+        ? `<div style="margin-top:6px"><button onclick="event.stopPropagation();openHarvestDistModal()" style="background:var(--gp);color:var(--gm);border:none;border-radius:7px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer">⚖️ Log Distribution</button></div>`
         : '';
       const attStrip = activityAttachmentStrip(a);
-      html += `<div class="card-sm" data-id="${a.id}"><div class="act-header"><span class="act-badge ${badge}">${esc(a.type)}</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop?`<span style="font-size:11px;color:var(--g4)">${esc(a.crop)}</span>`:''}${cycleBadge}${wxBadge}${inputDetailsBadge}</div><div class="act-amounts"><span class="act-total${isYield?' yield':''}">${amt}</span>${paidBadge}<div class="act-shares">${shares}</div></div>${a.note?`<div style="font-size:11px;color:var(--g4);margin-top:3px">${esc(a.note)}</div>`:''}${attStrip}${distBtn}</div>`;
+      html += `<div class="card-sm" data-id="${a.id}"><div class="act-header"><span class="act-badge ${badge}">${esc(a.type)}</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop?`<span style="font-size:12px;color:var(--g4)">${esc(a.crop)}</span>`:''}${cycleBadge}${wxBadge}${inputDetailsBadge}</div><div class="act-amounts"><span class="act-total${isYield?' yield':''}">${amt}</span>${paidBadge}<div class="act-shares">${shares}</div></div>${a.note?`<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(a.note)}</div>`:''}${attStrip}${distBtn}</div>`;
     });
   });
   feed.innerHTML = html;
+  afmHydrateAttachmentImages(feed);
   feed.querySelectorAll('.card-sm').forEach(c => c.addEventListener('click',()=>editAct(c.dataset.id)));
 }
 
@@ -5089,16 +5291,30 @@ function editAct(id) {
   const wxOn = !!(a.weatherTrigger || a.weatherActionType || a.weatherConditions || a.weatherOutcome || a.type === 'Weather Action');
   const wxTriggerOpts = WX_TRIGGERS.map(t=>`<option ${a.weatherTrigger===t?'selected':''}>${esc(t)}</option>`).join('');
   const wxActionOpts = WX_ACTION_TYPES.map(t=>`<option ${a.weatherActionType===t?'selected':''}>${esc(t)}</option>`).join('');
-  const fieldChecks = S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" class="ea-fchk" value="${esc(f.id)}" ${(a.fieldIds||[]).some(id=>String(id)===String(f.id))||(!(a.fieldIds||[]).length&&(a.fields||[]).includes(f.name))?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:14px">${esc(f.name)} <span style="color:var(--g4);font-size:11px">${esc(f.location)} · ${f.acres}ac</span></span></label>`).join('');
+  const isExpense=a.type==='Expense',isFarmWide=isExpense&&(a.allocationScope==='farm'||a.farmWide===true);
+  const expenseCategories=['Fuel / diesel','Electricity','Repairs / maintenance','Transport / freight','Rent / custom hire','Farm supplies','Other'];
+  const expenseCategoryOpts=expenseCategories.map(value=>`<option ${String(a.expenseCategory||'Other')===value?'selected':''}>${value}</option>`).join('');
+  const expenseUnits=[['L','Litre'],['kWh','kWh'],['hour','Hour'],['day','Day'],['acre','Acre'],['trip','Trip'],['load','Load'],['km','Kilometre'],['kg','kg'],['bag','Bag'],['item','Item']];
+  const expenseUnitOpts=expenseUnits.map(([value,label])=>`<option value="${value}" ${String(a.itemUnit||a.unitLabel||'')===value?'selected':''}>${label}</option>`).join('');
+  const fieldChecks = S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" class="ea-fchk" value="${esc(f.id)}" ${(a.fieldIds||[]).some(id=>String(id)===String(f.id))||(!(a.fieldIds||[]).length&&(a.fields||[]).includes(f.name))?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:14px">${esc(f.name)} <span style="color:var(--g4);font-size:12px">${esc(f.location)} · ${f.acres}ac</span></span></label>`).join('');
   const isH = a.unit==='Maund';
   editActivityAttachmentDraft = attachmentList(a).map(att => ({...att}));
   document.getElementById('generic-modal-title').textContent = 'Edit Activity';
   document.getElementById('generic-modal-body').innerHTML = `
-    <div class="fg"><label class="fl">Type</label><select class="fsel" id="ea-type">${typeOpts}</select></div>
-    <div class="fg"><label class="fl">Fields</label>${fieldChecks}</div>
-    <div class="fg"><label class="fl">Crop</label><select class="fsel" id="ea-crop">${cropOpts}</select></div>
-    <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="ea-cycle">${cycleOpts}</select><div style="font-size:10px;color:var(--g4);margin-top:3px">Leave Auto to link by crop, fields and date.</div></div>
-    <div class="fg"><label class="fl">${isH?'Amount (Maund)':'Amount (Rs)'}</label><input class="fi" type="number" id="ea-amount" value="${a.amount}" placeholder="0"></div>
+    <div class="fg"><label class="fl">Type</label><select class="fsel" id="ea-type" onchange="toggleEditExpenseEditor()">${typeOpts}</select></div>
+    <div id="ea-field-context" class="${isFarmWide?'hidden':''}">
+      <div class="fg"><label class="fl">Fields</label>${fieldChecks}</div>
+      <div class="fg"><label class="fl">Crop</label><select class="fsel" id="ea-crop">${cropOpts}</select></div>
+      <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="ea-cycle">${cycleOpts}</select><div style="font-size:12px;color:var(--g4);margin-top:3px">Leave Auto to link by crop, fields and date.</div></div>
+    </div>
+    <div class="fg ${isExpense?'':'hidden'}" id="ea-expense-scope-wrap"><label class="fl" for="ea-expense-scope">Cost allocation</label><select class="fsel" id="ea-expense-scope" onchange="toggleEditExpenseScope(this.value)"><option value="field" ${!isFarmWide?'selected':''}>For selected field(s)</option><option value="farm" ${isFarmWide?'selected':''}>Farm-wide overhead · keep out of field costs</option></select></div>
+    <div class="expense-line-fields ${isExpense?'':'hidden'}" id="ea-expense-fields">
+      <div class="frow"><div class="fg"><label class="fl" for="ea-expense-category">Expense type</label><select class="fsel" id="ea-expense-category">${expenseCategoryOpts}</select></div><div class="fg"><label class="fl" for="ea-expense-item">Item or service</label><input class="fi" id="ea-expense-item" value="${esc(a.itemName||a.item||'')}" placeholder="e.g. Tractor diesel"></div></div>
+      <div class="frow"><div class="fg"><label class="fl" for="ea-expense-qty">Quantity</label><input class="fi" type="number" min="0" step="any" id="ea-expense-qty" value="${esc(a.qty??a.quantity??'')}" oninput="syncEditExpenseLineTotal()"></div><div class="fg"><label class="fl" for="ea-expense-unit">Unit</label><select class="fsel" id="ea-expense-unit" onchange="syncEditExpenseLineTotal()"><option value="">—</option>${expenseUnitOpts}</select></div></div>
+      <div class="frow"><div class="fg"><label class="fl" for="ea-expense-rate">Rate per unit</label><input class="fi" type="number" min="0" step="any" id="ea-expense-rate" value="${esc(a.enteredUnitRate??a.baseUnitRate??'')}" oninput="syncEditExpenseLineTotal()"></div><div class="fg"><label class="fl" for="ea-expense-supplier">Supplier / payee</label><input class="fi" id="ea-expense-supplier" value="${esc(a.supplier||a.supplierName||'')}"></div></div>
+      <div class="sub">Change the bill total directly, or enter quantity and rate to calculate it.</div>
+    </div>
+    <div class="fg"><label class="fl">${isH?'Amount (Maund)':`Amount (${esc(afmCurrencyLabel())})`}</label><input class="fi" type="number" id="ea-amount" value="${a.amount}" placeholder="0" oninput="markEditExpenseTotalManual()"></div>
     <div class="fg"><label class="fl">Unit</label><select class="fsel" id="ea-unit"><option value="money" ${afmIsMoneyActivity(a)?'selected':''}>${esc(afmCurrencyLabel())}</option><option value="Maund" ${a.unit==='Maund'?'selected':''}>Maund</option></select></div>
     <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="ea-date" value="${a.date}"></div>
     <div class="fg"><label class="fl">Note</label><input class="fi" id="ea-note" value="${esc(a.note||'')}" placeholder="optional"></div>
@@ -5134,6 +5350,36 @@ function editAct(id) {
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>
     <button onclick="deleteAct('${id}')" style="width:100%;padding:11px;background:var(--rl);color:var(--rd);border:1.5px solid #f8bbd0;border-radius:var(--rs);font-size:14px;font-weight:600;cursor:pointer;margin-top:6px;font-family:var(--fn)">🗑 Delete Activity</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
+  renderEditActivityAttachmentDraft();
+}
+
+function toggleEditExpenseScope(value) {
+  const farmWide=document.getElementById('ea-type')?.value==='Expense'&&value==='farm';
+  const context=document.getElementById('ea-field-context');
+  context?.classList.toggle('hidden',farmWide);
+  if(farmWide) document.querySelectorAll('#ea-field-context .ea-fchk').forEach(input=>{input.checked=false;});
+}
+
+function toggleEditExpenseEditor() {
+  const isExpense=document.getElementById('ea-type')?.value==='Expense';
+  document.getElementById('ea-expense-scope-wrap')?.classList.toggle('hidden',!isExpense);
+  document.getElementById('ea-expense-fields')?.classList.toggle('hidden',!isExpense);
+  toggleEditExpenseScope(document.getElementById('ea-expense-scope')?.value||'field');
+}
+
+function markEditExpenseTotalManual() {
+  const rate=document.getElementById('ea-expense-rate');
+  if(rate&&document.getElementById('ea-type')?.value==='Expense') rate.value='';
+}
+
+function syncEditExpenseLineTotal() {
+  const qty=Number(document.getElementById('ea-expense-qty')?.value);
+  const rateRaw=document.getElementById('ea-expense-rate')?.value||'';
+  const rate=Number(rateRaw);
+  const total=document.getElementById('ea-amount');
+  if(!total)return;
+  if(qty>0&&rateRaw!==''&&Number.isFinite(rate)&&rate>=0) { total.value=(qty*rate).toFixed(2).replace(/\.00$/,''); total.readOnly=true; }
+  else total.readOnly=false;
 }
 
 function eaPaidBy(el, val) {
@@ -5154,18 +5400,35 @@ function toggleEditWeatherFields() {
 function saveEditAct(id) {
   const prev = S.activities.find(a => a.id === id) || {};
   if(REGISTER_MANAGED_SOURCES.includes(prev.source)) { toast(`This entry is generated by ${managedWhere(prev.source)}. Change it there so both stay in sync.`); return; }
+  const type=document.getElementById('ea-type').value;
+  const isExpense=type==='Expense';
+  const isFarmWide=isExpense&&document.getElementById('ea-expense-scope')?.value==='farm';
   const fieldIds = [...document.querySelectorAll('.ea-fchk:checked')].map(x=>x.value);
   const fields = fieldIds.map(fieldId => S.fields.find(f=>String(f.id)===String(fieldId))?.name).filter(Boolean);
-  if(!fields.length) { toast('⚠️ Select at least one field'); return; }
+  if(!fields.length&&!isFarmWide) { toast('⚠️ Select at least one field. Choose farm-wide overhead for a shared expense.'); return; }
   const isLP = document.getElementById('ea-lp').checked;
   const isLO = document.getElementById('ea-lo')?.checked || false;
   const op = afmClampPct(document.getElementById('ea-owner').value, 50);
   const pp = 100-op;
   const _eaUnit = document.getElementById('ea-unit').value;
-  const _eaAmt = parseFloat(document.getElementById('ea-amount').value);
+  let _eaAmt = parseFloat(document.getElementById('ea-amount').value);
+  const expenseQtyRaw=document.getElementById('ea-expense-qty')?.value||'';
+  const expenseQty=expenseQtyRaw===''?0:Number(expenseQtyRaw);
+  const expenseRateRaw=document.getElementById('ea-expense-rate')?.value||'';
+  const expenseRate=expenseRateRaw===''?null:Number(expenseRateRaw);
+  const expenseUnit=document.getElementById('ea-expense-unit')?.value||'';
+  const expenseItem=(document.getElementById('ea-expense-item')?.value||'').trim();
+  if(isExpense&&expenseQtyRaw!==''&&(!(expenseQty>0)||!Number.isFinite(expenseQty))) { toast('⚠️ Quantity must be greater than zero.'); return; }
+  if(isExpense&&expenseRate!==null&&(!(expenseRate>=0)||!Number.isFinite(expenseRate))) { toast('⚠️ Enter a valid rate per unit.'); return; }
+  if(isExpense&&expenseRate!==null&&!(expenseQty>0)) { toast('⚠️ Enter a quantity with the rate.'); return; }
+  if(isExpense&&expenseQty>0&&!expenseUnit) { toast('⚠️ Choose a unit for this quantity.'); return; }
+  if(isExpense&&!expenseItem) { toast('⚠️ Name the expense so it stays searchable in Purchases by item.'); return; }
+  if(isExpense&&_eaUnit!=='money') { toast('⚠️ Expenses must use the farm currency.'); return; }
+  if(isExpense&&expenseQty>0&&expenseRate!==null) { _eaAmt=afmRoundMoney(expenseQty*expenseRate); document.getElementById('ea-amount').value=String(_eaAmt); }
+  else if(isExpense&&expenseQty>0&&_eaAmt>0) { const rateEl=document.getElementById('ea-expense-rate'); if(rateEl) rateEl.value=(_eaAmt/expenseQty).toFixed(4).replace(/0+$/,'').replace(/\.$/,''); }
   if(!Number.isFinite(_eaAmt) || _eaAmt < 0) { toast('⚠️ Enter a valid amount (not negative)'); return; }
-  if(_eaAmt === 0 && !['Irrigation','Weather Action'].includes(document.getElementById('ea-type').value)) { toast('⚠️ Enter amount'); return; }
-  const wxEnabled = document.getElementById('ea-wx-enabled')?.checked || document.getElementById('ea-type').value === 'Weather Action';
+  if(_eaAmt === 0 && !['Irrigation','Weather Action'].includes(type)) { toast('⚠️ Enter amount'); return; }
+  const wxEnabled = document.getElementById('ea-wx-enabled')?.checked || type === 'Weather Action';
   const paidBy=document.querySelector('#generic-modal-body .pb-btn.selected')?.dataset.val||'owner';
   let payerContributions=null;
   if(_eaUnit==='money'&&_eaAmt>0&&afmIsMoneyActivity({type:document.getElementById('ea-type').value,amount:_eaAmt,unit:_eaUnit})) {
@@ -5184,12 +5447,14 @@ function saveEditAct(id) {
   const updated = {
     ...prev,
     id,
-    type: document.getElementById('ea-type').value,
-    fields,
-    fieldIds,
-    crop: S.crops.find(c=>String(c.id)===String(document.getElementById('ea-crop').value))?.name || '',
-    cropId: document.getElementById('ea-crop').value || '',
-    cycleId: document.getElementById('ea-cycle')?.value || '',
+    type,
+    fields:isFarmWide?['Farm-wide overhead']:fields,
+    fieldIds:isFarmWide?[]:fieldIds,
+    crop:isFarmWide?'':(S.crops.find(c=>String(c.id)===String(document.getElementById('ea-crop').value))?.name || ''),
+    cropId:isFarmWide?'':(document.getElementById('ea-crop').value || ''),
+    cycleId:isFarmWide?'':(document.getElementById('ea-cycle')?.value || ''),
+    allocationScope:isFarmWide?'farm':'field',
+    farmWide:isFarmWide,
     amount: _eaAmt,
     unit: _eaUnit,
     date: document.getElementById('ea-date').value||todayStr(),
@@ -5208,7 +5473,22 @@ function saveEditAct(id) {
     source: prev.source,
     sourceId: prev.sourceId,
     attachments: editActivityAttachmentDraft.slice(),
+    ...(isExpense?{
+      isMoney:true,
+      itemName:expenseItem,
+      item:expenseItem,
+      expenseCategory:document.getElementById('ea-expense-category')?.value||'Other',
+      qty:expenseQty>0?expenseQty:null,
+      itemUnit:expenseQty>0?expenseUnit:'',
+      baseQuantity:expenseQty>0?expenseQty:null,
+      baseUnit:expenseQty>0?expenseUnit:'',
+      baseUnitRate:expenseQty>0?afmRoundMoney(_eaAmt/expenseQty):null,
+      enteredUnitRate:expenseRate,
+      supplier:(document.getElementById('ea-expense-supplier')?.value||'').trim(),
+      currency:afmCurrencyLabel(),
+    }:{}),
   };
+  if(!isExpense) ['expenseCategory','itemName','item','qty','itemUnit','baseQuantity','baseUnit','baseUnitRate','enteredUnitRate','supplier','currency'].forEach(key=>delete updated[key]);
   if(payerContributions) {
     updated.payerContributions=payerContributions;
     updated.payerContributionsSnapshotV1=true;
@@ -5414,10 +5694,124 @@ function toggleActWeatherFields(force) {
   if(on && cond && !cond.value) cond.value = getCurrentWeatherSnapshot();
 }
 
+let _expenseTotalDerived = false;
+
+function clearActivityFormError() {
+  const box=document.getElementById('act-form-error');
+  if(box){box.textContent='';box.classList.add('hidden');}
+  document.querySelectorAll('#modal-overlay [aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));
+}
+
+function activityFormError(message, targetId) {
+  const box=document.getElementById('act-form-error');
+  if(box){box.textContent=message;box.classList.remove('hidden');}
+  const target=targetId&&document.getElementById(targetId);
+  if(target){target.setAttribute('aria-invalid','true');target.scrollIntoView?.({block:'center',behavior:'smooth'});target.focus?.({preventScroll:true});}
+  return false;
+}
+
+function markExpenseTotalManual() {
+  _expenseTotalDerived=false;
+  const total=document.getElementById('total-cost');
+  if(total) total.readOnly=false;
+  const hint=document.getElementById('act-expense-math');
+  if(hint&&actType==='Expense') hint.textContent='Bill total entered manually. Add quantity and rate if you want a comparable unit cost.';
+}
+
+function syncExpenseLineTotal() {
+  const qty=Number(document.getElementById('act-expense-qty')?.value);
+  const rate=Number(document.getElementById('act-expense-rate')?.value);
+  const total=document.getElementById('total-cost');
+  const hint=document.getElementById('act-expense-math');
+  if(!total) return;
+  if(qty>0&&rate>=0&&document.getElementById('act-expense-rate')?.value!=='') {
+    total.value=(qty*rate).toFixed(2).replace(/\.00$/,'');
+    total.readOnly=true;
+    _expenseTotalDerived=true;
+    if(hint) hint.textContent=`Bill total is calculated: ${qty.toLocaleString()} ${document.getElementById('act-expense-unit')?.value||'units'} × ${afmCurrencyLabel()} ${rate.toLocaleString()} per unit.`;
+  } else {
+    total.readOnly=false;
+    _expenseTotalDerived=false;
+    if(hint) hint.textContent='Add the bill total, or enter quantity and rate to calculate it.';
+  }
+  clearActivityFormError();
+  calcDistribution();
+}
+
+function toggleExpenseScope(value) {
+  const farmWide=actType==='Expense'&&value==='farm';
+  document.getElementById('activity-field-context')?.classList.toggle('hidden',farmWide);
+  if(farmWide) {
+    selFields={};
+    document.querySelectorAll('.fchip').forEach(chip=>{chip.classList.remove('selected');chip.setAttribute('aria-checked','false');});
+    rebuildCycleSelectForAdd('');
+  }
+  document.getElementById('dist-preview')?.classList.toggle('hidden',farmWide);
+  clearActivityFormError();
+  renderActivityGuidance();
+  updateSharePreview();
+}
+
+function openActivityKnowledgeGuide(cropId) {
+  _afmHandlingPopState=true;
+  closeModalAct();
+  if(window.history?.state?.modal==='modal-overlay') window.history.replaceState({__villicusApp:true,page:_afmCurrentRoute},'');
+  _afmHandlingPopState=false;
+  showPage('intelligence');
+  FARM_ADVISOR.guide(`crop:${String(cropId||'')}`);
+}
+
+function renderActivityGuidance() {
+  const host=document.getElementById('act-kb-guidance');
+  if(!host) return;
+  const type=actType||'';
+  const relevant=['Seed','Fertilizer','Spray','Irrigation','Expense'].includes(type);
+  const farmWide=type==='Expense'&&document.getElementById('act-expense-scope')?.value==='farm';
+  const cropName=document.getElementById('act-crop-select')?.value||'';
+  const cropId=(typeof FARM_KB!=='undefined'&&FARM_KB.cropId)?FARM_KB.cropId(cropName):'';
+  const fieldIds=Object.keys(selFields||{}).map(String);
+  const cycleId=document.getElementById('act-cycle-select')?.value||'';
+  const cycle=(S.cycles||[]).find(row=>String(row.id)===String(cycleId));
+  if(!relevant||farmWide||!cropId||!fieldIds.length||!cycle) {host.innerHTML='';host.classList.add('hidden');return;}
+  const start=String(cycle.start||cycle.sowingDate||cycle.sowDate||'');
+  const eventDate=document.getElementById('act-date')?.value||todayStr();
+  const startTime=Date.parse(`${start}T00:00:00`),eventTime=Date.parse(`${eventDate}T00:00:00`);
+  if(!Number.isFinite(startTime)||!Number.isFinite(eventTime)){host.innerHTML='';host.classList.add('hidden');return;}
+  const day=Math.floor((eventTime-startTime)/86400000);
+  const guide=FARM_KB.fieldGuide(cropId);
+  const stages=(guide?.stages||[]).slice().sort((a,b)=>Number(a.start_day||0)-Number(b.start_day||0));
+  const stage=stages.filter(item=>Number(item.start_day||0)<=day).slice(-1)[0]||stages[0];
+  if(!stage){host.innerHTML='';host.classList.add('hidden');return;}
+  const region=FARM_KB.regionContext();
+  const matched=[];
+  fieldIds.forEach(id=>{
+    const field=(S.fields||[]).find(row=>String(row.id)===id);
+    if(!field)return;
+    const soil=FARM_KB.soilProfile(field);
+    FARM_KB.matchFieldMoments({cropId,stageId:stage.id,soil,region}).forEach(moment=>{
+      if(!matched.some(row=>row.moment.id===moment.id)) matched.push({moment,field,soil});
+    });
+  });
+  matched.sort((a,b)=>(a.moment.priority==='high'?0:1)-(b.moment.priority==='high'?0:1));
+  const shown=matched.slice(0,2);
+  const crop=esc(FARM_KB.canonical(cropId)||cropName),stageName=esc(stage.name||stage.id);
+  const soilText=row=>esc(row.soil?.label||'Soil profile not recorded');
+  const cards=shown.map(({moment,field,soil})=>`<article class="act-kb-moment"><b>${esc(moment.title)}</b><small>${esc(field.name)} · ${soilText({soil})}</small><p><strong>Check:</strong> ${esc(moment.check||moment.trigger||'Inspect the crop before acting.')}</p>${moment.do?`<p><strong>Do:</strong> ${esc(moment.do)}</p>`:''}${moment.avoid?`<p class="act-kb-avoid"><strong>Avoid:</strong> ${esc(moment.avoid)}</p>`:''}</article>`).join('');
+  const caution=type==='Spray'?'<span>Confirm diagnosis, local threshold and label before applying any product.</span>':'';
+  host.innerHTML=`<div class="act-kb-head"><div><span>Farm Intelligence · ${crop}</span><b>${stageName} · day ${day}</b></div><button type="button" onclick="openActivityKnowledgeGuide('${esc(cropId)}')">Full guide</button></div>${cards||'<p class="sub">No field moment matches this soil and region at the current stage. Open the full guide before changing the plan.</p>'}${caution}`;
+  host.classList.remove('hidden');
+}
+
 function openAddActivity(type) {
+  if(type==='Irrigation') { openIrrigationEntry(); return; }
   selFields = {};
   activityAttachmentDraft = [];
   actType = null;
+  _expenseTotalDerived=false;
+  clearActivityFormError();
+  ['act-expense-category','act-expense-item','act-expense-qty','act-expense-unit','act-expense-rate','act-expense-supplier'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  const expenseScope=document.getElementById('act-expense-scope');if(expenseScope)expenseScope.value='field';
+  const expenseTotal=document.getElementById('total-cost');if(expenseTotal)expenseTotal.readOnly=false;
   actPaidBy = 'owner';
   actPayerAmountsDraft = {owner:'', partners:{}};
   _actShareTouched = false;
@@ -5446,6 +5840,8 @@ function openAddActivity(type) {
 }
 
 function selectActType(t) {
+  clearActivityFormError();
+  if(t==='Irrigation') { closeModalAct(); openIrrigationEntry(); return; }
   actType = t;
   document.querySelectorAll('.atb').forEach(b => b.classList.remove('selected'));
   const btn = document.querySelector(`.atb[data-type="${t}"]`);
@@ -5453,9 +5849,20 @@ function selectActType(t) {
   document.getElementById('step-1').classList.add('hidden');
   document.getElementById('step-2').classList.remove('hidden');
   document.getElementById('step2-title').textContent = t + ' — Select Fields';
-  const isH = t==='Harvest', isLP = t==='Labor (Partner)', isLO = t==='Labor (Owner)', isWeather = t==='Weather Action';
+  const isH = t==='Harvest', isLP = t==='Labor (Partner)', isLO = t==='Labor (Owner)', isWeather = t==='Weather Action', isSale=t==='Sale', isExpense=t==='Expense';
   document.getElementById('harvest-section').classList.toggle('hidden',!isH);
-  document.getElementById('expense-section').classList.toggle('hidden',isH);
+  document.getElementById('expense-section').classList.toggle('hidden',isH||isWeather);
+  document.getElementById('paid-by-section')?.classList.toggle('hidden',isH||isWeather);
+  document.getElementById('activity-share-override')?.classList.toggle('hidden',isWeather);
+  document.getElementById('activity-expense-scope-wrap')?.classList.toggle('hidden',!isExpense);
+  document.getElementById('expense-line-fields')?.classList.toggle('hidden',!isExpense);
+  const scope=document.getElementById('act-expense-scope');
+  const farmWide=isExpense&&scope?.value==='farm';
+  document.getElementById('activity-field-context')?.classList.toggle('hidden',farmWide);
+  document.getElementById('act-share-title').textContent=isH?'Harvest share':isSale?'Revenue share':'Expense share';
+  document.getElementById('act-share-hint').textContent=isH?'How recorded yield is divided between the owner and partners.':isSale?'How sale value is divided; separate from who received the cash.':'How this cost is shared; separate from who paid the bill.';
+  document.getElementById('amount-cost-label').textContent=isSale?'Sale amount':isExpense?'Bill total':'Total Amount';
+  document.getElementById('activity-weather-toggle-wrap')?.classList.toggle('hidden',!['Spray','Irrigation','Weather Action'].includes(t));
   document.getElementById('labor-partner-note').classList.toggle('hidden',!isLP&&!isLO);
   if(isLO) document.getElementById('labor-partner-note').innerHTML='⚠️ This labor cost is <strong>deducted from owner\'s share only</strong>. Partner\'s 50% produce share is not affected.';
   else document.getElementById('labor-partner-note').innerHTML='⚠️ This labor cost is <strong>deducted from partner\'s share only</strong>. Your 50% produce share is not affected.';
@@ -5474,13 +5881,15 @@ function selectActType(t) {
   }
   toggleActWeatherFields(isWeather);
   if(typeof INPUT_PURCHASES !== 'undefined') INPUT_PURCHASES.renderActivityFields(t);
+  toggleExpenseScope(scope?.value||'field');
+  renderActivityGuidance();
 }
 
 function rebuildFieldChips() {
   const list = document.getElementById('field-select-list');
   list.innerHTML = S.fields.map(f => {
     const tags = [f.saline?'<span class="tag tag-red">Salinity recorded</span>':'', f.thaika?'<span class="fcht">Thaika</span>':''].filter(Boolean).join('');
-    return `<div class="fchip" data-fid="${f.id}" onclick="toggleField(this,'${f.id}',${f.acres})">
+    return `<div class="fchip" data-fid="${esc(f.id)}" role="checkbox" tabindex="0" aria-checked="false" aria-label="Select ${esc(f.name)}" onclick="toggleField(this,'${esc(f.id)}',${Number(f.acres)||0})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleField(this,'${esc(f.id)}',${Number(f.acres)||0})}">
       <div><div class="fchn">${f.saline?'⚠️ ':''}${esc(f.name)}</div><div class="fchm">${f.acres}ac · ${esc(f.location)} · ${esc(FARM_KB.soilProfile(f).label)}</div></div>
       <div style="display:flex;align-items:center;gap:4px">${tags}</div></div>`;
   }).join('');
@@ -5493,14 +5902,17 @@ function closeModalAct() { document.getElementById('modal-overlay').classList.ad
 function toggleField(el, fid, acres) {
   if(selFields[fid]) { delete selFields[fid]; el.classList.remove('selected'); }
   else { selFields[fid] = {name: S.fields.find(f=>f.id===fid)?.name||fid, acres}; el.classList.add('selected'); }
+  el.setAttribute('aria-checked',String(!!selFields[fid]));
   rebuildCycleSelectForAdd();
   calcDistribution();
+  renderActivityGuidance();
 }
 
 function calcDistribution() {
   const total = parseFloat(document.getElementById('total-cost')?.value)||0;
   const payerTotal=document.getElementById('act-payer-total'); if(payerTotal) payerTotal.textContent=`${afmCurrencyLabel()} ${total.toLocaleString()}`;
   const fields = Object.keys(selFields);
+  if(actType==='Expense'&&document.getElementById('act-expense-scope')?.value==='farm') { document.getElementById('dist-preview')?.classList.add('hidden'); updateSharePreview(); updateSettlementPreview(); return; }
   if(!fields.length || total<=0) { document.getElementById('dist-preview').classList.add('hidden'); return; }
   document.getElementById('dist-preview').classList.remove('hidden');
   const totalAcres = fields.reduce((s,f) => s+selFields[f].acres, 0);
@@ -5555,19 +5967,39 @@ function saveActivity() {
   if(typeof INPUT_PURCHASES !== 'undefined' && INPUT_PURCHASES.isInputType(actType) && INPUT_PURCHASES.activityDraft(actType)) {
     return INPUT_PURCHASES.saveActivityPurchase();
   }
+  clearActivityFormError();
   const fields = Object.keys(selFields);
-  if(!fields.length) { toast('⚠️ Select at least one field'); return; }
-  const isH = actType==='Harvest', isLP = actType==='Labor (Partner)', isLO = actType==='Labor (Owner)', isIrr = actType==='Irrigation', isWeather = actType==='Weather Action';
+  const isFarmWide=actType==='Expense'&&document.getElementById('act-expense-scope')?.value==='farm';
+  if(!fields.length&&!isFarmWide) return activityFormError('Choose at least one field. Farm-wide overhead is available for generic expenses.', 'field-select-list');
+  const isH = actType==='Harvest', isLP = actType==='Labor (Partner)', isLO = actType==='Labor (Owner)', isIrr = actType==='Irrigation', isWeather = actType==='Weather Action', isExpense=actType==='Expense';
+  const expenseQtyRaw=document.getElementById('act-expense-qty')?.value||'';
+  const expenseQty=expenseQtyRaw===''?0:Number(expenseQtyRaw);
+  const expenseRateRaw=document.getElementById('act-expense-rate')?.value||'';
+  const expenseRate=expenseRateRaw===''?null:Number(expenseRateRaw);
+  const expenseUnit=document.getElementById('act-expense-unit')?.value||'';
+  if(isExpense&&expenseQtyRaw!==''&&(!(expenseQty>0)||!Number.isFinite(expenseQty))) return activityFormError('Quantity must be greater than zero.', 'act-expense-qty');
+  if(isExpense&&expenseRate!==null&&(!(expenseRate>=0)||!Number.isFinite(expenseRate))) return activityFormError('Enter a valid rate per unit.', 'act-expense-rate');
+  if(isExpense&&expenseRate!==null&&!(expenseQty>0)) return activityFormError('Enter a quantity when you provide a per-unit rate.', 'act-expense-qty');
+  if(isExpense&&expenseQty>0&&!expenseUnit) return activityFormError('Choose the unit for this quantity.', 'act-expense-unit');
   let amount, unit;
   if(isH) {
     amount = parseFloat(document.getElementById('conv-mnd')?.value)||0;
     unit = 'Maund';
-    if(!amount) { toast('⚠️ Enter yield in Maund'); return; }
+    if(!amount) return activityFormError('Enter the harvested quantity.', 'conv-mnd');
   } else {
     amount = Math.max(0, parseFloat(document.getElementById('total-cost')?.value)||0);
+    if(isExpense&&expenseQty>0&&expenseRate!==null) {
+      amount=afmRoundMoney(expenseQty*expenseRate);
+      const totalEl=document.getElementById('total-cost');if(totalEl)totalEl.value=String(amount);
+    } else if(isExpense&&expenseQty>0&&amount>0) {
+      const rateEl=document.getElementById('act-expense-rate');if(rateEl)rateEl.value=(amount/expenseQty).toFixed(4).replace(/0+$/,'').replace(/\.$/,'');
+    }
     unit = 'money';
-    if(!isIrr && !isWeather && !amount) { toast('⚠️ Enter amount'); return; }
+    if(!isIrr && !isWeather && !amount) return activityFormError('Enter the bill total or a quantity and unit rate.', 'total-cost');
   }
+  const expenseItemName=isExpense?(document.getElementById('act-expense-item')?.value||'').trim():'';
+  const note = (document.getElementById('act-note')?.value||'').trim();
+  if(isExpense&&!expenseItemName) return activityFormError('Name the item or service so it can be found in Purchases by item.', 'act-expense-item');
   const stockId=(!isH&&STOCK_CATEGORY_BY_TYPE[actType])?(document.getElementById('stock-item')?.value||''):'';
   const stockItem=stockId?(S.inventory||[]).find(i=>i.id===stockId)||null:null;
   const stockFundingManaged=!!(stockItem&&Array.isArray(stockItem.fundingMix)&&stockItem.fundingMix.length);
@@ -5575,20 +6007,21 @@ function saveActivity() {
   let payerContributions={ok:true,rows:[]};
   if(!isH && amount>0 && unit==='money' && afmIsMoneyActivity({type:actType,amount,unit}) && !stockFundingManaged) {
     payerContributions=readActivityPayerContributions(amount);
-    if(!payerContributions.ok) { toast(`⚠️ ${payerContributions.error}`); return; }
+    if(!payerContributions.ok) return activityFormError(payerContributions.error, actPaidBy==='partner'?'act-paid-partner':'act-payer-amount-rows');
   }
   const _opRaw = parseFloat(document.getElementById('act-owner-pct')?.value);
   const op = Number.isFinite(_opRaw) ? Math.min(100, Math.max(0, _opRaw)) : 50;
   const pp = 100-op;
-  const fieldNames = fields.map(f => selFields[f].name);
+  const fieldNames = isFarmWide ? ['Farm-wide overhead'] : fields.map(f => selFields[f].name);
   const wxEnabled = document.getElementById('act-wx-enabled')?.checked || isWeather;
-  const note = (document.getElementById('act-note')?.value||'').trim();
   const newAct = {
     id: uid(), type: actType,
-    fieldIds: fields.map(String),
+    fieldIds: isFarmWide ? [] : fields.map(String),
     fields: fieldNames,
-    crop: document.getElementById('act-crop-select')?.value||'',
-    cycleId: document.getElementById('act-cycle-select')?.value || '',
+    crop: isFarmWide ? '' : (document.getElementById('act-crop-select')?.value||''),
+    cycleId: isFarmWide ? '' : (document.getElementById('act-cycle-select')?.value || ''),
+    allocationScope: isFarmWide ? 'farm' : 'field',
+    farmWide: isFarmWide,
     amount, unit,
     date: document.getElementById('act-date')?.value || todayStr(),
     note: note || (isWeather ? (document.getElementById('act-wx-action-type')?.value || '') : ''),
@@ -5603,6 +6036,20 @@ function saveActivity() {
     weatherConditions: wxEnabled ? (document.getElementById('act-wx-conditions')?.value.trim() || '') : '',
     weatherOutcome: wxEnabled ? (document.getElementById('act-wx-outcome')?.value.trim() || '') : '',
     attachments: activityAttachmentDraft.slice(),
+    ...(isExpense?{
+      isMoney:true,
+      itemName:expenseItemName,
+      item:expenseItemName,
+      expenseCategory:document.getElementById('act-expense-category')?.value||'Other',
+      qty:expenseQty>0?expenseQty:null,
+      itemUnit:expenseQty>0?expenseUnit:'',
+      baseQuantity:expenseQty>0?expenseQty:null,
+      baseUnit:expenseQty>0?expenseUnit:'',
+      baseUnitRate:expenseQty>0?afmRoundMoney(amount/expenseQty):null,
+      enteredUnitRate:expenseRate,
+      supplier:(document.getElementById('act-expense-supplier')?.value||'').trim(),
+      currency:afmCurrencyLabel(),
+    }:{}),
   };
   if(payerContributions.rows.length || (!isH && amount>0 && unit==='money' && afmIsMoneyActivity(newAct))) {
     newAct.payerContributions=payerContributions.rows.map(row=>({...row}));
@@ -5610,8 +6057,8 @@ function saveActivity() {
     newAct.partnerShares=afmPartnerShareRows(newAct,S);
     newAct.partnerSharesSnapshotV1=true;
   }
-  newAct.cropId=afmCropIdFor(newAct);
-  if(!newAct.cycleId) {
+  newAct.cropId=isFarmWide?'':afmCropIdFor(newAct);
+  if(!isFarmWide&&!newAct.cycleId) {
     const inferred = findCycleForActivity(newAct);
     if(inferred) newAct.cycleId = inferred.id;
   }
@@ -5634,7 +6081,7 @@ function saveActivity() {
     const regKg = yieldRegisterOverlapKg(fieldNames, newAct.crop, newAct.date, newAct.fieldIds, newAct.cropId);
     if(regKg > 0 && !confirm(`The Harvest Register already holds ${round1(regKg)} kg (${round1(kgToMaund(regKg))} Mnd) of ${newAct.crop || 'this crop'} on ${fmtDate(newAct.date)} for these fields.\n\nAdding it here as well will count the same yield twice. Add anyway?`)) return;
   }
-  syncCycleFromActivity(newAct);
+  if(!isFarmWide) syncCycleFromActivity(newAct);
   S.activities.unshift(newAct);
   if(stockItem) consumeInventory(stockItem, stockQty, newAct);
   // FIX #6: auto-create matching Sale activity if harvest disposition = Sale and price entered
@@ -5760,7 +6207,7 @@ function renderCycles() {
       const cur = i===curIdx;
       return `<div style="display:flex;flex-direction:column;align-items:center;flex:1;min-width:0">
         <div style="width:${cur?18:12}px;height:${cur?18:12}px;border-radius:50%;background:${done?(cur?'var(--gm)':'var(--gl)'):'var(--g2)'};display:flex;align-items:center;justify-content:center;font-size:${cur?9:7}px;transition:all .2s;flex-shrink:0">${done?'✓':''}</div>
-        ${cur?`<div style="font-size:8px;color:var(--gm);font-weight:700;margin-top:2px;text-align:center;line-height:1.2;max-width:30px">${STATUS_LABEL[s].replace(/^\S+\s/,'')}</div>`:''}
+        ${cur?`<div style="font-size:12px;color:var(--gm);font-weight:700;margin-top:2px;text-align:center;line-height:1.2;max-width:30px">${STATUS_LABEL[s].replace(/^\S+\s/,'')}</div>`:''}
       </div>`;
     }).join(`<div style="height:2px;background:${curIdx>0?'var(--gl)':'var(--g2)'};flex:0.3;margin-top:${curIdx>0?5:4}px;align-self:flex-start;margin-top:7px"></div>`);
 
@@ -5772,7 +6219,7 @@ function renderCycles() {
         </div>
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px">
           <div class="cc-status ${STATUS_CLASS[c.status]||'spl'}">${STATUS_LABEL[c.status]||c.status}</div>
-          <div style="font-size:10px;color:var(--g4)">${pct}% complete</div>
+          <div style="font-size:12px;color:var(--g4)">${pct}% complete</div>
         </div>
       </div>
 
@@ -5792,16 +6239,16 @@ function renderCycles() {
 
       <!-- Quick status advance + actions -->
       <div style="display:flex;gap:4px;margin-top:10px;flex-wrap:wrap">
-        ${curIdx<STATUS_ORDER.length-1?`<button onclick="advanceStatus('${c.id}')" style="flex:2;padding:8px;background:var(--gp);color:var(--gm);border:1.5px solid var(--gl);border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)">→ ${STATUS_LABEL[STATUS_ORDER[curIdx+1]]}</button>`:''}
+        ${curIdx<STATUS_ORDER.length-1?`<button onclick="advanceStatus('${c.id}')" style="flex:2;padding:8px;background:var(--gp);color:var(--gm);border:1.5px solid var(--gl);border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">→ ${STATUS_LABEL[STATUS_ORDER[curIdx+1]]}</button>`:''}
         <button class="edit-btn" onclick="openCycleModal('${c.id}')" style="flex:1">✏️ Edit</button>
         <button class="edit-btn" style="background:var(--gp);color:var(--gm)" onclick="cloneCycle('${c.id}')">🔁</button>
         <button class="del-btn" onclick="deleteCycle('${c.id}')">🗑</button>
       </div>
       <div style="display:flex;gap:4px;margin-top:5px">
-        <button onclick="generateCycleTasks('${c.id}')" style="flex:1;padding:8px;background:var(--bll);color:var(--bl);border:1.5px solid var(--bl);border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)">📋 Generate Tasks</button>
-        <button onclick="renderCycleProfitability('${c.id}')" style="flex:1;padding:8px;background:var(--gp);color:var(--gd);border:1.5px solid var(--gl);border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)">📊 Live P&L</button>
+        <button onclick="generateCycleTasks('${c.id}')" style="flex:1;padding:8px;background:var(--bll);color:var(--bl);border:1.5px solid var(--bl);border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">📋 Generate Tasks</button>
+        <button onclick="renderCycleProfitability('${c.id}')" style="flex:1;padding:8px;background:var(--gp);color:var(--gd);border:1.5px solid var(--gl);border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">📊 Live P&L</button>
       </div>
-      <button onclick="correctCycleObservedStage('${c.id}')" style="width:100%;margin-top:5px;padding:8px;background:#fff8e8;color:#805b13;border:1px solid #ead9a5;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)">🧭 Correct to observed crop stage</button>
+      <button onclick="correctCycleObservedStage('${c.id}')" style="width:100%;margin-top:5px;padding:8px;background:#fff8e8;color:#805b13;border:1px solid #ead9a5;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">🧭 Correct to observed crop stage</button>
     </div>`;
   }).join('');
 }
@@ -5839,7 +6286,7 @@ function openCycleModal(id) {
   const cycleCropName=c?.crop || S.crops[0]?.name || '';
   const cycleAnchor=FARM_KB.cycleAnchor(cycleCropName);
   const cropOpts = S.crops.map(cr=>`<option value="${cr.name}" ${c?.crop===cr.name?'selected':''}>${cr.emoji} ${cr.name}</option>`).join('');
-  const fieldChecks = S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" class="cy-fchk" value="${esc(f.name)}" ${(c?.fields||[]).includes(f.name)?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:14px">${esc(f.name)} <span style="color:var(--g4);font-size:11px">${esc(f.location)} · ${f.acres}ac</span></span></label>`).join('');
+  const fieldChecks = S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" class="cy-fchk" value="${esc(f.name)}" ${(c?.fields||[]).includes(f.name)?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:14px">${esc(f.name)} <span style="color:var(--g4);font-size:12px">${esc(f.location)} · ${f.acres}ac</span></span></label>`).join('');
   const statusOpts = STATUS_ORDER.map(v=>`<option value="${v}" ${(c?.status||'planned')===v?'selected':''}>${STATUS_LABEL[v]}</option>`).join('');
   document.getElementById('generic-modal-title').textContent = id ? 'Edit Cycle' : 'New Crop Cycle';
   document.getElementById('generic-modal-body').innerHTML = `
@@ -5859,10 +6306,10 @@ function openCycleModal(id) {
         <div class="fg"><label class="fl">Your share %</label><input class="fi" type="number" id="cy-owner-pct" min="0" max="100" value="${c ? arrangementOwnerPct(c.id) : 50}" oninput="cySyncShare('owner')"></div>
         <div class="fg"><label class="fl">Partner share %</label><input class="fi" type="number" id="cy-partner-pct" min="0" max="100" value="${c ? 100 - arrangementOwnerPct(c.id) : 50}" oninput="cySyncShare('partner')"></div>
       </div>
-      <div style="font-size:11px;color:var(--g4);line-height:1.5">New entries for this crop start with this split. It also decides each side's share of the harvest and of grain taken home.</div>
+      <div style="font-size:12px;color:var(--g4);line-height:1.5">New entries for this crop start with this split. It also decides each side's share of the harvest and of grain taken home.</div>
       ${c && cycleShareEntryCount(c) ? `<label style="display:flex;align-items:flex-start;gap:8px;margin-top:8px;font-size:12px;cursor:pointer"><input type="checkbox" id="cy-apply-share" style="width:17px;height:17px;margin-top:1px;accent-color:var(--gm)"><span>Also change the split on the <b>${cycleShareEntryCount(c)}</b> existing entries of this cycle (labour-only entries keep their own rule)</span></label>` : ''}
     </div>
-    <div style="font-size:11px;color:var(--g4);margin:2px 0 10px;line-height:1.5">Cost, harvest and owner net are calculated from ledger + entries. Use the main + button for seed, fertilizer, spray, irrigation, harvest, sale and labor.</div>
+    <div style="font-size:12px;color:var(--g4);margin:2px 0 10px;line-height:1.5">Cost, harvest and owner net are calculated from ledger + entries. Use the main + button for seed, fertilizer, spray, irrigation, harvest, sale and labor.</div>
     <button class="btn-p mt8" onclick="saveCycleModal()">💾 ${id?'Update':'Create'} Cycle</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
@@ -5971,7 +6418,7 @@ function renderMandiPrices() {
     const q=typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.getKnowledgeQuote?MARKET_INTEL.getKnowledgeQuote(key.id):null;
     const value=q?.price?`${esc(afmCurrencyLabel())} ${Number(q.price).toLocaleString()}`:'No local quote';
     const market=q?.note||q?.date?`${q.note?esc(q.note)+' · ':''}${q.date?esc(q.date):''}${q.stale?' · update needed':''}`:'Price is entered in Local Market';
-    return `<div class="mandi-row"><div><div style="font-size:14px;font-weight:500">${esc(crop.emoji)} ${esc(crop.name)}</div><div style="font-size:11px;color:var(--g4)">${market}</div></div><div style="display:flex;align-items:center;gap:8px"><div style="text-align:right"><div style="font-size:15px;font-weight:700;color:var(--gm)">${value}</div><div style="font-size:10px;color:var(--g4)">${esc(q?.unit||'unit not set')}</div></div><button class="mandi-edit" onclick="editMandi(decodeURIComponent('${argEnc(crop.name)}'))">${q?.price?'Edit price':'Add price'}</button></div></div>`;
+    return `<div class="mandi-row"><div><div style="font-size:14px;font-weight:500">${esc(crop.emoji)} ${esc(crop.name)}</div><div style="font-size:12px;color:var(--g4)">${market}</div></div><div style="display:flex;align-items:center;gap:8px"><div style="text-align:right"><div style="font-size:15px;font-weight:700;color:var(--gm)">${value}</div><div style="font-size:12px;color:var(--g4)">${esc(q?.unit||'unit not set')}</div></div><button class="mandi-edit" onclick="editMandi(decodeURIComponent('${argEnc(crop.name)}'))">${q?.price?'Edit price':'Add price'}</button></div></div>`;
   }).join('');
 }
 
@@ -6082,7 +6529,7 @@ function renderMgmtFields(locFilter) {
   });
   if(!filtered.length) cards = '<div style="text-align:center;padding:32px 20px;color:var(--g4)"><div style="font-size:36px">🌾</div><div style="font-size:14px;margin-top:8px">No fields found. Add a field to define your farm structure.</div></div>';
   document.getElementById('mgmt-content').innerHTML = `
-    <div style="padding:0 16px 10px;font-size:11px;color:var(--g4)">Field records include location, acreage, soil and salinity, lease details, and performance estimates.</div>
+    <div style="padding:0 16px 10px;font-size:12px;color:var(--g4)">Field records include location, acreage, soil and salinity, lease details, and performance estimates.</div>
     ${filterHtml}
     <div id="mgmt-fields-list" style="padding:0 12px">${cards}</div>
     <div style="padding:8px 12px"><button class="btn-add" onclick="openFieldModal()">+ Add Field</button></div>`;
@@ -6155,7 +6602,7 @@ function openFieldModal(id) {
       <div class="fg"><label class="fl">Thaika (Rented)?</label><select class="fsel" id="gm-thaika"><option value="0" ${!f?.thaika?'selected':''}>No</option><option value="1" ${f?.thaika?'selected':''}>Yes</option></select></div>
     </div>
     <div id="gm-rent-row" class="${f?.thaika?'':'hidden'} fg"><label class="fl">Annual Rent (Rs)</label><input class="fi" id="gm-rent" type="number" value="${f?.rent||0}"></div>
-    <div style="font-size:10px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.4px;padding:6px 0 4px;margin-top:4px">Performance Estimates</div>
+    <div style="font-size:12px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.4px;padding:6px 0 4px;margin-top:4px">Performance Estimates</div>
     <div class="frow">
       <div class="fg"><label class="fl">Cost/Acre (Rs)</label><input class="fi" type="number" id="gm-cost" value="${f?.costPerAcre ?? ''}" placeholder="optional"></div>
       <div class="fg"><label class="fl">Yield/Acre (Mnd)</label><input class="fi" type="number" id="gm-yield" step="0.1" value="${f?.yieldPerAcre ?? ''}" placeholder="optional"></div>
@@ -6368,10 +6815,10 @@ function openPartnerModal(id) {
   editingId = id||null;
   const p = id ? S.partners.find(x=>x.id===id) : null;
   document.getElementById('generic-modal-title').textContent = id ? 'Edit Partner' : 'Add Partner';
-  const fieldChecks = S.fields.map(f => `<label style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" id="pf-${f.id}" ${(p?.assignedFields||[]).includes(f.id)?'checked':''} style="width:18px;height:18px"><span>${esc(f.name)} <span style="color:var(--g4);font-size:11px">${esc(f.location)}</span></span></label>`).join('');
+  const fieldChecks = S.fields.map(f => `<label style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" id="pf-${f.id}" ${(p?.assignedFields||[]).includes(f.id)?'checked':''} style="width:18px;height:18px"><span>${esc(f.name)} <span style="color:var(--g4);font-size:12px">${esc(f.location)}</span></span></label>`).join('');
   document.getElementById('generic-modal-body').innerHTML = `
     <div class="fg"><label class="fl">Partner Name</label><input class="fi" id="gm-pname" value="${p?.name||''}" placeholder="Partner name"></div>
-    <div class="fg"><label class="fl">Relative Share Weight</label><input class="fi" id="gm-pshare" type="number" min="0" max="100" value="${p?.share ?? 50}"><div style="font-size:10px;color:var(--g4);margin-top:3px">When multiple partners share a field, their weights divide the partner side of each entry.</div></div>
+    <div class="fg"><label class="fl">Relative Share Weight</label><input class="fi" id="gm-pshare" type="number" min="0" max="100" value="${p?.share ?? 50}"><div style="font-size:12px;color:var(--g4);margin-top:3px">When multiple partners share a field, their weights divide the partner side of each entry.</div></div>
     <div class="fg"><label class="fl">Assigned Fields</label>${fieldChecks}</div>
     <div class="fg"><label class="fl">Notes</label><input class="fi" id="gm-pnotes" value="${p?.notes||''}" placeholder="Responsibilities, notes..."></div>
     <button class="btn-p mt8" onclick="savePartnerModal()">💾 Save Partner</button>
@@ -6438,7 +6885,7 @@ function openCropModal(id) {
     <div class="fg"><label class="fl">In-house crop catalog</label><select class="fsel" id="gm-crop-knowledge" ${c?.knowledgeId?'disabled':''} onchange="cropKnowledgeChoiceChanged()"><option value="">Custom crop · no sourced guide</option>${cropCatalog.map(x=>`<option value="${esc(x.knowledgeId)}" ${x.knowledgeId===linkedId?'selected':''}>${esc(x.emoji)} ${esc(x.name)}</option>`).join('')}</select></div>
     <div class="fg"><label class="fl">Farm crop name</label><input class="fi" id="gm-cname" value="${esc(linkedName||c?.name||'')}" ${linkedId?'readonly':''} placeholder="e.g. Mung Bean"></div>
     <div class="fg"><label class="fl">Icon</label><input class="fi" id="gm-cemoji" value="${esc(c?.emoji||cropCatalog.find(x=>x.knowledgeId===linkedId)?.emoji||'🌱')}" style="font-size:22px;padding:8px 12px;text-align:center"></div>
-    <div id="gm-crop-link-note" style="font-size:11px;color:var(--g4);line-height:1.5;margin:4px 0 10px">Sourced crop advice, season windows, durations, soil fit, thresholds and price keys are managed in the shared Farm Knowledge database.</div>
+    <div id="gm-crop-link-note" style="font-size:12px;color:var(--g4);line-height:1.5;margin:4px 0 10px">Sourced crop advice, season windows, durations, soil fit, thresholds and price keys are managed in the shared Farm Knowledge database.</div>
     <button class="btn-p mt8" onclick="saveCropModal()">💾 Save Crop</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
@@ -6629,7 +7076,7 @@ function renderPestPage() {
     <div style="padding:0 12px">
       <div class="fg"><label class="fl">Crop</label><select class="fsel" id="pest-crop" onchange="loadPestDefaults()">${cropOpts}</select></div>
       <div class="fg"><label class="fl">Select Fields</label><div id="pest-field-chips">${fieldChips}</div></div>
-      <div style="font-size:11px;color:var(--g4);margin-bottom:8px;line-height:1.5">No product or dose is preselected. Scout first, compare observations with a region-valid threshold, and use only a currently registered product label. Any estimate here is manually entered; use the Season Planner for market-linked input costs.</div>
+      <div style="font-size:12px;color:var(--g4);margin-bottom:8px;line-height:1.5">No product or dose is preselected. Scout first, compare observations with a region-valid threshold, and use only a currently registered product label. Any estimate here is manually entered; use the Season Planner for market-linked input costs.</div>
       <div style="overflow-x:auto">
       <table class="plan-table">
         <thead><tr><th>Pest / Disease</th><th>Stage</th><th>Chemical</th><th>Dose</th><th>${esc(afmCurrencyLabel())}/Ac</th><th></th></tr></thead>
@@ -6708,24 +7155,24 @@ function renderFertPage() {
       </div>
       <div style="background:var(--g1);border-radius:12px;padding:12px;margin-bottom:10px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-          <div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Select Fields</div>
+          <div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Select Fields</div>
           <div id="fert-area-badge" style="font-size:13px;font-weight:800;color:var(--gm)">No fields selected</div>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px" id="fert-field-chips">${_buildFertChips()}</div>
       </div>
-      <div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Input cost record</div>
-      <div style="font-size:11px;color:var(--g4);line-height:1.5;margin:0 0 8px">Prefilled stage names are legacy calendar references. Confirm the crop, field test and local advice before applying anything. Enter the quantity you actually intend to use and update its price from Local Market.</div>
+      <div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Input cost record</div>
+      <div style="font-size:12px;color:var(--g4);line-height:1.5;margin:0 0 8px">Prefilled stage names are legacy calendar references. Confirm the crop, field test and local advice before applying anything. Enter the quantity you actually intend to use and update its price from Local Market.</div>
       <div id="fert-cards"></div>
       <button class="btn-add" onclick="addFertRow()" style="margin-top:8px">+ Add Stage</button>
       <div style="margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px" id="fert-summary-grid">
         <div style="background:var(--g1);border-radius:12px;padding:14px">
-          <div style="font-size:11px;color:var(--g4);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Cost per Acre</div>
+          <div style="font-size:12px;color:var(--g4);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Cost per Acre</div>
           <div style="font-size:24px;font-weight:800;color:var(--gm)" id="fert-cpa">—</div>
         </div>
         <div style="background:var(--gll);border-radius:12px;padding:14px;border:1.5px solid var(--gm)">
-          <div style="font-size:11px;color:var(--gm);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Total Field Cost</div>
+          <div style="font-size:12px;color:var(--gm);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Total Field Cost</div>
           <div style="font-size:24px;font-weight:800;color:var(--gm)" id="fert-total">—</div>
-          <div style="font-size:11px;color:var(--gm);margin-top:2px" id="fert-total-acres">0 acres</div>
+          <div style="font-size:12px;color:var(--gm);margin-top:2px" id="fert-total-acres">0 acres</div>
         </div>
       </div>
       <button class="btn-p" style="margin-top:12px;width:100%" onclick="saveFertPlan()">💾 Save Fertilizer Plan</button>
@@ -6842,8 +7289,8 @@ function renderSavedFertPlans() {
   if(!el||!(S.fertPlans||[]).length) { if(el) el.innerHTML=''; return; }
   el.innerHTML = '<div class="st" style="padding:10px 12px 4px">Saved Plans</div>'
     +S.fertPlans.slice().reverse().map(p=>`<div class="card-sm" style="margin:0 12px 5px;display:flex;justify-content:space-between;align-items:center">
-      <div><div style="font-size:13px;font-weight:600">${esc(p.crop)} — ${esc(afmFertPlanFieldNames(p).join(', ')||'Field removed')}</div><div style="font-size:11px;color:var(--g4)">${fmtDate(p.date)} · ${(p.rows||[]).length} stages · Total ${fmtRs((p.rows||[]).reduce((s,r)=>s+r.price,0))}/ac</div></div>
-      <button onclick="deleteFertPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:11px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
+      <div><div style="font-size:13px;font-weight:600">${esc(p.crop)} — ${esc(afmFertPlanFieldNames(p).join(', ')||'Field removed')}</div><div style="font-size:12px;color:var(--g4)">${fmtDate(p.date)} · ${(p.rows||[]).length} stages · Total ${fmtRs((p.rows||[]).reduce((s,r)=>s+r.price,0))}/ac</div></div>
+      <button onclick="deleteFertPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
     </div>`).join('');
 }
 function deleteFertPlan(id) {
@@ -6879,24 +7326,24 @@ function renderIrrPage() {
       </div>
       <div style="background:var(--g1);border-radius:12px;padding:12px;margin-bottom:10px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-          <div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Select Fields</div>
+          <div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px">Select Fields</div>
           <div id="irr-area-badge" style="font-size:13px;font-weight:800;color:var(--gm)">No fields selected</div>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px" id="irr-field-chips">${_buildIrrChips()}</div>
       </div>
-      <div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Irrigation Schedule</div>
+      <div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Irrigation Schedule</div>
       <div id="irr-schedule"></div>
       <button class="btn-add" onclick="addIrrRow()" style="margin-top:8px">+ Add Irrigation Event</button>
       <div style="margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <div style="background:var(--g1);border-radius:12px;padding:14px">
-          <div style="font-size:11px;color:var(--g4);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Irrigations</div>
+          <div style="font-size:12px;color:var(--g4);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Irrigations</div>
           <div style="font-size:24px;font-weight:800;color:var(--gm)" id="irr-count">—</div>
-          <div style="font-size:11px;color:var(--g4);margin-top:2px">events planned</div>
+          <div style="font-size:12px;color:var(--g4);margin-top:2px">events planned</div>
         </div>
         <div style="background:var(--gll);border-radius:12px;padding:14px;border:1.5px solid var(--gm)">
-          <div style="font-size:11px;color:var(--gm);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Est. Total Cost</div>
+          <div style="font-size:12px;color:var(--gm);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Est. Total Cost</div>
           <div style="font-size:24px;font-weight:800;color:var(--gm)" id="irr-total-cost">—</div>
-          <div style="font-size:11px;color:var(--gm);margin-top:2px" id="irr-total-acres-lbl">Manual rate: ${esc(afmCurrencyLabel())} ${IRR_RATE_PER_AC}/acre/event</div>
+          <div style="font-size:12px;color:var(--gm);margin-top:2px" id="irr-total-acres-lbl">Manual rate: ${esc(afmCurrencyLabel())} ${IRR_RATE_PER_AC}/acre/event</div>
         </div>
       </div>
       <button class="btn-p" style="margin-top:12px;width:100%" onclick="saveIrrPlan()">💾 Save Irrigation Plan</button>
@@ -7013,8 +7460,8 @@ function renderSavedPestPlans() {
   if(!el||!(S.pestPlans||[]).length) { if(el) el.innerHTML=''; return; }
   el.innerHTML = '<div class="st" style="padding:10px 12px 4px">Saved Plans</div>'
     +(S.pestPlans||[]).slice().reverse().map(p=>`<div class="card-sm" style="margin:0 12px 5px;display:flex;justify-content:space-between;align-items:center">
-      <div><div style="font-size:13px;font-weight:600">${esc(p.crop)} — ${esc((p.fields||[]).join(', '))}</div><div style="font-size:11px;color:var(--g4)">${fmtDate(p.date)} · ${(p.rows||[]).length} pests · Total ${fmtRs((p.rows||[]).reduce((s,r)=>s+r.price,0))}/ac</div></div>
-      <button onclick="deletePestPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:11px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
+      <div><div style="font-size:13px;font-weight:600">${esc(p.crop)} — ${esc((p.fields||[]).join(', '))}</div><div style="font-size:12px;color:var(--g4)">${fmtDate(p.date)} · ${(p.rows||[]).length} pests · Total ${fmtRs((p.rows||[]).reduce((s,r)=>s+r.price,0))}/ac</div></div>
+      <button onclick="deletePestPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
     </div>`).join('');
 }
 function deletePestPlan(id) {
@@ -7028,8 +7475,8 @@ function renderSavedIrrPlans() {
   if(!el||!(S.irrPlans||[]).length) { if(el) el.innerHTML=''; return; }
   el.innerHTML = '<div class="st" style="padding:10px 12px 4px">Saved Plans</div>'
     +(S.irrPlans||[]).slice().reverse().map(p=>`<div class="card-sm" style="margin:0 12px 5px;display:flex;justify-content:space-between;align-items:center">
-      <div><div style="font-size:13px;font-weight:600">${esc(p.crop)} — ${esc((p.fields||[]).join(', '))}</div><div style="font-size:11px;color:var(--g4)">Sow: ${fmtDate(p.sowDate)} · ${(p.rows||[]).length} events</div></div>
-      <button onclick="deleteIrrPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:11px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
+      <div><div style="font-size:13px;font-weight:600">${esc(p.crop)} — ${esc((p.fields||[]).join(', '))}</div><div style="font-size:12px;color:var(--g4)">Sow: ${fmtDate(p.sowDate)} · ${(p.rows||[]).length} events</div></div>
+      <button onclick="deleteIrrPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
     </div>`).join('');
 }
 function deleteIrrPlan(id) {
@@ -7061,8 +7508,8 @@ function switchNbTab(tab, el) {
   document.getElementById('nb-section-notes').classList.toggle('hidden', tab!=='notes');
   document.getElementById('nb-section-reminders').classList.toggle('hidden', tab!=='reminders');
   document.getElementById('nb-add-btns').innerHTML = tab==='notes'
-    ? `<button style="background:var(--gm);color:#fff;border:none;padding:7px 13px;border-radius:20px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openNoteModal()">+ Note</button>`
-    : `<button style="background:var(--bl);color:#fff;border:none;padding:7px 13px;border-radius:20px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openReminderModal()">+ Reminder</button>`;
+    ? `<button style="background:var(--gm);color:#fff;border:none;padding:7px 13px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openNoteModal()">+ Note</button>`
+    : `<button style="background:var(--bl);color:#fff;border:none;padding:7px 13px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)" onclick="openReminderModal()">+ Reminder</button>`;
   if(tab==='notes') renderNotes();
   else renderReminders();
 }
@@ -7083,12 +7530,12 @@ function renderNotes() {
       <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:5px">
         <div>
           <div style="font-size:14px;font-weight:700;color:${c.text}">${n.pinned?'📌 ':''}${esc(n.title)}</div>
-          <div style="font-size:10px;color:${c.text};opacity:.7;margin-top:1px">${esc(n.tag)} · ${fmtDate(localDateStr(new Date(n.ts)))}</div>
+          <div style="font-size:12px;color:${c.text};opacity:.7;margin-top:1px">${esc(n.tag)} · ${fmtDate(localDateStr(new Date(n.ts)))}</div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0;margin-left:8px">
           <button onclick="toggleNotePin('${n.id}')" style="background:none;border:none;cursor:pointer;font-size:16px;padding:2px" title="${n.pinned?'Unpin':'Pin'}">${n.pinned?'📌':'📍'}</button>
-          <button onclick="openNoteModal('${n.id}')" style="background:rgba(0,0,0,.08);border:none;cursor:pointer;font-size:11px;padding:3px 8px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
-          <button onclick="deleteNote('${n.id}')" style="background:rgba(0,0,0,.08);border:none;cursor:pointer;font-size:11px;padding:3px 8px;border-radius:6px;font-family:var(--fn);color:var(--rd);font-weight:600">Del</button>
+          <button onclick="openNoteModal('${n.id}')" style="background:rgba(0,0,0,.08);border:none;cursor:pointer;font-size:12px;padding:3px 8px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
+          <button onclick="deleteNote('${n.id}')" style="background:rgba(0,0,0,.08);border:none;cursor:pointer;font-size:12px;padding:3px 8px;border-radius:6px;font-family:var(--fn);color:var(--rd);font-weight:600">Del</button>
         </div>
       </div>
       <div style="font-size:13px;color:${c.text};line-height:1.6;white-space:pre-wrap">${esc(n.body)}</div>
@@ -7165,14 +7612,14 @@ function renderReminders() {
         <div style="flex:1;min-width:0">
           <div style="font-size:14px;font-weight:${r.done?'400':'700'};text-decoration:${r.done?'line-through':'none'};color:${r.done?'var(--g4)':'var(--g7)'}">${esc(r.title)}</div>
           <div style="display:flex;align-items:center;gap:8px;margin-top:3px;flex-wrap:wrap">
-            <span style="font-size:10px;font-weight:700;background:${ps.bg};color:${ps.col};padding:2px 7px;border-radius:10px">${r.priority||'Normal'}</span>
-            ${r.dueDate?`<span style="font-size:11px">${fmtDate(r.dueDate)}</span>`:''}
+            <span style="font-size:12px;font-weight:700;background:${ps.bg};color:${ps.col};padding:2px 7px;border-radius:10px">${r.priority||'Normal'}</span>
+            ${r.dueDate?`<span style="font-size:12px">${fmtDate(r.dueDate)}</span>`:''}
             ${dueLabel}
           </div>
           ${r.note?`<div style="font-size:12px;color:var(--g4);margin-top:4px;line-height:1.5">${esc(r.note)}</div>`:''}
         </div>
         <div style="display:flex;gap:4px;flex-shrink:0">
-          <button onclick="openReminderModal('${r.id}')" style="background:rgba(0,0,0,.08);border:none;cursor:pointer;font-size:11px;padding:3px 8px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
+          <button onclick="openReminderModal('${r.id}')" style="background:rgba(0,0,0,.08);border:none;cursor:pointer;font-size:12px;padding:3px 8px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
           <button onclick="deleteReminder('${r.id}')" style="background:none;border:none;cursor:pointer;font-size:14px;color:var(--g4);padding:0 2px">✕</button>
         </div>
       </div>
@@ -7405,10 +7852,10 @@ function renderTasksPage() {
   const sumEl = document.getElementById('task-summary');
   if(sumEl) sumEl.innerHTML =
     '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px">'
-    +`<div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:18px;font-weight:700;color:var(--gm)">${done}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Done</div></div>`
-    +`<div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:18px;font-weight:700;color:var(--am)">${total-done}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Pending</div></div>`
-    +`<div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:18px;font-weight:700;color:var(--rd)">${overdue}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Overdue</div></div>`
-    +`<div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:12px;font-weight:700;color:var(--bl)">${fmtRs(doneCost)}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Spent</div></div>`
+    +`<div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:18px;font-weight:700;color:var(--gm)">${done}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:1px">Done</div></div>`
+    +`<div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:18px;font-weight:700;color:var(--am)">${total-done}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:1px">Pending</div></div>`
+    +`<div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:18px;font-weight:700;color:var(--rd)">${overdue}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:1px">Overdue</div></div>`
+    +`<div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:12px;font-weight:700;color:var(--bl)">${fmtRs(doneCost)}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:1px">Spent</div></div>`
     +'</div>'
     +`<select class="fsel" id="task-cycle-filter" onchange="taskCycleFilter=this.value;renderTasksList()" style="margin-bottom:8px">${cycleOpts}</select>`;
 
@@ -7470,7 +7917,7 @@ function renderTasksList() {
   let html='';
   Object.entries(groups).forEach(([day, stasks])=>{
     const dateLabel=day==='No date'?'No date':new Date(day+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short',year:'numeric'});
-    html+=`<div style="font-size:10px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;padding:8px 0 4px">${esc(dateLabel)}</div>`;
+    html+=`<div style="font-size:12px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;padding:8px 0 4px">${esc(dateLabel)}</div>`;
     stasks.forEach(t=>{
       const due = t.dueDate?new Date(t.dueDate+'T00:00:00'):null;
       const daysLeft = due?Math.round((due-today)/(86400000)):null;
@@ -7479,36 +7926,36 @@ function renderTasksList() {
       const computed = computeTaskCost(t);
       const catStyle = TASK_CAT_BADGE[t.cat]||'background:var(--g1);color:var(--g7)';
       const taskSources=FARM_KB.getSources(t.sourceIds||[]);
-      const taskSourceHtml=taskSources.length?`<div style="font-size:10px;color:var(--g4);margin-top:6px">Evidence: ${taskSources.map(src=>src.url?`<a href="${esc(src.url)}" target="_blank" rel="noopener" style="color:var(--bl)">${esc(src.title||src.source_id||'Source')}</a>`:esc(src.title||src.source_id||'Source')).join(' · ')}</div>`:'';
+      const taskSourceHtml=taskSources.length?`<div style="font-size:12px;color:var(--g4);margin-top:6px">Evidence: ${taskSources.map(src=>src.url?`<a href="${esc(src.url)}" target="_blank" rel="noopener" style="color:var(--bl)">${esc(src.title||src.source_id||'Source')}</a>`:esc(src.title||src.source_id||'Source')).join(' · ')}</div>`:'';
       let dueBadge='';
       if(t.status==='pending'&&daysLeft!==null) {
-        if(isOverdue) dueBadge=`<span style="color:var(--rd);font-size:10px;font-weight:700">⚠ ${Math.abs(daysLeft)}d overdue</span>`;
-        else if(isDueToday) dueBadge=`<span style="color:#856404;font-size:10px;font-weight:700">Due today</span>`;
-        else dueBadge=`<span style="color:var(--g4);font-size:10px">In ${daysLeft}d</span>`;
+        if(isOverdue) dueBadge=`<span style="color:var(--rd);font-size:12px;font-weight:700">⚠ ${Math.abs(daysLeft)}d overdue</span>`;
+        else if(isDueToday) dueBadge=`<span style="color:#856404;font-size:12px;font-weight:700">Due today</span>`;
+        else dueBadge=`<span style="color:var(--g4);font-size:12px">In ${daysLeft}d</span>`;
       }
-      const assignBadge = t.assignTo==='Partner'?`<span style="font-size:10px;background:#fce4ec;color:#880e4f;padding:2px 6px;border-radius:8px">Partner</span>`
-        :t.assignTo==='Owner'?`<span style="font-size:10px;background:var(--gp);color:var(--gm);padding:2px 6px;border-radius:8px">Owner</span>`
-        :`<span style="font-size:10px;background:var(--bll);color:var(--bl);padding:2px 6px;border-radius:8px">Both</span>`;
+      const assignBadge = t.assignTo==='Partner'?`<span style="font-size:12px;background:#fce4ec;color:#880e4f;padding:2px 6px;border-radius:8px">Partner</span>`
+        :t.assignTo==='Owner'?`<span style="font-size:12px;background:var(--gp);color:var(--gm);padding:2px 6px;border-radius:8px">Owner</span>`
+        :`<span style="font-size:12px;background:var(--bll);color:var(--bl);padding:2px 6px;border-radius:8px">Both</span>`;
       html+=`<div class="card-sm" style="margin-bottom:6px;border-left:3px solid ${isOverdue?'var(--rd)':isDueToday?'var(--am)':t.status==='done'?'var(--gl)':'var(--g2)'}">
         <div style="display:flex;align-items:flex-start;gap:8px">
           <div onclick="cycleTaskStatus('${t.id}')" style="width:22px;height:22px;border-radius:50%;border:2.5px solid ${t.status==='done'?'var(--gm)':'var(--g4)'};background:${t.status==='done'?'var(--gm)':'#fff'};flex-shrink:0;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-top:1px">${t.status==='done'?'<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>':''}</div>
           <div style="flex:1;min-width:0">
             <div style="font-size:13px;font-weight:${t.status==='done'?'400':'600'};text-decoration:${t.status==='done'?'line-through':'none'};color:${t.status==='done'?'var(--g4)':'var(--g7)'}">${esc(t.title)}</div>
             <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;align-items:center">
-              <span style="font-size:10px;padding:1px 6px;border-radius:8px;${catStyle}">${t.cat}</span>
-              ${t.stage?`<span style="font-size:10px;background:var(--g1);color:var(--g6);padding:1px 6px;border-radius:8px">${esc(t.stage)}</span>`:''}
+              <span style="font-size:12px;padding:1px 6px;border-radius:8px;${catStyle}">${t.cat}</span>
+              ${t.stage?`<span style="font-size:12px;background:var(--g1);color:var(--g6);padding:1px 6px;border-radius:8px">${esc(t.stage)}</span>`:''}
               ${assignBadge}
               ${dueBadge}
-              ${computed>0?`<span style="font-size:10px;color:var(--gm);font-weight:600">${fmtRs(computed)}</span>`:''}
+              ${computed>0?`<span style="font-size:12px;color:var(--gm);font-weight:600">${fmtRs(computed)}</span>`:''}
             </div>
-            <div style="font-size:11px;color:var(--g4);margin-top:2px">${t.livestockGroupName?`🐄 ${esc(t.livestockGroupName)}${t.livestockAnimalName?' · '+esc(t.livestockAnimalName):''}`:(Array.isArray(t.fields)?t.fields.map(esc).join(', '):esc(t.fields||''))}</div>
+            <div style="font-size:12px;color:var(--g4);margin-top:2px">${t.livestockGroupName?`🐄 ${esc(t.livestockGroupName)}${t.livestockAnimalName?' · '+esc(t.livestockAnimalName):''}`:(Array.isArray(t.fields)?t.fields.map(esc).join(', '):esc(t.fields||''))}</div>
           </div>
           <div style="display:flex;gap:3px;flex-shrink:0">
-            <button onclick="openTaskModal('${t.id}')" style="background:var(--bll);color:var(--bl);border:none;cursor:pointer;font-size:10px;padding:3px 7px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
+            <button onclick="openTaskModal('${t.id}')" style="background:var(--bll);color:var(--bl);border:none;cursor:pointer;font-size:12px;padding:3px 7px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
             <button onclick="deleteTask('${t.id}')" style="background:none;border:none;cursor:pointer;font-size:13px;color:var(--g4);padding:0 2px">✕</button>
           </div>
         </div>
-        ${(t.action||t.note||t.check||t.avoid||t.smallWin||t.trigger||taskSourceHtml||(t.mismatchReports||[]).length)?`<div style="margin:7px 0 0 30px;padding:8px 9px;background:#fbfcfa;border:1px solid var(--g2);border-radius:8px;font-size:11px;line-height:1.45">
+        ${(t.action||t.note||t.check||t.avoid||t.smallWin||t.trigger||taskSourceHtml||(t.mismatchReports||[]).length)?`<div style="margin:7px 0 0 30px;padding:8px 9px;background:#fbfcfa;border:1px solid var(--g2);border-radius:8px;font-size:12px;line-height:1.45">
           ${t.action?`<div><b>Do:</b> ${esc(t.action)}</div>`:''}
           ${t.check?`<div style="margin-top:4px"><b>Check:</b> ${esc(t.check)}</div>`:''}
           ${t.trigger?`<div style="margin-top:4px"><b>When:</b> ${esc(t.trigger)}</div>`:''}
@@ -7518,7 +7965,7 @@ function renderTasksList() {
           ${(t.mismatchReports||[]).length?`<div style="margin-top:5px;padding:6px;background:#fff8e8;border-radius:6px;color:#805b13"><b>Farmer correction recorded:</b> ${(t.mismatchReports||[]).map(item=>esc(item.reason||'Field differs from plan')).join(' · ')}</div>`:''}
           ${taskSourceHtml}
         </div>`:''}
-        ${t.cycleId||t.livestockGroupId?`<button onclick="reportTaskMismatch('${t.id}')" style="margin:6px 0 0 30px;background:#fff8e8;color:#805b13;border:1px solid #ead9a5;border-radius:6px;padding:4px 8px;font-size:10px;font-weight:600;cursor:pointer;font-family:var(--fn)">${t.livestockGroupId?'Report group mismatch':'Report field mismatch'}</button>`:''}
+        ${t.cycleId||t.livestockGroupId?`<button onclick="reportTaskMismatch('${t.id}')" style="margin:6px 0 0 30px;background:#fff8e8;color:#805b13;border:1px solid #ead9a5;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">${t.livestockGroupId?'Report group mismatch':'Report field mismatch'}</button>`:''}
       </div>`;
     });
   });
@@ -7632,15 +8079,15 @@ function openTaskModal(id) {
   const cycleOpts=S.cycles.map(c=>`<option value="${c.id}" ${t?.cycleId===c.id?'selected':''}>${c.emoji} ${c.crop} — ${c.fields.join('+')}</option>`).join('');
   const catOpts=Object.keys(TASK_CAT_BADGE).map(c=>`<option ${(t?.cat||'Labor')===c?'selected':''}>${c}</option>`).join('');
   const taskFieldIds=new Set(afmFieldIdsFor(t||{}));
-  const fieldChecks=S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer"><input type="checkbox" class="tk-fchk" value="${esc(f.id)}" ${taskFieldIds.has(String(f.id))?'checked':''} style="width:16px;height:16px;accent-color:var(--gm)"><span style="font-size:13px">${esc(f.name)} <span style="color:var(--g4);font-size:10px">${f.acres}ac</span></span></label>`).join('');
+  const fieldChecks=S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer"><input type="checkbox" class="tk-fchk" value="${esc(f.id)}" ${taskFieldIds.has(String(f.id))?'checked':''} style="width:16px;height:16px;accent-color:var(--gm)"><span style="font-size:13px">${esc(f.name)} <span style="color:var(--g4);font-size:12px">${f.acres}ac</span></span></label>`).join('');
   const scopeHtml=isLivestockTask
     ? `🐄 ${esc(t.livestockGroupName||'Livestock group')}${t.livestockAnimalName?' · '+esc(t.livestockAnimalName):''}`
     : `<select class="fsel" id="tk-cycle"><option value="">None</option>${cycleOpts}</select>`;
   const fieldHtml=isLivestockTask?'':`<div class="fg"><label class="fl">Fields</label>${fieldChecks}</div>`;
   const costHtml=isLivestockTask
-    ? '<div style="background:var(--g1);border-radius:var(--rs);padding:10px 12px;margin-bottom:10px;font-size:11px;color:var(--g6)">Record actual feed, health or other livestock spending on this group’s records so it appears in its livestock profit and loss.</div>'
+    ? '<div style="background:var(--g1);border-radius:var(--rs);padding:10px 12px;margin-bottom:10px;font-size:12px;color:var(--g6)">Record actual feed, health or other livestock spending on this group’s records so it appears in its livestock profit and loss.</div>'
     : '<div style="background:var(--g1);border-radius:var(--rs);padding:10px 12px;margin-bottom:10px">'
-      +'<div style="font-size:11px;font-weight:700;color:var(--g7);text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px">Cost Entry</div>'
+      +'<div style="font-size:12px;font-weight:700;color:var(--g7);text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px">Cost Entry</div>'
       +'<div class="frow"><div class="fg"><label class="fl">Cost Type</label><select class="fsel" id="tk-ctype" onchange="updateTaskCostPreview()">'
       +`<option value="flat" ${(t?.costType||'flat')==='flat'?'selected':''}>Flat (total)</option>`
       +`<option value="per_acre" ${t?.costType==='per_acre'?'selected':''}>Per Acre</option>`
@@ -7990,7 +8437,7 @@ function cplRender(cycleId) {
         <div class="cpl-hint">Harvested ${round1(p.harvestMnd)} Mnd - Sold ${round1(p.soldMnd)} - Unsold ${round1(p.unsoldMnd)}</div>
         ${p.unsoldValue ? `<div class="cpl-hint">Unsold stock ~ ${fmtRs(p.unsoldValue)} at ${fmtRs(p.valuationRate)}/Mnd (${p.valuationSrc})</div><div style="font-size:13px;margin-top:4px">Net incl. unsold stock: <b style="color:${p.netInclStock >= 0 ? 'var(--gm)' : 'var(--rd)'}">${fmtRs(p.netInclStock)}</b> (${fmtRs(p.netPerAcreInclStock)}/ac)</div>` : (p.unsoldMnd > 0 ? '<div class="cpl-hint" style="color:#856404">Unsold grain is not valued yet. Tap to set a rate.</div>' : '')}
       </div>` : '';
-    html = `<div style="font-size:11px;color:var(--g4);margin-bottom:10px">${esc(c.fields.join(' · '))} · ${p.totalAcres.toFixed(2)} acres · Share you ${arrangementOwnerPct(c.id)}% / partner ${100 - arrangementOwnerPct(c.id)}% · Tap any figure to drill down</div>
+    html = `<div style="font-size:12px;color:var(--g4);margin-bottom:10px">${esc(c.fields.join(' · '))} · ${p.totalAcres.toFixed(2)} acres · Share you ${arrangementOwnerPct(c.id)}% / partner ${100 - arrangementOwnerPct(c.id)}% · Tap any figure to drill down</div>
       <div class="cpl-grid">
         ${tile('cpl-g', 'Revenue', fmtRs(p.rev), fmtRs(p.revenuePerAcre) + '/ac', 'rev', 'var(--gd)')}
         ${tile('cpl-r', 'Total Cost', fmtRs(p.exp), fmtRs(p.costPerAcre) + '/ac', 'cost', 'var(--rd)')}
@@ -8028,16 +8475,16 @@ function renderAnalyticsEnhanced() {
     const roi = p.exp>0?Math.round((p.rev-p.exp)/p.exp*100):0;
     return `<div class="card-sm" style="margin-bottom:6px">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px">
-        <div><div style="font-size:13px;font-weight:700">${c.emoji} ${c.crop}</div><div style="font-size:11px;color:var(--g4)">${c.fields.join(' · ')} · ${p.totalAcres.toFixed(2)}ac</div></div>
-        <div style="text-align:right"><div class="cc-status ${STATUS_CLASS[c.status]||'spl'}" style="font-size:10px;padding:2px 8px">${STATUS_LABEL[c.status]}</div></div>
+        <div><div style="font-size:13px;font-weight:700">${c.emoji} ${c.crop}</div><div style="font-size:12px;color:var(--g4)">${c.fields.join(' · ')} · ${p.totalAcres.toFixed(2)}ac</div></div>
+        <div style="text-align:right"><div class="cc-status ${STATUS_CLASS[c.status]||'spl'}" style="font-size:12px;padding:2px 8px">${STATUS_LABEL[c.status]}</div></div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;text-align:center">
-        <div><div style="font-size:11px;font-weight:700;color:var(--gd)">${fmtRs(p.rev)}</div><div style="font-size:9px;color:var(--g4)">Revenue</div></div>
-        <div><div style="font-size:11px;font-weight:700;color:var(--rd)">${fmtRs(p.exp)}</div><div style="font-size:9px;color:var(--g4)">Cost</div></div>
-        <div><div style="font-size:11px;font-weight:700;color:${roi>=0?'var(--gm)':'var(--rd)'}">${roi}%</div><div style="font-size:9px;color:var(--g4)">ROI</div></div>
-        <div><div style="font-size:11px;font-weight:700;color:var(--bl)">${p.yieldPerAcre} Mnd</div><div style="font-size:9px;color:var(--g4)">/Acre</div></div>
+        <div><div style="font-size:12px;font-weight:700;color:var(--gd)">${fmtRs(p.rev)}</div><div style="font-size:12px;color:var(--g4)">Revenue</div></div>
+        <div><div style="font-size:12px;font-weight:700;color:var(--rd)">${fmtRs(p.exp)}</div><div style="font-size:12px;color:var(--g4)">Cost</div></div>
+        <div><div style="font-size:12px;font-weight:700;color:${roi>=0?'var(--gm)':'var(--rd)'}">${roi}%</div><div style="font-size:12px;color:var(--g4)">ROI</div></div>
+        <div><div style="font-size:12px;font-weight:700;color:var(--bl)">${p.yieldPerAcre} Mnd</div><div style="font-size:12px;color:var(--g4)">/Acre</div></div>
       </div>
-      <button onclick="renderCycleProfitability('${c.id}')" style="width:100%;margin-top:8px;padding:7px;background:var(--gp);color:var(--gm);border:1.5px solid var(--gl);border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--fn)">📊 Full P&L →</button>
+      <button onclick="renderCycleProfitability('${c.id}')" style="width:100%;margin-top:8px;padding:7px;background:var(--gp);color:var(--gm);border:1.5px solid var(--gl);border-radius:7px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">📊 Full P&L →</button>
     </div>`;
   }).join('');
 }
@@ -8079,22 +8526,22 @@ function renderFieldPL() {
 
   el.innerHTML = `
     <div style="overflow-x:auto;margin-bottom:4px">
-      <table style="width:100%;border-collapse:collapse;font-size:11px">
+      <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead>
           <tr style="background:var(--g1)">
-            <th style="text-align:left;padding:6px 8px;font-size:10px;color:var(--g4)">Field</th>
-            <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">Acres</th>
-            <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">Revenue</th>
-            <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">Cost</th>
-            <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">Net</th>
-            <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">${esc(afmCurrencyLabel())}/Kanal</th>
-            <th style="text-align:right;padding:6px 8px;font-size:10px;color:var(--g4)">Yield</th>
+            <th style="text-align:left;padding:6px 8px;font-size:12px;color:var(--g4)">Field</th>
+            <th style="text-align:right;padding:6px 4px;font-size:12px;color:var(--g4)">Acres</th>
+            <th style="text-align:right;padding:6px 4px;font-size:12px;color:var(--g4)">Revenue</th>
+            <th style="text-align:right;padding:6px 4px;font-size:12px;color:var(--g4)">Cost</th>
+            <th style="text-align:right;padding:6px 4px;font-size:12px;color:var(--g4)">Net</th>
+            <th style="text-align:right;padding:6px 4px;font-size:12px;color:var(--g4)">${esc(afmCurrencyLabel())}/Kanal</th>
+            <th style="text-align:right;padding:6px 8px;font-size:12px;color:var(--g4)">Yield</th>
           </tr>
         </thead>
         <tbody>
           ${rows.map((r,i) => `
             <tr style="border-bottom:1px solid var(--g1);background:${i%2===0?'transparent':'var(--g0,#fafafa)'}">
-              <td style="padding:7px 8px;font-weight:700;color:var(--g7)">${esc(r.f.name)}<div style="font-size:9px;color:var(--g4);font-weight:400">${esc(afmFieldSoilLabel(r.f.soil))}${r.f.saline?' · Salinity recorded':''}</div></td>
+              <td style="padding:7px 8px;font-weight:700;color:var(--g7)">${esc(r.f.name)}<div style="font-size:12px;color:var(--g4);font-weight:400">${esc(afmFieldSoilLabel(r.f.soil))}${r.f.saline?' · Salinity recorded':''}</div></td>
               <td style="padding:7px 4px;text-align:right;color:var(--g4)">${r.acres}</td>
               <td style="padding:7px 4px;text-align:right;color:var(--gd);font-weight:600">${fmtRs(Math.round(r.rev))}</td>
               <td style="padding:7px 4px;text-align:right;color:var(--rd)">${fmtRs(Math.round(r.exp))}</td>
@@ -8104,7 +8551,7 @@ function renderFieldPL() {
             </tr>`).join('')}
         </tbody>
         <tfoot>
-          <tr style="background:var(--g1);font-weight:700;font-size:11px">
+          <tr style="background:var(--g1);font-weight:700;font-size:12px">
             <td style="padding:7px 8px;color:var(--g7)">TOTAL</td>
             <td style="padding:7px 4px;text-align:right;color:var(--g4)">${rows.reduce((s,r)=>s+r.acres,0).toFixed(1)}</td>
             <td style="padding:7px 4px;text-align:right;color:var(--gd)">${fmtRs(Math.round(totalRev))}</td>
@@ -8115,7 +8562,7 @@ function renderFieldPL() {
         </tfoot>
       </table>
     </div>
-    <div style="font-size:10px;color:var(--g4);margin-top:4px;line-height:1.6">
+    <div style="font-size:12px;color:var(--g4);margin-top:4px;line-height:1.6">
       Costs prorated by acre share when an activity covers multiple fields.
       Yield from Harvest Register logs linked to each field.
     </div>`;
@@ -8159,28 +8606,28 @@ function renderSeasonYieldComparison() {
 
   el.innerHTML = `
     <div style="overflow-x:auto">
-      <table style="width:100%;border-collapse:collapse;font-size:11px">
+      <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead>
           <tr style="background:var(--g1)">
-            <th style="text-align:left;padding:6px 8px;font-size:10px;color:var(--g4)">Season</th>
-            <th style="text-align:left;padding:6px 4px;font-size:10px;color:var(--g4)">Crop / Field</th>
-            <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">Target</th>
-            <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">Actual Mnd</th>
-            <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">Mnd/Ac</th>
-            <th style="text-align:right;padding:6px 4px;font-size:10px;color:var(--g4)">Revenue</th>
-            <th style="text-align:right;padding:6px 8px;font-size:10px;color:var(--g4)">Net</th>
+            <th style="text-align:left;padding:6px 8px;font-size:12px;color:var(--g4)">Season</th>
+            <th style="text-align:left;padding:6px 4px;font-size:12px;color:var(--g4)">Crop / Field</th>
+            <th style="text-align:right;padding:6px 4px;font-size:12px;color:var(--g4)">Target</th>
+            <th style="text-align:right;padding:6px 4px;font-size:12px;color:var(--g4)">Actual Mnd</th>
+            <th style="text-align:right;padding:6px 4px;font-size:12px;color:var(--g4)">Mnd/Ac</th>
+            <th style="text-align:right;padding:6px 4px;font-size:12px;color:var(--g4)">Revenue</th>
+            <th style="text-align:right;padding:6px 8px;font-size:12px;color:var(--g4)">Net</th>
           </tr>
         </thead>
         <tbody>
           ${rows.map((r,i) => {
             const varBadge = r.yieldVsTarget !== null
-              ? `<span style="font-size:9px;padding:1px 5px;border-radius:8px;margin-left:4px;background:${r.yieldVsTarget>=0?'#e8f5e9':'#ffebee'};color:${r.yieldVsTarget>=0?'#2e7d32':'#c62828'}">${r.yieldVsTarget>0?'+':''}${r.yieldVsTarget}%</span>`
+              ? `<span style="font-size:12px;padding:1px 5px;border-radius:8px;margin-left:4px;background:${r.yieldVsTarget>=0?'#e8f5e9':'#ffebee'};color:${r.yieldVsTarget>=0?'#2e7d32':'#c62828'}">${r.yieldVsTarget>0?'+':''}${r.yieldVsTarget}%</span>`
               : '';
             return `<tr style="border-bottom:1px solid var(--g1);background:${i%2===0?'transparent':'var(--g0,#fafafa)'}">
-              <td style="padding:7px 8px;color:var(--g4);font-size:10px;white-space:nowrap">${esc(r.seasonLabel)}</td>
+              <td style="padding:7px 8px;color:var(--g4);font-size:12px;white-space:nowrap">${esc(r.seasonLabel)}</td>
               <td style="padding:7px 4px">
                 <div style="font-weight:700;color:var(--g7)">${r.c.emoji} ${esc(r.c.crop)}</div>
-                <div style="font-size:9px;color:var(--g4)">${esc((r.c.fields||[]).join(', '))}</div>
+                <div style="font-size:12px;color:var(--g4)">${esc((r.c.fields||[]).join(', '))}</div>
               </td>
               <td style="padding:7px 4px;text-align:right;color:var(--g4)">${r.targetYield||'—'}</td>
               <td style="padding:7px 4px;text-align:right;font-weight:600;color:var(--bl)">${r.actualYieldMnd||'—'}${varBadge}</td>
@@ -8192,7 +8639,7 @@ function renderSeasonYieldComparison() {
         </tbody>
       </table>
     </div>
-    <div style="font-size:10px;color:var(--g4);margin-top:6px;line-height:1.6">
+    <div style="font-size:12px;color:var(--g4);margin-top:6px;line-height:1.6">
       % vs Target = (Actual yield − Target) ÷ Target. Green = above target, Red = below.
       Actual yield from Harvest Register logs within cycle date range.
     </div>`;
@@ -8328,7 +8775,7 @@ function renderCycleAnalytics() {
     }).join('');
     fieldEl.innerHTML = rows ||'<div style="font-size:12px;color:var(--g4);padding:8px 0">No per-field data yet.</div>';
     // Add column headers
-    fieldEl.insertAdjacentHTML('afterbegin','<div class="ca-field-row" style="font-size:10px;color:var(--g4);font-weight:700;text-transform:uppercase;letter-spacing:.3px"><span style="min-width:100px">Field</span><span>Acres</span><span>Revenue</span><span>Cost</span><span>Yield</span></div>');
+    fieldEl.insertAdjacentHTML('afterbegin','<div class="ca-field-row" style="font-size:12px;color:var(--g4);font-weight:700;text-transform:uppercase;letter-spacing:.3px"><span style="min-width:100px">Field</span><span>Acres</span><span>Revenue</span><span>Cost</span><span>Yield</span></div>');
   }
 }
 
@@ -8356,11 +8803,11 @@ function renderInventory() {
     const lowStock = S.inventory.filter(i=>i.qty!==null&&i.minQty&&i.qty<=i.minQty&&i.status!=='finished').length;
     const eqServiceDue = S.inventory.filter(i=>i.category==='Equipment'&&i.eqNextService&&new Date(i.eqNextService+'T00:00:00')<=today).length;
     sumEl.innerHTML = '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-bottom:8px">'
-      +`<div style="background:#fff;border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:var(--gd)">${total}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Items</div></div>`
-      +`<div style="background:#fff;border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:var(--am)">${expiring}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Expiring</div></div>`
-      +`<div style="background:${expired?'var(--rl)':'#fff'};border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:var(--rd)">${expired}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Expired</div></div>`
-      +`<div style="background:${lowStock?'var(--al)':'#fff'};border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:#856404">${lowStock}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Low Stock</div></div>`
-      +`<div style="background:${eqServiceDue?'var(--rl)':'#fff'};border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:${eqServiceDue?'var(--rd)':'var(--g4)'}">${eqServiceDue}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Svc Due</div></div>`
+      +`<div style="background:#fff;border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:var(--gd)">${total}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:1px">Items</div></div>`
+      +`<div style="background:#fff;border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:var(--am)">${expiring}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:1px">Expiring</div></div>`
+      +`<div style="background:${expired?'var(--rl)':'#fff'};border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:var(--rd)">${expired}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:1px">Expired</div></div>`
+      +`<div style="background:${lowStock?'var(--al)':'#fff'};border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:#856404">${lowStock}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:1px">Low Stock</div></div>`
+      +`<div style="background:${eqServiceDue?'var(--rl)':'#fff'};border-radius:10px;padding:8px 3px;text-align:center;border:1px solid var(--g2)"><div style="font-size:16px;font-weight:700;color:${eqServiceDue?'var(--rd)':'var(--g4)'}">${eqServiceDue}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:1px">Svc Due</div></div>`
       +'</div>'
       +`<div style="font-size:12px;color:var(--g4);margin:0 2px 8px">Stock on hand (consumables): <b style="color:var(--g7)">${fmtRs(Math.round(S.inventory.filter(i=>i.category!=='Equipment'&&i.status!=='finished').reduce((t,i)=>t+Math.max(0,i.qty||0)*(i.costPerUnit||0),0)))}</b> - costed to crops when used</div>`;
   }
@@ -8393,30 +8840,30 @@ function renderInventory() {
         <div style="flex:1">
           <div style="font-size:15px;font-weight:700">${item.name}</div>
           <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px">
-            <span style="font-size:10px;padding:2px 7px;border-radius:10px;${catColor}">${item.category}</span>
-            ${item.status==='finished'?'<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--g1);color:var(--g4)">Finished</span>':''}
-            ${isExpired?'<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--rl);color:var(--rd);font-weight:700">EXPIRED</span>':''}
-            ${isExpiring&&!isExpired?`<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--al);color:#856404">Expires in ${expDays}d</span>`:''}
-            ${isLow?'<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--al);color:#856404;font-weight:700">⚠ Low Stock</span>':''}
+            <span style="font-size:12px;padding:2px 7px;border-radius:10px;${catColor}">${item.category}</span>
+            ${item.status==='finished'?'<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--g1);color:var(--g4)">Finished</span>':''}
+            ${isExpired?'<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--rl);color:var(--rd);font-weight:700">EXPIRED</span>':''}
+            ${isExpiring&&!isExpired?`<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--al);color:#856404">Expires in ${expDays}d</span>`:''}
+            ${isLow?'<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--al);color:#856404;font-weight:700">⚠ Low Stock</span>':''}
           </div>
         </div>
         <div style="text-align:right;flex-shrink:0">
-          <div style="font-size:16px;font-weight:700;color:var(--gm)">${item.qty!==null?item.qty:'-'} <span style="font-size:11px;font-weight:400;color:var(--g4)">${item.unit||''}</span></div>
-          <div style="font-size:10px;color:var(--g4)">Min: ${item.minQty||'-'} ${item.unit||''}</div>
+          <div style="font-size:16px;font-weight:700;color:var(--gm)">${item.qty!==null?item.qty:'-'} <span style="font-size:12px;font-weight:400;color:var(--g4)">${item.unit||''}</span></div>
+          <div style="font-size:12px;color:var(--g4)">Min: ${item.minQty||'-'} ${item.unit||''}</div>
         </div>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:11px;color:var(--g4);margin-bottom:8px">
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:12px;color:var(--g4);margin-bottom:8px">
         <div><div style="font-weight:600;color:var(--g7)">${item.supplier||'—'}</div><div>Supplier</div></div>
         <div><div style="font-weight:600;color:var(--g7)">${item.purchaseDate?fmtDate(item.purchaseDate):'—'}</div><div>Purchased</div></div>
         <div><div style="font-weight:600;color:var(${item.expiry?(isExpired?'--rd':isExpiring?'--am':'--g7'):'--g4)'}}">${item.expiry?fmtDate(item.expiry):'—'}</div><div>Expiry</div></div>
       </div>
-      ${item.costPerUnit?`<div style="font-size:11px;color:var(--g4);margin-bottom:6px">Cost: ${fmtRs(item.costPerUnit)}/${item.unit} · Total value: ${fmtRs((item.qty||0)*item.costPerUnit)}</div>`:''}
-      ${item.category==='Equipment'?`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:11px;color:var(--g4);margin-bottom:6px">
+      ${item.costPerUnit?`<div style="font-size:12px;color:var(--g4);margin-bottom:6px">Cost: ${fmtRs(item.costPerUnit)}/${item.unit} · Total value: ${fmtRs((item.qty||0)*item.costPerUnit)}</div>`:''}
+      ${item.category==='Equipment'?`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:12px;color:var(--g4);margin-bottom:6px">
         <div><div style="font-weight:600;color:var(--g7)">${item.eqCondition||'—'}</div><div>Condition</div></div>
         <div><div style="font-weight:600;color:${item.eqNextService&&new Date(item.eqNextService+'T00:00:00')<=new Date()?'var(--rd)':'var(--g7)'}">${item.eqNextService?fmtDate(item.eqNextService):'—'}</div><div>Next Service</div></div>
         <div><div style="font-weight:600;color:var(--g7)">${item.eqOwnership||'—'}</div><div>Ownership</div></div>
       </div>`:''}
-      ${item.notes?`<div style="font-size:11px;color:var(--g4);background:var(--g1);border-radius:6px;padding:5px 8px;margin-bottom:6px">${item.notes}</div>`:''}
+      ${item.notes?`<div style="font-size:12px;color:var(--g4);background:var(--g1);border-radius:6px;padding:5px 8px;margin-bottom:6px">${item.notes}</div>`:''}
       <div style="display:flex;gap:6px">
         <button class="edit-btn" onclick="openInventoryModal('${item.id}')">✏️ Edit</button>
         ${item.category!=='Equipment' ? `<button onclick="openRestockModal('${item.id}')" style="background:var(--bll);color:var(--bl);border:none;border-radius:6px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">➕ Restock</button>` : ''}
@@ -8450,7 +8897,7 @@ function openInventoryModal(id) {
         ${['active','finished'].map(s=>`<option value="${s}" ${(item?.status||'active')===s?'selected':''}>${s==='active'?'In Stock / Active':'Finished / Retired'}</option>`).join('')}
       </select></div>
     </div>
-    ${!id?`<div class="fg" id="iv-opening-stock-wrap" style="display:${['Seed','Fertilizer','Pesticide','Other'].includes(item?.category||'Pesticide')?'':'none'}"><label style="display:flex;align-items:center;gap:7px;font-size:12px"><input type="checkbox" id="iv-opening-stock"> This is stock already on hand, not a new purchase</label><div style="font-size:10px;color:var(--g4);margin-top:3px">The value is only a starting inventory valuation; it does not create a cash expense, Khata entry or market quote.</div></div>`:''}
+    ${!id?`<div class="fg" id="iv-opening-stock-wrap" style="display:${['Seed','Fertilizer','Pesticide','Other'].includes(item?.category||'Pesticide')?'':'none'}"><label style="display:flex;align-items:center;gap:7px;font-size:12px"><input type="checkbox" id="iv-opening-stock"> This is stock already on hand, not a new purchase</label><div style="font-size:12px;color:var(--g4);margin-top:3px">The value is only a starting inventory valuation; it does not create a cash expense, Khata entry or market quote.</div></div>`:''}
       <div class="frow">
         <div class="fg"><label class="fl">Quantity on hand</label><input class="fi" type="number" id="iv-qty" value="${item?.qty??''}" placeholder="e.g. 5"></div>
         <div class="fg"><label class="fl">Stock/base unit</label><input class="fi" id="iv-unit" value="${item?.unit||''}" placeholder="kg / litre / bag / piece"><div class="sub">Existing stock stays in this unit.</div></div>
@@ -8466,7 +8913,7 @@ function openInventoryModal(id) {
     </div>
     <!-- Equipment-specific fields -->
     <div id="iv-eq-fields" style="display:${(item?.category||'Pesticide')==='Equipment'?'':'none'}">
-      <div style="font-size:10px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.4px;padding:6px 0 4px;margin-top:4px">Asset Details</div>
+      <div style="font-size:12px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.4px;padding:6px 0 4px;margin-top:4px">Asset Details</div>
       <div class="frow">
         <div class="fg"><label class="fl">Condition</label><select class="fsel" id="iv-eq-cond">
           ${['Good','Fair','Poor','Under Repair','Retired'].map(c=>`<option ${(item?.eqCondition||'Good')===c?'selected':''}>${c}</option>`).join('')}
@@ -8480,7 +8927,7 @@ function openInventoryModal(id) {
         <div class="fg"><label class="fl">Depreciation (Rs/yr)</label><input class="fi" type="number" id="iv-eq-dep" value="${item?.eqDepreciation||''}" placeholder="e.g. 50000"></div>
       </div>
     </div>
-    <div class="fg"><label class="fl">Who paid for this purchase</label><select class="fsel" id="iv-paidby">${[['owner','You'],['partner','Partner'],['split','Split']].map(([v,l])=>`<option value="${v}" ${(item?.paidBy||'owner')===v?'selected':''}>${l}</option>`).join('')}</select><div style="font-size:10px;color:var(--g4);margin-top:3px">Cost is charged to the crop when you use this stock in an activity, and uses this payer.</div></div>
+    <div class="fg"><label class="fl">Who paid for this purchase</label><select class="fsel" id="iv-paidby">${[['owner','You'],['partner','Partner'],['split','Split']].map(([v,l])=>`<option value="${v}" ${(item?.paidBy||'owner')===v?'selected':''}>${l}</option>`).join('')}</select><div style="font-size:12px;color:var(--g4);margin-top:3px">Cost is charged to the crop when you use this stock in an activity, and uses this payer.</div></div>
     <div class="fg"><label class="fl">Supplier / Shop</label><input class="fi" id="iv-supplier" list="iv-supplier-dl" onfocus="khFillPartyDatalist('iv-supplier-dl')" value="${item?.supplier||''}" placeholder="e.g. local supplier or cooperative"><datalist id="iv-supplier-dl"></datalist></div>
     ${!id && typeof khPurchaseBlockHtml === 'function' ? khPurchaseBlockHtml('iv') : ''}
     <div class="fg"><label class="fl">Notes</label><input class="fi" id="iv-notes" value="${item?.notes||''}" placeholder="Application rate, storage notes..."></div>
@@ -8563,7 +9010,7 @@ function openRestockModal(id) {
     </div>
     <div class="fg"><label class="fl">Supplier / Shop</label><input class="fi" id="rs-supplier" list="rs-supplier-dl" onfocus="khFillPartyDatalist('rs-supplier-dl')" value="${esc(item.supplier||'')}"><datalist id="rs-supplier-dl"></datalist></div>
     ${typeof khPurchaseBlockHtml === 'function' ? khPurchaseBlockHtml('rs') : ''}
-    <div style="font-size:11px;color:var(--g4);margin-bottom:10px">The unit cost becomes a weighted average of old and new stock, so crops are charged a fair cost.</div>
+    <div style="font-size:12px;color:var(--g4);margin-bottom:10px">The unit cost becomes a weighted average of old and new stock, so crops are charged a fair cost.</div>
     <button class="btn-p" onclick="saveRestock('${id}')">✓ Add to stock</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
@@ -8821,25 +9268,25 @@ function renderTubewellLogs() {
     const mHrs = mlogs.reduce((s,l)=>s+l.hours,0);
     const mCost = mlogs.reduce((s,l)=>s+l.cost,0);
     const d=new Date(month+'-01'); const mLabel=d.toLocaleDateString('en-PK',{month:'long',year:'numeric'});
-    return `<div style="font-size:11px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;padding:10px 0 5px;display:flex;justify-content:space-between"><span>${mLabel}</span><span>${mHrs.toFixed(1)}h · ${fmtRs(mCost)}</span></div>`
+    return `<div style="font-size:12px;font-weight:700;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;padding:10px 0 5px;display:flex;justify-content:space-between"><span>${mLabel}</span><span>${mHrs.toFixed(1)}h · ${fmtRs(mCost)}</span></div>`
       + mlogs.map(l=>{
         const tw = S.tubewells.find(t=>t.id===l.tubewellId);
         return `<div class="card-sm" style="margin-bottom:5px">
           <div style="display:flex;align-items:flex-start;justify-content:space-between">
             <div>
-              <div style="font-size:13px;font-weight:600">${tw?tw.name:'Unknown'} <span style="font-size:11px;color:var(--g4);font-weight:400">· ${fmtDate(l.date)}</span></div>
-              <div style="font-size:11px;color:var(--g4);margin-top:3px">${l.fields&&l.fields.length?l.fields.join(', '):'All fields'} ${l.crop?'· '+l.crop:''}</div>
-              ${l.note?`<div style="font-size:11px;color:var(--g4);margin-top:2px">${l.note}</div>`:''}
+              <div style="font-size:13px;font-weight:600">${tw?tw.name:'Unknown'} <span style="font-size:12px;color:var(--g4);font-weight:400">· ${fmtDate(l.date)}</span></div>
+              <div style="font-size:12px;color:var(--g4);margin-top:3px">${l.fields&&l.fields.length?l.fields.join(', '):'All fields'} ${l.crop?'· '+l.crop:''}</div>
+              ${l.note?`<div style="font-size:12px;color:var(--g4);margin-top:2px">${l.note}</div>`:''}
             </div>
             <div style="text-align:right;flex-shrink:0">
               <div style="font-size:15px;font-weight:700;color:var(--bl)">${l.hours}h</div>
-              ${l.waterM3?`<div style="font-size:10px;color:var(--g4)">${l.waterM3} m³</div>`:''}
-              ${l.cost?`<div style="font-size:11px;color:var(--rd);font-weight:600">${fmtRs(l.cost)}</div>`:''}
+              ${l.waterM3?`<div style="font-size:12px;color:var(--g4)">${l.waterM3} m³</div>`:''}
+              ${l.cost?`<div style="font-size:12px;color:var(--rd);font-weight:600">${fmtRs(l.cost)}</div>`:''}
             </div>
           </div>
           <div style="display:flex;gap:5px;margin-top:6px">
-            <button class="edit-btn" style="font-size:11px;padding:4px 8px" onclick="openTubewellLogModal('${l.id}')">Edit</button>
-            <button class="del-btn" style="font-size:11px;padding:4px 8px" onclick="deleteTwLog('${l.id}')">Del</button>
+            <button class="edit-btn" style="font-size:12px;padding:4px 8px" onclick="openTubewellLogModal('${l.id}')">Edit</button>
+            <button class="del-btn" style="font-size:12px;padding:4px 8px" onclick="deleteTwLog('${l.id}')">Del</button>
           </div>
         </div>`;
       }).join('');
@@ -8914,11 +9361,23 @@ function deleteTubewell(id) {
   S.tubewells=S.tubewells.filter(x=>x.id!==id); save(); renderTubewellPage(); toast('Deleted');
 }
 
+function openIrrigationEntry() {
+  if(!(S.tubewells||[]).length) {
+    showPage('tubewell');
+    toast('Register a tubewell or pump first. Then log water, hours and fields together.');
+    return false;
+  }
+  openTubewellLogModal();
+  return true;
+}
+
 function openTubewellLogModal(id) {
   _editTwLogId=id||null;
   const log=id?S.tubewellLogs.find(x=>x.id===id):null;
   const twOpts=S.tubewells.map(tw=>`<option value="${tw.id}" ${log?.tubewellId===tw.id?'selected':''}>${tw.name}</option>`).join('');
-  const fieldOpts=S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:3px 0;cursor:pointer"><input type="checkbox" class="twf-chk" value="${esc(f.name)}" ${(log?.fields||[]).includes(f.name)?'checked':''} style="width:15px;height:15px;accent-color:var(--bl)"><span style="font-size:13px">${esc(f.name)}</span></label>`).join('');
+  const legacyFieldNames=new Set((log?.fields||[]).map(name=>String(name).trim().toLowerCase()));
+  const savedFieldIds=new Set((log?.fieldIds||[]).map(String));
+  const fieldOpts=S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:3px 0;cursor:pointer"><input type="checkbox" class="twf-chk" value="${esc(f.id)}" ${(savedFieldIds.has(String(f.id))||legacyFieldNames.has(String(f.name).trim().toLowerCase()))?'checked':''} style="width:18px;height:18px;accent-color:var(--bl)"><span style="font-size:13px">${esc(f.name)}</span></label>`).join('');
   const cropOpts=S.crops.map(c=>`<option ${log?.crop===c.name?'selected':''}>${c.name}</option>`).join('');
   document.getElementById('generic-modal-title').textContent=id?'Edit Session':'Log Irrigation Session';
   document.getElementById('generic-modal-body').innerHTML=`
@@ -8928,11 +9387,11 @@ function openTubewellLogModal(id) {
     </div>
     <div class="frow">
       <div class="fg"><label class="fl">Runtime (hours)</label><input class="fi" type="number" id="twl-hrs" value="${log?.hours||''}" placeholder="e.g. 4.5" oninput="calcTwCost()"></div>
-      <div class="fg"><label class="fl">Diesel Cost (Rs)</label><input class="fi" type="number" id="twl-cost" value="${log?.cost||''}" placeholder="auto-calc or enter"></div>
+      <div class="fg"><label class="fl">Running cost (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="any" id="twl-cost" value="${log?.cost||''}" placeholder="enter actual cost"></div>
     </div>
-    <div id="twl-cost-hint" style="font-size:11px;color:var(--bl);margin:-6px 0 10px"></div>
+    <div id="twl-cost-hint" style="font-size:12px;color:var(--bl);margin:-6px 0 10px"></div>
     <div class="frow">
-      <div class="fg"><label class="fl">Water Used (m³)</label><input class="fi" type="number" id="twl-water" value="${log?.waterM3||''}" placeholder="auto from flow rate"></div>
+      <div class="fg"><label class="fl">Water used (m³)</label><input class="fi" type="number" min="0" step="any" id="twl-water" value="${log?.waterM3||''}" placeholder="enter measured or estimated volume"></div>
       <div class="fg"><label class="fl">Crop</label><select class="fsel" id="twl-crop"><option value="">—</option>${cropOpts}</select></div>
     </div>
     <div class="fg"><label class="fl">Fields Irrigated</label>${fieldOpts}</div>
@@ -8949,10 +9408,13 @@ function calcTwCost() {
   const tw=S.tubewells.find(t=>t.id===twId);
   const hint=document.getElementById('twl-cost-hint');
   if(tw&&hrs&&tw.dieselPerHr) {
-    const estCost=Math.round(hrs*tw.dieselPerHr*300); // ~Rs 300/litre estimate
+    const dieselQuote=typeof MARKET_INTEL!=='undefined'?MARKET_INTEL.getInput('diesel'):null;
+    const hasCurrentPrice=!!(dieselQuote&&Number(dieselQuote.price)>0&&!dieselQuote.stale&&!dieselQuote.currencyMismatch);
+    const estLitres=hrs*Number(tw.dieselPerHr||0);
+    const estCost=hasCurrentPrice?Math.round(estLitres*Number(dieselQuote.price)):0;
     const estWater=Math.round(hrs*(tw.flowRate||0));
-    if(hint) hint.textContent=`Est. diesel: ${(hrs*tw.dieselPerHr).toFixed(1)}L · Est. water: ${estWater} m³`;
-    const costEl=document.getElementById('twl-cost'); if(costEl&&!costEl.value) costEl.placeholder=fmtRs(estCost);
+    if(hint) hint.textContent=`Estimated fuel use: ${estLitres.toFixed(1)} L${hasCurrentPrice?` · At the current Market Prices quote: ${fmtRs(estCost)}`:' · Add a current diesel price in Market Prices to estimate cost'} · Estimated water: ${estWater} m³`;
+    const costEl=document.getElementById('twl-cost'); if(costEl&&!costEl.value) costEl.placeholder=hasCurrentPrice?`${afmCurrencyLabel()} ${estCost.toLocaleString()} estimate`:'Enter actual cost';
     const waterEl=document.getElementById('twl-water'); if(waterEl&&!waterEl.value) waterEl.placeholder=estWater+' m³';
   } else { if(hint) hint.textContent=''; }
 }
@@ -8960,17 +9422,24 @@ function calcTwCost() {
 function saveTwLog() {
   const twId=document.getElementById('twl-tw').value;
   const hrs=parseFloat(document.getElementById('twl-hrs').value)||0;
-  if(!twId||!hrs) { toast('⚠️ Select tubewell and enter hours'); return; }
+  if(!twId||!hrs) { toast('⚠️ Select a tubewell and enter runtime hours'); return; }
+  const previousLog=_editTwLogId?(S.tubewellLogs||[]).find(x=>x.id===_editTwLogId):null;
+  const fieldIds=[...document.querySelectorAll('.twf-chk:checked')].map(x=>String(x.value));
+  const fields=fieldIds.map(id=>S.fields.find(f=>String(f.id)===id)?.name).filter(Boolean);
+  if(!fields.length) { toast('⚠️ Select at least one field irrigated'); return; }
+  const waterM3=Number(document.getElementById('twl-water').value)||0;
+  if(!(waterM3>0)) { toast('⚠️ Enter the measured or estimated water volume'); document.getElementById('twl-water')?.focus(); return; }
   const _twCost = parseFloat(document.getElementById('twl-cost').value)||0;
-  if(_twCost > 0 && !document.querySelectorAll('.twf-chk:checked').length) { toast('⚠️ Select the field(s) irrigated so the cost lands on the right crop'); return; }
   const log={
     id:_editTwLogId||uid(), tubewellId:twId,
+    fieldIds,
     date:document.getElementById('twl-date').value,
     hours:hrs, cost:parseFloat(document.getElementById('twl-cost').value)||0,
-    waterM3:parseFloat(document.getElementById('twl-water').value)||null,
+    waterM3,
     crop:document.getElementById('twl-crop').value||'',
-    fields:[...document.querySelectorAll('.twf-chk:checked')].map(x=>x.value),
+    fields,
     note:document.getElementById('twl-note').value.trim(),
+    ledgerActivityId:previousLog?.ledgerActivityId||null,
   };
   if(!S.tubewellLogs) S.tubewellLogs=[];
   if(_editTwLogId) S.tubewellLogs=S.tubewellLogs.map(x=>x.id===_editTwLogId?log:x); else S.tubewellLogs.push(log);
@@ -8979,19 +9448,20 @@ function saveTwLog() {
     // New session: push a fresh ledger activity if cost > 0
     if(log.cost>0) {
       const tw=S.tubewells.find(t=>t.id===twId);
-      const newAct = {id:uid(),type:'Irrigation',fields:log.fields.length?log.fields:[],crop:log.crop||'',amount:log.cost,unit:'money',isMoney:true,date:log.date,note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`,ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:(tw&&tw.paidBy)||'owner',source:'tubewellLog',sourceId:log.id};
+      const newAct = {id:uid(),type:'Irrigation',fieldIds:log.fieldIds,fields:log.fields,crop:log.crop||'',cropId:afmCropIdFor({crop:log.crop}),amount:log.cost,unit:'money',isMoney:true,date:log.date,note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`,ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:(tw&&tw.paidBy)||'owner',source:'tubewellLog',sourceId:log.id};
+      const cycle=findCycleForActivity(newAct);if(cycle)newAct.cycleId=cycle.id;
       S.activities.unshift(newAct);
       log.ledgerActivityId = newAct.id;
     }
   } else {
     // Edit: find the linked ledger activity by sourceId and update it
-    const prevLog = (S.tubewellLogs||[]).find(x=>x.id===_editTwLogId);
-    const linkedActId = prevLog?.ledgerActivityId;
+    const linkedActId = previousLog?.ledgerActivityId;
     if(linkedActId && log.cost>0) {
       const tw=S.tubewells.find(t=>t.id===twId);
       S.activities = S.activities.map(a => {
         if(a.id !== linkedActId) return a;
-        return {...a, amount:log.cost, date:log.date, fields:log.fields.length?log.fields:[], crop:log.crop||'', note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`};
+        const updated={...a,amount:log.cost,date:log.date,fieldIds:log.fieldIds,fields:log.fields,crop:log.crop||'',cropId:afmCropIdFor({crop:log.crop}),note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`};
+        const cycle=findCycleForActivity(updated);updated.cycleId=cycle?.id||'';return updated;
       });
       log.ledgerActivityId = linkedActId;
     } else if(linkedActId && log.cost===0) {
@@ -9001,7 +9471,8 @@ function saveTwLog() {
     } else if(!linkedActId && log.cost>0) {
       // Was zero before, now has cost — create new ledger entry
       const tw=S.tubewells.find(t=>t.id===twId);
-      const newAct = {id:uid(),type:'Irrigation',fields:log.fields.length?log.fields:[],crop:log.crop||'',amount:log.cost,unit:'money',isMoney:true,date:log.date,note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`,ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:(tw&&tw.paidBy)||'owner',source:'tubewellLog',sourceId:log.id};
+      const newAct = {id:uid(),type:'Irrigation',fieldIds:log.fieldIds,fields:log.fields,crop:log.crop||'',cropId:afmCropIdFor({crop:log.crop}),amount:log.cost,unit:'money',isMoney:true,date:log.date,note:`${tw?.name||'Tubewell'} — ${hrs}h irrigation${log.note?' · '+log.note:''}`,ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:(tw&&tw.paidBy)||'owner',source:'tubewellLog',sourceId:log.id};
+      const cycle=findCycleForActivity(newAct);if(cycle)newAct.cycleId=cycle.id;
       S.activities.unshift(newAct);
       log.ledgerActivityId = newAct.id;
     }
@@ -9017,7 +9488,15 @@ function saveTwLog() {
 
 function deleteTwLog(id) {
   if(!confirm('Delete this session?')) return;
-  S.tubewellLogs=(S.tubewellLogs||[]).filter(x=>x.id!==id); save(); renderTubewellPage(); toast('Deleted');
+  const log=(S.tubewellLogs||[]).find(x=>x.id===id);
+  const linked=log?.ledgerActivityId?(S.activities||[]).find(a=>a.id===log.ledgerActivityId):null;
+  if(linked) {
+    recordAuditTrail('activities',linked.id,'delete',linked,null);
+    S.activities=S.activities.filter(a=>a.id!==linked.id);
+  }
+  if(log) recordAuditTrail('tubewellLogs',log.id,'delete',log,null);
+  S.tubewellLogs=(S.tubewellLogs||[]).filter(x=>x.id!==id);
+  save(); renderTubewellPage(); renderDashIfActive(); renderLedgerDerivedViewsIfActive(); toast('Session and linked cost deleted');
 }
 
 // ================================================================
@@ -9079,14 +9558,14 @@ function renderCfMonthly() {
         <div style="font-size:13px;font-weight:700">${mLabel}</div>
         <div style="text-align:right">
           <div style="font-size:12px;font-weight:700;color:${net>=0?'var(--gm)':'var(--rd)'}">${net>=0?'+':''}${fmtRs(net)}</div>
-          <div style="font-size:10px;color:var(--g4)">Running: ${fmtRs(cumNet)}</div>
+          <div style="font-size:12px;color:var(--g4)">Running: ${fmtRs(cumNet)}</div>
         </div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
-        <div style="background:var(--gp);border-radius:7px;padding:8px;text-align:center"><div style="font-size:12px;font-weight:700;color:var(--gm)">${fmtRs(data.inflow)}</div><div style="font-size:9px;color:var(--g4)">INFLOW</div></div>
-        <div style="background:var(--rl);border-radius:7px;padding:8px;text-align:center"><div style="font-size:12px;font-weight:700;color:var(--rd)">${fmtRs(data.outflow)}</div><div style="font-size:9px;color:var(--g4)">OUTFLOW</div></div>
+        <div style="background:var(--gp);border-radius:7px;padding:8px;text-align:center"><div style="font-size:12px;font-weight:700;color:var(--gm)">${fmtRs(data.inflow)}</div><div style="font-size:12px;color:var(--g4)">INFLOW</div></div>
+        <div style="background:var(--rl);border-radius:7px;padding:8px;text-align:center"><div style="font-size:12px;font-weight:700;color:var(--rd)">${fmtRs(data.outflow)}</div><div style="font-size:12px;color:var(--g4)">OUTFLOW</div></div>
       </div>
-      <details style="font-size:11px;color:var(--g4)"><summary style="cursor:pointer;font-weight:600;color:var(--g7)">Transactions (${data.entries.length})</summary>
+      <details style="font-size:12px;color:var(--g4)"><summary style="cursor:pointer;font-weight:600;color:var(--g7)">Transactions (${data.entries.length})</summary>
       <div style="margin-top:5px">${data.entries.sort((a,b)=>b.date.localeCompare(a.date)).map(e=>`<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--g1)"><span>${fmtDate(e.date)} · ${esc(e.label)}</span><span style="font-weight:600;color:${e.inflow?'var(--gm)':'var(--rd)'};">${e.inflow?'+'+fmtRs(e.inflow):'-'+fmtRs(e.outflow)}</span></div>`).join('')}</div>
       </details>
     </div>`;
@@ -9095,9 +9574,9 @@ function renderCfMonthly() {
   const totalIn=Object.values(months).reduce((s,m)=>s+m.inflow,0);
   const totalOut=Object.values(months).reduce((s,m)=>s+m.outflow,0);
   el.innerHTML=`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px">
-    <div style="background:var(--gp);border-radius:10px;padding:10px;text-align:center"><div style="font-size:13px;font-weight:700;color:var(--gm)">${fmtRs(totalIn)}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:2px">Total Inflow</div></div>
-    <div style="background:var(--rl);border-radius:10px;padding:10px;text-align:center"><div style="font-size:13px;font-weight:700;color:var(--rd)">${fmtRs(totalOut)}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:2px">Total Outflow</div></div>
-    <div style="background:${totalIn-totalOut>=0?'var(--bll)':'var(--rl)'};border-radius:10px;padding:10px;text-align:center"><div style="font-size:13px;font-weight:700;color:${totalIn-totalOut>=0?'var(--bl)':'var(--rd)'}">${fmtRs(totalIn-totalOut)}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:2px">Net</div></div>
+    <div style="background:var(--gp);border-radius:10px;padding:10px;text-align:center"><div style="font-size:13px;font-weight:700;color:var(--gm)">${fmtRs(totalIn)}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:2px">Total Inflow</div></div>
+    <div style="background:var(--rl);border-radius:10px;padding:10px;text-align:center"><div style="font-size:13px;font-weight:700;color:var(--rd)">${fmtRs(totalOut)}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:2px">Total Outflow</div></div>
+    <div style="background:${totalIn-totalOut>=0?'var(--bll)':'var(--rl)'};border-radius:10px;padding:10px;text-align:center"><div style="font-size:13px;font-weight:700;color:${totalIn-totalOut>=0?'var(--bl)':'var(--rd)'}">${fmtRs(totalIn-totalOut)}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:2px">Net</div></div>
   </div>`+rows.join('');
 }
 
@@ -9116,7 +9595,7 @@ function renderCfVendor() {
   const sorted=Object.entries(vendors).sort((a,b)=>b[1].total-a[1].total);
   if(!sorted.length){el.innerHTML='<div class="ca-empty">Tag vendors on ledger entries to track here.\nUse the "Note" field with vendor names.</div>';return;}
   el.innerHTML='<div style="font-size:12px;color:var(--g4);background:var(--al);border-radius:8px;padding:8px 12px;margin-bottom:10px">💡 Tag vendor names in ledger activity notes to track spend per vendor.</div>'
-    +sorted.map(([v,data])=>`<div class="card-sm" style="margin-bottom:6px"><div style="display:flex;justify-content:space-between;align-items:center"><div><div style="font-size:13px;font-weight:600">${v}</div><div style="font-size:11px;color:var(--g4)">${data.count} transactions · Last: ${fmtDate(data.last)}</div></div><div style="text-align:right"><div style="font-size:14px;font-weight:700;color:var(--rd)">${fmtRs(data.total)}</div></div></div></div>`).join('');
+    +sorted.map(([v,data])=>`<div class="card-sm" style="margin-bottom:6px"><div style="display:flex;justify-content:space-between;align-items:center"><div><div style="font-size:13px;font-weight:600">${v}</div><div style="font-size:12px;color:var(--g4)">${data.count} transactions · Last: ${fmtDate(data.last)}</div></div><div style="text-align:right"><div style="font-size:14px;font-weight:700;color:var(--rd)">${fmtRs(data.total)}</div></div></div></div>`).join('');
 }
 
 function renderCfOutstanding() {
@@ -9320,12 +9799,12 @@ function renderWeatherUI(data) {
       const tmax  = Math.round(d.temperature_2m_max[i]);
       const tmin  = Math.round(d.temperature_2m_min[i]);
       const farmBadge = wxDayBadge(d, i);
-      const rainLine  = (prob > 20) ? `<span style="font-size:10px;opacity:.7;margin-left:4px">💧${rain}mm ${prob}%</span>` : '';
+      const rainLine  = (prob > 20) ? `<span style="font-size:12px;opacity:.7;margin-left:4px">💧${rain}mm ${prob}%</span>` : '';
       return `<div style="display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid rgba(0,0,0,.07)">
         <div style="min-width:36px;font-size:12px;font-weight:600;color:var(--g4)">${label}</div>
         <div style="font-size:24px;min-width:32px">${fw.emoji}</div>
-        <div style="flex:1"><div style="font-size:13px;font-weight:500">${tmax}° / ${tmin}°${rainLine}</div><div style="font-size:10px;color:var(--g4)">${fw.label}</div></div>
-        <div style="padding:3px 9px;border-radius:12px;font-size:11px;font-weight:700;${farmBadge.style}">${farmBadge.label}</div>
+        <div style="flex:1"><div style="font-size:13px;font-weight:500">${tmax}° / ${tmin}°${rainLine}</div><div style="font-size:12px;color:var(--g4)">${fw.label}</div></div>
+        <div style="padding:3px 9px;border-radius:12px;font-size:12px;font-weight:700;${farmBadge.style}">${farmBadge.label}</div>
       </div>`;
     }).join('');
   }
@@ -9454,7 +9933,7 @@ function renderWxPestRisk(c, d) {
   };
   const groups=active.map(cycle=>{
     const matches=FARM_KB.getThresholds(cycle.crop).filter(t=>FARM_KB.regionMatches(t.region,region));
-    const body=matches.length?matches.map(showThreshold).join(''):`<div style="font-size:11px;color:var(--g4)">No region-matched numeric threshold is loaded. Threshold examples from other regions remain separate; use the crop guide for scouting and local validation.</div>`;
+    const body=matches.length?matches.map(showThreshold).join(''):`<div style="font-size:12px;color:var(--g4)">No region-matched numeric threshold is loaded. Threshold examples from other regions remain separate; use the crop guide for scouting and local validation.</div>`;
     return `<div style="margin-bottom:12px"><div style="font-size:13px;font-weight:700;margin-bottom:6px">${esc(cycle.emoji||'🌱')} ${esc(cycle.crop)} · ${esc((cycle.fields||[]).join(', '))}</div>${body}</div>`;
   });
   pestList.innerHTML=groups.join('')||'<div style="font-size:12px;color:var(--g4)">No matching crop records.</div>';
@@ -9491,15 +9970,15 @@ function renderCycleCostLog() {
     sumEl.innerHTML = `
       <div style="background:var(--gp);border-radius:12px;padding:12px 14px;margin-bottom:10px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-          <div><div style="font-size:13px;font-weight:700;color:var(--gd)">Total Input Cost</div><div style="font-size:10px;color:var(--g4);margin-top:2px">Calculated from ledger + entries</div></div>
+          <div><div style="font-size:13px;font-weight:700;color:var(--gd)">Total Input Cost</div><div style="font-size:12px;color:var(--g4);margin-top:2px">Calculated from ledger + entries</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--rd)">${fmtRs(totalCost)}</div>
         </div>
-        ${totalAcres>0?`<div style="font-size:11px;color:var(--g4);margin-bottom:8px">${fmtRs(Math.round(totalCost/totalAcres))}/acre · ${totalAcres.toFixed(2)} acres</div>`:''}
+        ${totalAcres>0?`<div style="font-size:12px;color:var(--g4);margin-bottom:8px">${fmtRs(Math.round(totalCost/totalAcres))}/acre · ${totalAcres.toFixed(2)} acres</div>`:''}
         ${catList.map(([cat,amt])=>{
           const pct = totalCost>0?Math.round(amt/totalCost*100):0;
           const col = catColors[cat]||'var(--g4)';
           return `<div style="margin-bottom:5px">
-            <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:2px">
               <span style="color:${col};font-weight:600">${cat}</span>
               <span style="color:var(--g7);font-weight:700">${fmtRs(amt)} <span style="color:var(--g4);font-weight:400">(${pct}%)</span></span>
             </div>
@@ -9526,18 +10005,18 @@ function renderCycleCostLog() {
         <div style="flex:1">
           <div style="font-size:13px;font-weight:700">${esc(l.item)}</div>
           <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:3px">
-            <span style="font-size:10px;padding:2px 7px;border-radius:10px;${catStyle}">${l.category}</span>
-            ${cycle?`<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm)">${cycle.emoji} ${esc(cycle.crop)}</span>`:''}
-            <span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--bll);color:var(--bl)">ledger</span>
+            <span style="font-size:12px;padding:2px 7px;border-radius:10px;${catStyle}">${l.category}</span>
+            ${cycle?`<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm)">${cycle.emoji} ${esc(cycle.crop)}</span>`:''}
+            <span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--bll);color:var(--bl)">ledger</span>
           </div>
         </div>
         <div style="text-align:right;flex-shrink:0;margin-left:8px">
           <div style="font-size:14px;font-weight:700;color:var(--rd)">${fmtRs(l.amount)}</div>
-          <div style="font-size:10px;color:var(--g4)">${fmtDate(l.date)}</div>
+          <div style="font-size:12px;color:var(--g4)">${fmtDate(l.date)}</div>
         </div>
       </div>
-      ${l.fields?`<div style="font-size:11px;color:var(--g4)">${esc(l.fields)}${l.crop?' - '+esc(l.crop):''}</div>`:''}
-      ${l.note?`<div style="font-size:11px;color:var(--g4);font-style:italic">${esc(l.note)}</div>`:''}
+      ${l.fields?`<div style="font-size:12px;color:var(--g4)">${esc(l.fields)}${l.crop?' - '+esc(l.crop):''}</div>`:''}
+      ${l.note?`<div style="font-size:12px;color:var(--g4);font-style:italic">${esc(l.note)}</div>`:''}
       <div style="display:flex;gap:5px;margin-top:6px">
         <button class="edit-btn" onclick="editAct('${l.id}')">✏️ Edit Ledger</button>
         <button class="del-btn" onclick="deleteAct('${l.id}')">🗑</button>
@@ -9648,9 +10127,9 @@ function renderWxActionLog() {
     const postponed = logs.filter(l=>l.actionType.includes('postponed')||l.actionType.includes('skipped')).length;
     const applied = logs.filter(l=>l.actionType.includes('applied')||l.actionType.includes('triggered')).length;
     sumEl.innerHTML = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px">
-      <div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:18px;font-weight:700;color:var(--bl)">${thisMonth}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">This Month</div></div>
-      <div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:18px;font-weight:700;color:var(--gm)">${applied}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Applied</div></div>
-      <div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:18px;font-weight:700;color:var(--am)">${postponed}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:1px">Postponed</div></div>
+      <div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:18px;font-weight:700;color:var(--bl)">${thisMonth}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:1px">This Month</div></div>
+      <div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:18px;font-weight:700;color:var(--gm)">${applied}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:1px">Applied</div></div>
+      <div style="background:#fff;border-radius:10px;padding:9px 4px;text-align:center;border:1px solid var(--g2)"><div style="font-size:18px;font-weight:700;color:var(--am)">${postponed}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:1px">Postponed</div></div>
     </div>`;
   }
 
@@ -9677,17 +10156,17 @@ function renderWxActionLog() {
         <div style="flex:1">
           <div style="font-size:13px;font-weight:700">${esc(l.trigger)}</div>
           <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:3px">
-            <span style="font-size:10px;padding:2px 7px;border-radius:10px;${aStyle}">${esc(l.actionType)}</span>
-            ${l.crop?`<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm)">${esc(l.crop)}</span>`:''}
-            ${l.fields?`<span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--g1);color:var(--g4)">${esc(l.fields)}</span>`:''}
+            <span style="font-size:12px;padding:2px 7px;border-radius:10px;${aStyle}">${esc(l.actionType)}</span>
+            ${l.crop?`<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm)">${esc(l.crop)}</span>`:''}
+            ${l.fields?`<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--g1);color:var(--g4)">${esc(l.fields)}</span>`:''}
           </div>
         </div>
-        <div style="font-size:11px;color:var(--g4);flex-shrink:0;margin-left:8px">${fmtDate(l.date)}</div>
+        <div style="font-size:12px;color:var(--g4);flex-shrink:0;margin-left:8px">${fmtDate(l.date)}</div>
       </div>
-      ${l.conditions?`<div style="font-size:11px;background:#e3f2fd;color:#1565c0;border-radius:7px;padding:6px 9px;margin-bottom:5px;line-height:1.5">🌡️ ${esc(l.conditions)}</div>`:''}
+      ${l.conditions?`<div style="font-size:12px;background:#e3f2fd;color:#1565c0;border-radius:7px;padding:6px 9px;margin-bottom:5px;line-height:1.5">🌡️ ${esc(l.conditions)}</div>`:''}
       ${l.action?`<div style="font-size:12px;color:var(--g7);line-height:1.5"><b>Action:</b> ${esc(l.action)}</div>`:''}
-      ${l.outcome?`<div style="font-size:11px;color:var(--g4);font-style:italic;margin-top:2px">${esc(l.outcome)}</div>`:''}
-      ${l.cost?`<div style="font-size:11px;color:var(--rd);margin-top:2px">Cost: ${fmtRs(l.cost)}</div>`:''}
+      ${l.outcome?`<div style="font-size:12px;color:var(--g4);font-style:italic;margin-top:2px">${esc(l.outcome)}</div>`:''}
+      ${l.cost?`<div style="font-size:12px;color:var(--rd);margin-top:2px">Cost: ${fmtRs(l.cost)}</div>`:''}
       <div style="display:flex;gap:5px;margin-top:6px">
         <button class="edit-btn" onclick="editAct('${l.id}')">✏️ Edit Ledger</button>
         <button class="del-btn" onclick="deleteAct('${l.id}')">🗑</button>
@@ -9832,19 +10311,19 @@ function renderCropCalendar() {
     return `<div style="margin-bottom:14px">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
         <div style="font-size:13px;font-weight:700;color:${isCurrent?'var(--bl)':'var(--g7)'}">${month}</div>
-        ${isCurrent?'<span style="font-size:9px;font-weight:700;background:var(--bl);color:#fff;padding:2px 7px;border-radius:10px">NOW</span>':''}
+        ${isCurrent?'<span style="font-size:12px;font-weight:700;background:var(--bl);color:#fff;padding:2px 7px;border-radius:10px">NOW</span>':''}
       </div>
       ${events.map(e=>`
         <div style="border-radius:8px;padding:9px 11px;margin-bottom:5px;${typeColors[e.type]||typeColors.custom}">
           <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:6px">
             <div style="flex:1">
               <div style="font-size:12px;font-weight:700">${typeIcon[e.type]||'📌'} ${esc(e.title)}</div>
-              <div style="font-size:11px;color:var(--g4);margin-top:1px">${typeLabel[e.type]||'Note'} ${e.season?'· '+e.season:''}</div>
-              <div style="font-size:11px;color:var(--g7);margin-top:3px;line-height:1.5">${esc(e.note)}</div>
+              <div style="font-size:12px;color:var(--g4);margin-top:1px">${typeLabel[e.type]||'Note'} ${e.season?'· '+e.season:''}</div>
+              <div style="font-size:12px;color:var(--g7);margin-top:3px;line-height:1.5">${esc(e.note)}</div>
             </div>
             ${e.source==='user'?`<div style="display:flex;gap:4px;flex-shrink:0">
-              <button class="edit-btn" style="font-size:10px;padding:3px 7px" onclick="openCalEventModal('${e.id}')">Edit</button>
-              <button class="del-btn" style="font-size:10px;padding:3px 7px" onclick="deleteCalEvent('${e.id}')">Del</button>
+              <button class="edit-btn" style="font-size:12px;padding:3px 7px" onclick="openCalEventModal('${e.id}')">Edit</button>
+              <button class="del-btn" style="font-size:12px;padding:3px 7px" onclick="deleteCalEvent('${e.id}')">Del</button>
             </div>`:''}
           </div>
         </div>`).join('')}

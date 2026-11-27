@@ -16,7 +16,7 @@ function makeEnv({ mirrorJson } = {}) {
     toast: m => toasts.push(m), updateStorageStatusUI() {}, renderBackupSettings() {}, FARM_SETTINGS:{get:()=> 'PKR'}, _cycleMatchCache: new Map() });
   ctx.window.indexedDB = ctx.indexedDB;
   const code = [
-    stmt(/const AFM_STORAGE_KEY = /), stmt(/const AFM_DB_NAME = /), stmt(/const AFM_DB_VERSION = /), stmt(/const AFM_STATE_STORE = /), stmt(/const AFM_STATE_ID = /),
+    stmt(/const AFM_STORAGE_KEY = /), stmt(/const AFM_DB_NAME = /), stmt(/const AFM_DB_VERSION = /), stmt(/const AFM_STATE_STORE = /), stmt(/const AFM_ATTACHMENT_STORE = /), stmt(/const AFM_STATE_ID = /),
     stmt(/const AFM_ARRAY_KEYS = \[/), 'let _uidSeq = 0;', stmt(/let _afmDbPromise = null;/), stmt(/let _afmStorageReady = false;/), stmt(/let _afmStorageProblem = '';/),
     stmt(/const AFM_MIRROR_MAX_CHARS = /), 'let _afmSavePending = false; let _afmSaveTimer = null;',
     ...['afmDefaultSeason','defaultState','normalizeStateShape','uid','afmRefKey','afmCloneState','afmMigrateFieldSoilProfiles','afmRepairDuplicateIds','afmAddMigrationWarning','afmRepairReferencesToDuplicateIds',
@@ -24,6 +24,7 @@ function makeEnv({ mirrorJson } = {}) {
       'afmRepairLinkedCycleIds','afmRepairInventedFieldDefaults','afmIsMoneyActivity','afmClampPct','afmHasAmbiguousPartnerAssignmentForActivity','afmPartnerShareRows','afmNormalizePartnerShares',
       'afmFieldIdsFor','afmCropIdFor','afmSettlementPartnerId','afmAllocatedToActivity','afmSettlementItemsForPartner','afmPlanSettlementAllocations','afmMigrateSettlementAllocations',
       'afmPrepareFarmState','afmApplyIdentityMigration','afmSavePreIdentityMigrationCopy','afmSavePreCanonicalRepairCopy','readLegacyState','openAfmDb','afmDbGet','afmDbSet',
+      'afmAttachmentKey','afmAttachmentDbGet','afmSeparateInlineAttachments','afmPruneStoredAttachments',
       '_afmStamp','initStateStorage','_afmWriteNow','saveIndexedDbBackedState','_afmFlushPendingSave','loadState'].map(n => extractFunction(src, n)),
     'save = saveIndexedDbBackedState;',
     'let S = loadState();',
@@ -99,4 +100,20 @@ test('oversized state: the mirror is removed instead of being left stale', async
   await ctx._afmWriteNow();
   assert.equal(store.has('afm2'), false);
   assert.equal((await ctx.afmDbGet('farm')).fields.length, 1);                // DB still has everything
+});
+
+test('legacy receipt photos migrate to the attachment store without remaining in farm state or mirror', async () => {
+  const proof = 'data:image/jpeg;base64,ZmFrZVJlY2VpcHQ=';
+  const legacy = state(1, '2026-11-20T10:00:00.000Z');
+  legacy.activities[0].attachments = [{ id: 'proof-1', name: 'receipt.jpg', dataUrl: proof }];
+  const { ctx, store } = makeEnv({ mirrorJson: JSON.stringify(legacy) });
+  await ctx.initStateStorage();
+  const farm = await ctx.afmDbGet('farm');
+  const ref = farm.activities[0].attachments[0];
+  assert.ok(ref.storeKey);
+  assert.equal(ref.dataUrl, undefined);
+  assert.equal((await ctx.afmAttachmentDbGet(ref.storeKey)).dataUrl, proof);
+  assert.equal(store.get('afm2').includes('ZmFrZVJlY2VpcHQ='), false);
+  await ctx._afmWriteNow();
+  assert.equal((await ctx.afmAttachmentDbGet(ref.storeKey)).dataUrl, proof);
 });

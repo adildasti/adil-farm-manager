@@ -406,7 +406,7 @@
     }).join(' · ');
     const hazardLabel = (window.hazard_rules || []).map(rule => rule.label).join('; ');
     let rows = '';
-    if (result?.candidates?.length) rows = `<div style="overflow-x:auto"><table class="hf-table" style="width:100%;font-size:11px;margin-top:8px"><thead><tr><th>Sowing date tested</th><th>Local trial window</th><th>Historical hazard frequency</th><th>Near-future CMIP6 shift</th><th>Next sowing date forecast</th></tr></thead><tbody>${result.candidates.map(candidate => {
+    if (result?.candidates?.length) rows = `<div style="overflow-x:auto"><table class="hf-table" style="width:100%;font-size:12px;margin-top:8px"><thead><tr><th>Sowing date tested</th><th>Local trial window</th><th>Historical hazard frequency</th><th>Near-future CMIP6 shift</th><th>Next sowing date forecast</th></tr></thead><tbody>${result.candidates.map(candidate => {
       const forecast = forecastSowingDay(candidate.monthDay), heat = candidate.hazards?.[0], hist = heat?.historical;
       const histText = hist ? `${hist.eventSeasons}/${hist.seasons} seasons (${Math.round(hist.frequency * 100)}%)` : 'Insufficient matching archive years';
       const projection = heat?.projection;

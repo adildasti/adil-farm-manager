@@ -124,6 +124,7 @@ const FARM_SETTINGS = (() => {
     }
     document.querySelectorAll('[data-appearance-theme]').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.appearanceTheme === _appearance.theme)));
     document.querySelectorAll('[data-appearance-accent]').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.appearanceAccent === _appearance.accent)));
+    if(window.AFM_THEME_ADAPTER) window.AFM_THEME_ADAPTER.refresh();
   }
 
   function setThemePreference(theme) {
@@ -387,7 +388,7 @@ const FARM_SETTINGS = (() => {
           <input class="fi" id="st-farmname" value="${esc(s.farmName)}" placeholder="e.g. Khan Farms, Green Valley">
         </div>
         <div class="fg">
-          <label class="fl">Location Label <span style="font-size:10px;color:var(--g4)">(shown in header)</span></label>
+          <label class="fl">Location Label <span style="font-size:12px;color:var(--g4)">(shown in header)</span></label>
           <input class="fi" id="st-subtitle" value="${esc(s.farmSubtitle || s.locationName)}" placeholder="e.g. Town, region">
         </div>
         <div class="fg">
@@ -395,18 +396,18 @@ const FARM_SETTINGS = (() => {
           <input class="fi" id="st-ownername" value="${esc(s.ownerName)}" placeholder="Your name">
         </div>
         <div class="fg">
-          <label class="fl">Season Label <span style="font-size:10px;color:var(--g4)">(leave blank = automatic)</span></label>
+          <label class="fl">Season Label <span style="font-size:12px;color:var(--g4)">(leave blank = automatic)</span></label>
           <input class="fi" id="st-season" value="${esc(s.season || '')}" placeholder="Automatic: ${esc(typeof afmDefaultSeason === 'function' ? afmDefaultSeason() : 'Kharif / Rabi')}">
         </div>
         <div class="fg">
           <label class="fl">Currency</label>
           <select class="fsel" id="st-currency">${CURRENCIES.map(c=>`<option value="${c}" ${s.currency===c?'selected':''}>${c}</option>`).join('')}${CURRENCIES.includes(s.currency)?'':`<option value="${esc(s.currency)}" selected>${esc(s.currency)}</option>`}</select>
-          <div style="font-size:10px;color:var(--g4);margin-top:4px">This changes the label shown with amounts. Existing numbers are not converted.</div>
+          <div style="font-size:12px;color:var(--g4);margin-top:4px">This changes the label shown with amounts. Existing numbers are not converted.</div>
         </div>
         <div class="fg">
           <label class="fl">Agronomy Region</label>
           <select class="fsel" id="st-agronomy-region" onchange="FARM_SETTINGS.onKnowledgeRegionChange()">${regionChoices().map(r=>`<option value="${esc(r.id)}" ${s.knowledgeRegionId===r.id?'selected':''}>${esc(r.name)} · ${esc(String(r.status||'reference_only').replace(/_/g,' '))}</option>`).join('')}</select>
-          <div id="st-region-evidence-note" style="font-size:10px;color:var(--g4);margin-top:4px">Guidance is filtered to this region; evidence status and transfer limits remain visible on each advisory.</div>
+          <div id="st-region-evidence-note" style="font-size:12px;color:var(--g4);margin-top:4px">Guidance is filtered to this region; evidence status and transfer limits remain visible on each advisory.</div>
         </div>
         <div class="fg">
           <label class="fl">Market Country</label>
@@ -449,12 +450,12 @@ const FARM_SETTINGS = (() => {
           <div class="fg"><label class="fl">Latitude</label><input class="fi" id="st-lat" type="number" step="0.0001" value="${s.latitude??''}" placeholder="e.g. 30.1234"></div>
           <div class="fg"><label class="fl">Longitude</label><input class="fi" id="st-lon" type="number" step="0.0001" value="${s.longitude??''}" placeholder="e.g. 71.1234"></div>
         </div>
-        <div class="fg"><label class="fl">Location Name <span style="font-size:10px;color:var(--g4)">(for weather display)</span></label><input class="fi" id="st-locname" value="${esc(s.locationName)}" placeholder="e.g. Town, region"></div>
+        <div class="fg"><label class="fl">Location Name <span style="font-size:12px;color:var(--g4)">(for weather display)</span></label><input class="fi" id="st-locname" value="${esc(s.locationName)}" placeholder="e.g. Town, region"></div>
 
         <div class="fg" style="margin-top:6px">
           <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px">
             <input type="checkbox" id="st-saline" ${s.salineWaterMode?'checked':''} style="width:16px;height:16px;accent-color:var(--bl)">
-            <span><strong>Flag irrigation-water quality for review</strong><br><span style="font-size:11px;color:var(--g4)">Shows a reminder to review current water tests and local guidance on rice cycles; it does not calculate a blending rate</span></span>
+            <span><strong>Flag irrigation-water quality for review</strong><br><span style="font-size:12px;color:var(--g4)">Shows a reminder to review current water tests and local guidance on rice cycles; it does not calculate a blending rate</span></span>
           </label>
         </div>
 
@@ -551,7 +552,7 @@ const FARM_SETTINGS = (() => {
         <div style="font-size:20px">📍</div>
         <div>
           <div style="font-size:13px;font-weight:600">${esc(r.displayName)}</div>
-          <div style="font-size:11px;color:var(--g4)">${r.lat.toFixed(4)}°N, ${r.lon.toFixed(4)}°E</div>
+          <div style="font-size:12px;color:var(--g4)">${r.lat.toFixed(4)}°N, ${r.lon.toFixed(4)}°E</div>
         </div>
       </div>`).join('');
   }

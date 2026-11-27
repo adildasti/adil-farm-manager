@@ -307,7 +307,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   process.exit(res.some(r => r.startsWith('FAIL')) || errors.length ? 1 : 0);
   };
   const waitForAdvisor = () => {
-    if (ev("typeof FARM_ADVISOR === 'object' && typeof CROP_SEASON_DATA === 'object'")) { runAdvisorChecks().catch(error => { console.error(error); process.exit(1); }); return; }
+    if (ev("typeof FARM_ADVISOR === 'object' && typeof CROP_SEASON_DATA === 'object' && typeof _afmStorageReady !== 'undefined' && _afmStorageReady === true")) { runAdvisorChecks().catch(error => { console.error(error); process.exit(1); }); return; }
     if (Date.now() - startedAt >= 15000) {
       console.log('startup/runtime errors:', errors);
       throw new Error('Farm advisor did not finish loading before the e2e harness started.');

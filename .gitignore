@@ -10,3 +10,18 @@ www/
 /adil-farm-manager-main/
 # Retain the earlier standalone v0.4 copy locally; the integrated v0.5 source is under /knowledge.
 /crop-intelligence-database/
+
+# Generated web and Android build output
+node_modules/
+www/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+android/local.properties
+android/app/release.keystore
+*.apk
+*.aab
+*.jks
+*.keystore
+npm-debug.log*

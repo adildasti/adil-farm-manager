@@ -150,11 +150,12 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
 
     // --- data safety: saves are debounced, so wait for the write, then read both stores
     await new Promise(r => setTimeout(r, 500));
+    await ev(`_afmFlushPendingSave()`);
     const saved = JSON.parse(w.localStorage.getItem('afm2') || '{}');
     check('livestock is part of the localStorage mirror of the farm record', !!saved.livestock && saved.livestock.groups.length === 2 && saved.livestock.events.length > 5, JSON.stringify(Object.keys(saved)).slice(0, 120));
     const dbState = await ev(`afmDbGet('farm')`);
     const rec = dbState && (dbState.livestock ? dbState : dbState.state || dbState.value || dbState);
-    check('livestock is part of the IndexedDB farm record', !!(rec && rec.livestock && rec.livestock.groups.length === 2 && rec.livestock.animals.length === 2), dbState ? JSON.stringify(Object.keys(dbState)).slice(0, 120) : 'no record');
+    check('livestock is part of the IndexedDB farm record', !!(rec && rec.livestock && rec.livestock.groups.length === 2 && rec.livestock.animals.length === 2), JSON.stringify({keys:dbState?Object.keys(dbState).slice(0,12):[],ready:ev(`_afmStorageReady`),problem:ev(`_afmStorageProblem`),memoryGroups:ev(`S.livestock.groups.length`),savedGroups:rec?.livestock?.groups?.length}));
     check('normalizeStateShape repairs a missing or broken livestock key', ev(`(function(){const a=normalizeStateShape({livestock:null}).livestock;const b=normalizeStateShape({livestock:{groups:'x'}}).livestock;return Array.isArray(a.groups)&&Array.isArray(b.groups)&&Array.isArray(b.events)})()`));
     check('crop ledger is untouched by livestock activity', ev(`S.activities.length`) === 0);
     check('user text is escaped in the UI', (() => { ev(`LIVESTOCK_UI.openGroupEdit('${did}')`); setv('ls-ge-name', 'Milkers <img src=x onerror=1>'); ev(`LIVESTOCK_UI.saveGroupEdit('${did}')`); ev(`LIVESTOCK_UI.back()`); return !d.querySelector('#ls-root img') && /<img/.test(text()); })());
@@ -164,7 +165,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     process.exit(res.some(r => r.startsWith('FAIL')) || errors.length ? 1 : 0);
   };
   const wait = () => {
-    if (ev(`typeof LIVESTOCK_UI === 'object' && typeof S === 'object' && S && typeof showPage === 'function' && typeof FARM_ADVISOR === 'object' && typeof MARKET_INTEL === 'object'`)) { try { run().catch(e => { console.log(res.join('\n')); console.error('E2E crashed:', e.message); process.exit(1); }); } catch (e) { console.log(res.join('\n')); console.error('E2E crashed:', e.message); process.exit(1); } return; }
+    if (ev(`typeof LIVESTOCK_UI === 'object' && typeof S === 'object' && S && typeof showPage === 'function' && typeof FARM_ADVISOR === 'object' && typeof MARKET_INTEL === 'object' && typeof _afmStorageReady !== 'undefined' && _afmStorageReady === true`)) { try { run().catch(e => { console.log(res.join('\n')); console.error('E2E crashed:', e.message); process.exit(1); }); } catch (e) { console.log(res.join('\n')); console.error('E2E crashed:', e.message); process.exit(1); } return; }
     if (Date.now() - startedAt >= 15000) { console.log('startup errors:', errors); throw new Error('App did not finish loading'); }
     setTimeout(wait, 100);
   };

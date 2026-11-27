@@ -375,7 +375,7 @@ renderSacRegister = function() {
     return `<div class="hr-card hr-card-sac">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
         <div style="min-width:0"><div class="hr-code">${esc(l.seq || sacCode(l.seqPrefixA, l.seqPrefixB, l.seqNo))}</div>
-          <div style="font-size:11px;color:var(--g4);margin-top:2px">${fmtDate(l.date)} - ${esc(l.crop || '')} - ${esc((l.fields || []).join(', '))}</div></div>
+          <div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(l.date)} - ${esc(l.crop || '')} - ${esc((l.fields || []).join(', '))}</div></div>
         <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end">${hfLogBadge(l)}</div>
       </div>
       <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px">
@@ -383,7 +383,7 @@ renderSacRegister = function() {
         ${cycle ? `<span class="hr-badge">${esc(cycle.crop)} cycle</span>` : ''}
         ${l.destination ? `<span class="hr-badge">to ${esc(l.destination)}</span>` : ''}
       </div>
-      ${l.note ? `<div style="font-size:11px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
+      ${l.note ? `<div style="font-size:12px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
       <div style="display:flex;gap:6px;margin-top:9px">
         <button class="edit-btn" onclick="openSacHarvestModal('${l.id}')">Edit</button>
         ${canWithdraw ? `<button class="edit-btn" onclick="hrWithdraw('sac','${l.id}')">Withdraw</button>` : ''}
@@ -434,18 +434,18 @@ renderCottonRegister = function() {
   const paymentRows = payments.slice(0, 12).map(p => `
     <div class="hr-card hr-card-pay">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-        <div><div style="font-size:14px;font-weight:800;color:#856404">${esc(p.picker)} paid ${fmtRs(p.amount || 0)}</div><div style="font-size:11px;color:var(--g4);margin-top:2px">${fmtDate(p.date)} - ${fmtDate(p.fromDate)} to ${fmtDate(p.toDate)}</div></div>
+        <div><div style="font-size:14px;font-weight:800;color:#856404">${esc(p.picker)} paid ${fmtRs(p.amount || 0)}</div><div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(p.date)} - ${fmtDate(p.fromDate)} to ${fmtDate(p.toDate)}</div></div>
         <span class="hr-badge hr-badge-paid">Paid</span>
       </div>
       <div style="font-size:12px;color:var(--g7);margin-top:6px">${round1(p.totalKg)} kg${p.rateKg ? ' @ ' + esc(afmCurrencyLabel()) + ' ' + p.rateKg + '/kg' : ' mixed rates'} - ${(p.records || []).length} entries</div>
-      ${p.note ? `<div style="font-size:11px;color:var(--g4);margin-top:4px">${esc(p.note)}</div>` : ''}
+      ${p.note ? `<div style="font-size:12px;color:var(--g4);margin-top:4px">${esc(p.note)}</div>` : ''}
       <div style="display:flex;gap:6px;margin-top:8px"><button class="del-btn" onclick="deleteCottonPickerPayment('${p.id}')">Delete Payment</button></div>
     </div>`).join('');
 
   const logRows = logs.map(l => `
     <div class="hr-card hr-card-cotton">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-        <div><div style="font-size:14px;font-weight:800;color:var(--g7)">${esc(l.picker || 'Picker')} - ${round1(l.weightKg)} kg</div><div style="font-size:11px;color:var(--g4);margin-top:2px">${fmtDate(l.date)} - ${esc((l.fields || []).join(', '))}</div></div>
+        <div><div style="font-size:14px;font-weight:800;color:var(--g7)">${esc(l.picker || 'Picker')} - ${round1(l.weightKg)} kg</div><div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(l.date)} - ${esc((l.fields || []).join(', '))}</div></div>
         <span class="hr-badge ${l.paid ? 'hr-badge-paid' : 'hr-badge-unpaid'}">${l.paid ? 'Paid' : 'Unpaid'}</span>
       </div>
       <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px">
@@ -453,14 +453,14 @@ renderCottonRegister = function() {
         <span class="hr-badge hr-badge-cost">${esc(afmCurrencyLabel())} ${Number(l.rateKg || 0)}/kg</span>
         ${hfLogBadge(l)}
       </div>
-      ${l.note ? `<div style="font-size:11px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
+      ${l.note ? `<div style="font-size:12px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
       <div style="display:flex;gap:6px;margin-top:9px">
         <button class="edit-btn" onclick="openCottonPickingModal('${l.id}')">Edit</button>
         <button class="del-btn" onclick="deleteCottonPicking('${l.id}')">Del</button>
       </div>
     </div>`).join('');
 
-  listEl.innerHTML = `${pickerRows ? `<div style="margin-bottom:10px">${pickerRows}</div>` : ''}${paymentRows ? `<div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;margin:4px 0 7px">Recent Payments</div>${paymentRows}` : ''}<div style="font-size:11px;font-weight:800;color:var(--g4);text-transform:uppercase;margin:8px 0 7px">Picking Entries</div>${logRows}`;
+  listEl.innerHTML = `${pickerRows ? `<div style="margin-bottom:10px">${pickerRows}</div>` : ''}${paymentRows ? `<div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;margin:4px 0 7px">Recent Payments</div>${paymentRows}` : ''}<div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;margin:8px 0 7px">Picking Entries</div>${logRows}`;
 };
 
 // ================================================================
@@ -844,7 +844,7 @@ renderHarvestLedger = function() {
     Object.keys(_hlRowsByDate).sort((a, b) => b.localeCompare(a)).forEach(date => {
       const grp = _hlRowsByDate[date];
       const dayKg = grp.reduce((n, a) => n + hfKgOf(a), 0);
-      html += `<div class="day-label" style="display:flex;justify-content:space-between;align-items:center"><span>${fmtDate(date)} - ${Math.round(dayKg).toLocaleString()} kg</span><button class="hf-edit" style="font-size:11px;font-weight:800;color:var(--gm)" onclick="hlSelectDay('${date}')">Select day</button></div>`;
+      html += `<div class="day-label" style="display:flex;justify-content:space-between;align-items:center"><span>${fmtDate(date)} - ${Math.round(dayKg).toLocaleString()} kg</span><button class="hf-edit" style="font-size:12px;font-weight:800;color:var(--gm)" onclick="hlSelectDay('${date}')">Select day</button></div>`;
       grp.forEach(a => {
         const st = hfStatus(a), locked = hfLocked(a), on = hlSel.has(a.id);
         const log = a.source === 'harvestSac' ? sacMap.get(a.sourceId) : a.source === 'cottonPicking' ? cotMap.get(a.sourceId) : null;
@@ -1139,7 +1139,7 @@ function hlotRows() {
   _hlot.parties.forEach((p, i) => { const k = document.getElementById('hlot-k-' + i), d = document.getElementById('hlot-d-' + i); if(k) _hlot.vals[p.id] = {kg: k.value, del: d ? d.value : ''}; });
   const taker = _v('hlot-taker') || 'owner';
   document.getElementById('hlot-rows').innerHTML = `<div class="hf-split">
-    <div class="hf-split-row" style="font-size:11px;color:var(--g4)"><span>Gets a fixed weight</span><span>Fixed kg</span><span>Already handed (kg)</span></div>
+    <div class="hf-split-row" style="font-size:12px;color:var(--g4)"><span>Gets a fixed weight</span><span>Fixed kg</span><span>Already handed (kg)</span></div>
     ${_hlot.parties.map((p, i) => {
       if(p.id === taker) return '';
       const v = _hlot.vals[p.id] || {};
@@ -1256,9 +1256,9 @@ renderSettlementGrain = function() {
   html += '<div class="hf-sect">Grain taken</div>';
   html += items.map(it => {
     const rows = Object.keys(it.parties).map(id => { const p = it.parties[id]; return `<tr><td>${esc(hfPartyName(id))}</td><td>${round1(p.heldKg)}</td><td>${round1(p.entKg)}</td><td style="color:${p.excessKg > 0.05 ? 'var(--bl)' : p.excessKg < -0.05 ? 'var(--rd)' : 'inherit'}">${p.excessKg > 0 ? '+' : ''}${round1(p.excessKg)}</td></tr>`; }).join('');
-    const note = it.covered ? '<div style="font-size:11px;color:#856404;margin-top:4px">A Partner Split already covers this crop, so it is not counted a second time.</div>'
-      : (!it.rate ? '<div style="font-size:11px;color:#856404;margin-top:4px">Enter a rate per maund to count this in the balance.</div>' : '');
-    const rateInput = it.kind === 'pool' ? `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:11px;color:var(--g4)">Rate Rs/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${it.rate || ''}" placeholder="0" onchange="setGrainRate('${encodeURIComponent(it.key)}', this.value)"></div>` : `<div style="font-size:11px;color:var(--g4);margin-top:4px">Lot rate ${it.rate ? fmtRs(it.rate) + '/mnd' : 'not set'}. Change it from the Harvest Ledger.</div>`;
+    const note = it.covered ? '<div style="font-size:12px;color:#856404;margin-top:4px">A Partner Split already covers this crop, so it is not counted a second time.</div>'
+      : (!it.rate ? '<div style="font-size:12px;color:#856404;margin-top:4px">Enter a rate per maund to count this in the balance.</div>' : '');
+    const rateInput = it.kind === 'pool' ? `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:12px;color:var(--g4)">Rate Rs/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${it.rate || ''}" placeholder="0" onchange="setGrainRate('${encodeURIComponent(it.key)}', this.value)"></div>` : `<div style="font-size:12px;color:var(--g4);margin-top:4px">Lot rate ${it.rate ? fmtRs(it.rate) + '/mnd' : 'not set'}. Change it from the Harvest Ledger.</div>`;
     return `<div class="hf-card ${it.kind === 'lot' ? 'lot' : ''}"><h4>${it.kind === 'lot' ? '' : '🌾 '}${esc(it.label)}</h4>
       <table class="hf-tbl"><tr><th>Party</th><th>Holds kg</th><th>Entitled kg</th><th>Extra kg</th></tr>${rows}</table>${rateInput}${note}</div>`;
   }).join('') || '<div style="font-size:12px;color:var(--g4)">No grain handed to You or a partner yet.</div>';

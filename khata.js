@@ -477,7 +477,7 @@ function renderKhataParty(keepFocus) {
         <button class="kh-cbtn" onclick="khPartyMenu('${p.id}')">⋯ More</button>
       </div>
     </div>
-    ${pr ? `<div class="kh-int" style="background:${pr.state === 'broken' ? 'var(--rl)' : 'var(--al)'}"><div><b>${pr.state === 'broken' ? 'Promise missed' : 'Promised'}: ${fmtDate(pr.date)}${pr.amount ? ' - ' + fmtRs(pr.amount) : ''}</b><div style="font-size:11px;color:var(--g7)">${pr.state === 'broken' ? (pr.got > 0 ? 'Received ' + fmtRs(pr.got) + ' since then' : 'Nothing received since') : pr.state === 'today' ? 'Due today' : 'Pending'}${p.promise && p.promise.note ? ' - ' + esc(p.promise.note) : ''}</div></div><button class="btn-p" style="width:auto;padding:8px 14px;font-size:13px;margin:0" onclick="khOpenPromise('${p.id}')">${pr.state === 'broken' ? 'Re-promise' : 'Edit'}</button></div>` : ''}
+    ${pr ? `<div class="kh-int" style="background:${pr.state === 'broken' ? 'var(--rl)' : 'var(--al)'}"><div><b>${pr.state === 'broken' ? 'Promise missed' : 'Promised'}: ${fmtDate(pr.date)}${pr.amount ? ' - ' + fmtRs(pr.amount) : ''}</b><div style="font-size:12px;color:var(--g7)">${pr.state === 'broken' ? (pr.got > 0 ? 'Received ' + fmtRs(pr.got) + ' since then' : 'Nothing received since') : pr.state === 'today' ? 'Due today' : 'Pending'}${p.promise && p.promise.note ? ' - ' + esc(p.promise.note) : ''}</div></div><button class="btn-p" style="width:auto;padding:8px 14px;font-size:13px;margin:0" onclick="khOpenPromise('${p.id}')">${pr.state === 'broken' ? 'Re-promise' : 'Edit'}</button></div>` : ''}
     ${recv && (due.overdueAmt > 0 || (pr && pr.state === 'broken')) && waPhone ? `<button class="btn-s" style="margin:0 0 8px" onclick="khWhatsAppMenu('${p.id}','${due.oldestOverdueDays > 30 || (pr && pr.state === 'broken') ? 'firm' : 'reminder'}')">💬 Collect now - send reminder</button>` : ''}
     ${t && t.kind === 'loan' ? `<div class="kh-terms">
       <div style="font-weight:700;font-size:12px;margin-bottom:4px">${recv ? '🤲 Lending terms' : '🏦 Loan terms'}${t.category && t.category !== 'Farm' ? ' - ' + esc(t.category) : ''}${t.status === 'written-off' ? ' - written off' : ''}</div>
@@ -492,7 +492,7 @@ function renderKhataParty(keepFocus) {
         ${t.farm && (t.farm.fields || []).length && !recv ? `<span>Cost goes to</span><b>${esc(t.farm.fields.join(', '))}${t.farm.crop ? ' (' + esc(t.farm.crop) + ')' : ''}</b>` : ''}
         ${intr ? `<span>Principal left</span><b>${fmtRs(intr.principal)}</b><span>Interest unpaid</span><b>${fmtRs(intr.intOut)}</b>` : ''}
       </div></div>` : ''}
-    ${intr && intr.amount > 0 ? `<div class="kh-int"><div><b>Interest accrued ${fmtRs(intr.amount)}</b><div style="font-size:11px;color:var(--g7)">${fmtDate(intr.from)} to today (${intr.days} days)</div></div><button class="btn-p" style="width:auto;padding:8px 14px;font-size:13px;margin:0" onclick="khAddInterest('${p.id}')">Add to ledger</button></div>` : ''}
+    ${intr && intr.amount > 0 ? `<div class="kh-int"><div><b>Interest accrued ${fmtRs(intr.amount)}</b><div style="font-size:12px;color:var(--g7)">${fmtDate(intr.from)} to today (${intr.days} days)</div></div><button class="btn-p" style="width:auto;padding:8px 14px;font-size:13px;margin:0" onclick="khAddInterest('${p.id}')">Add to ledger</button></div>` : ''}
     <div class="kh-actions">
       <button class="kh-act kh-gave" onclick="khOpenEntry('${p.id}', 1)">You gave<small>they owe you more</small></button>
       <button class="kh-act kh-got" onclick="khOpenEntry('${p.id}', -1)">You got<small>you owe them more</small></button>
@@ -558,7 +558,7 @@ function khOpenParty(id) {
       </div>
       <div class="fg" style="margin-bottom:0"><label class="fl">As of date</label><input class="fi" id="khp-opendate" type="date" value="${esc(p?.openingDate || todayStr())}"></div>
     </div>
-    <label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;margin-bottom:8px;cursor:pointer"><input type="checkbox" id="khp-loan" ${t.kind === 'loan' ? 'checked' : ''} onchange="document.getElementById('khp-loanbox').style.display=this.checked?'block':'none'" style="width:18px;height:18px;accent-color:var(--gm)"> Track interest, due dates and instalments <span style="font-weight:400;font-size:11px;color:var(--g4)">(money you borrowed or lent)</span></label>
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;margin-bottom:8px;cursor:pointer"><input type="checkbox" id="khp-loan" ${t.kind === 'loan' ? 'checked' : ''} onchange="document.getElementById('khp-loanbox').style.display=this.checked?'block':'none'" style="width:18px;height:18px;accent-color:var(--gm)"> Track interest, due dates and instalments <span style="font-weight:400;font-size:12px;color:var(--g4)">(money you borrowed or lent)</span></label>
     <div id="khp-loanbox" style="display:${t.kind === 'loan' ? 'block' : 'none'};background:var(--al);border-radius:10px;padding:10px 12px;margin-bottom:10px">
       <div class="frow">
         <div class="fg"><label class="fl">Money is used for</label><select class="fsel" id="khp-cat">${['Farm','Business','Personal'].map(c => `<option ${(t.category || 'Farm') === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
@@ -590,7 +590,7 @@ function khOpenParty(id) {
           <div class="fg"><label class="fl">Crop</label><select class="fsel" id="khp-fcrop"><option value="">-</option>${(S.crops || []).map(c => `<option ${(t.farm && t.farm.crop) === c.name ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
           <div class="fg"><label class="fl">Crop cycle</label><select class="fsel" id="khp-fcycle"><option value="">Auto match</option>${(S.cycles || []).map(c => `<option value="${c.id}" ${(t.farm && t.farm.cycleAuto === false && t.farm.cycleId === c.id) ? 'selected' : ''}>${esc(c.emoji || '')} ${esc(c.crop)} - ${esc((c.fields || []).join('+'))}</option>`).join('')}</select></div>
         </div>
-        <div style="font-size:11px;color:var(--g4);line-height:1.5">Interest you owe on this account is booked as a farm cost, so crop profit and settlement show your real financing cost. Choose "Personal" above to keep it out of the farm books.</div>
+        <div style="font-size:12px;color:var(--g4);line-height:1.5">Interest you owe on this account is booked as a farm cost, so crop profit and settlement show your real financing cost. Choose "Personal" above to keep it out of the farm books.</div>
       </div>
     </div>
     <button class="btn-p" onclick="khSaveParty()">💾 ${id ? 'Update' : 'Save'}</button>
@@ -665,7 +665,7 @@ function khPartyMenu(id) {
   const p = khParty(id); if(!p) return;
   const bal = khBalance(id);
   document.getElementById('generic-modal-title').textContent = p.name;
-  const item = (icon, label, sub, fn) => `<div class="kh-menu" onclick="${fn}"><span style="font-size:20px">${icon}</span><div><div style="font-weight:700;font-size:14px">${label}</div><div style="font-size:11px;color:var(--g4)">${sub}</div></div></div>`;
+  const item = (icon, label, sub, fn) => `<div class="kh-menu" onclick="${fn}"><span style="font-size:20px">${icon}</span><div><div style="font-weight:700;font-size:14px">${label}</div><div style="font-size:12px;color:var(--g4)">${sub}</div></div></div>`;
   document.getElementById('generic-modal-body').innerHTML =
     item('📤', 'Export statement', 'PDF, Excel or CSV of this party', `khOpenExport('${id}')`) +
     item('💬', 'Share on WhatsApp', 'Send statement or payment reminder', `khWhatsAppMenu('${id}')`) +
@@ -707,7 +707,7 @@ function khOpenEntry(partyId, sign, entryId) {
       <button id="kh-sg-got" class="kh-sg" onclick="khSetSign(-1)">You got</button>
     </div>
     <div class="kh-modes" id="kh-modes"></div>
-    <div id="kh-hint" style="font-size:11px;color:var(--g4);margin:4px 0 10px;line-height:1.5"></div>
+    <div id="kh-hint" style="font-size:12px;color:var(--g4);margin:4px 0 10px;line-height:1.5"></div>
     <div id="kh-goods-box" style="display:none;background:var(--g1);border-radius:10px;padding:10px 12px;margin-bottom:10px">
       <div class="fg"><label class="fl">Item / service</label><input class="fi" id="kh-item" value="${esc(e?.item || '')}" placeholder="e.g. DAP fertilizer, diesel, labour"></div>
       <div class="kh-three">
@@ -742,7 +742,7 @@ function khOpenEntry(partyId, sign, entryId) {
           <div class="fg"><label class="fl">Crop</label><select class="fsel" id="kh-farm-crop"><option value="">-</option>${(S.crops || []).map(c => `<option ${f.crop === c.name ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
           <div class="fg"><label class="fl">Crop cycle</label><select class="fsel" id="kh-farm-cycle"><option value="">Auto match</option>${(S.cycles || []).map(c => `<option value="${c.id}" ${(!f.cycleAuto && f.cycleId === c.id) ? 'selected' : ''}>${esc(c.emoji || '')} ${esc(c.crop)} - ${esc((c.fields || []).join('+'))}</option>`).join('')}</select></div>
         </div>
-        <div style="font-size:11px;color:var(--g4);line-height:1.5">Costs or sales count in crop profit on this entry's date. Paying the party later only settles the balance, so nothing is counted twice.</div>
+        <div style="font-size:12px;color:var(--g4);line-height:1.5">Costs or sales count in crop profit on this entry's date. Paying the party later only settles the balance, so nothing is counted twice.</div>
       </div>
     </div>
     <button class="btn-p" id="kh-save" onclick="khSaveEntry(false)">💾 Save</button>
@@ -978,7 +978,7 @@ function khOpenExport(pid) {
         <option value="all">All time</option><option value="month">This month</option><option value="30">Last 30 days</option><option value="year">This year</option><option value="custom">Custom dates</option>
       </select></div>
     <div id="khx-custom" style="display:none;gap:8px;margin-bottom:10px"><input class="fi" type="date" id="khx-from"><input class="fi" type="date" id="khx-to"></div>
-    <div style="font-size:11px;color:var(--g4);margin-bottom:10px;line-height:1.5">The file is saved to Documents and the share sheet opens so you can send it on WhatsApp or Drive. Urdu names show correctly in Excel/CSV; PDF supports English letters only.</div>
+    <div style="font-size:12px;color:var(--g4);margin-bottom:10px;line-height:1.5">The file is saved to Documents and the share sheet opens so you can send it on WhatsApp or Drive. Urdu names show correctly in Excel/CSV; PDF supports English letters only.</div>
     <button class="btn-p" onclick="khDoExport('pdf')">📄 PDF</button>
     <button class="btn-s" onclick="khDoExport('xlsx')">📊 Excel (.xlsx)</button>
     <button class="btn-s" onclick="khDoExport('csv')">🧾 CSV</button>
@@ -1202,8 +1202,8 @@ function renderKhataDashCard() {
       <div class="kh-sum-card" style="background:var(--gp)"><div class="kh-sum-l">You'll get</div><div class="kh-sum-v" style="color:var(--gm)">${fmtRs(t.get)}</div></div>
       <div class="kh-sum-card" style="background:var(--rl)"><div class="kh-sum-l">You'll give</div><div class="kh-sum-v" style="color:var(--rd)">${fmtRs(t.give)}</div></div>
     </div>${t.overdue > 0 ? `<div class="kh-over" style="margin-top:6px">⏰ ${fmtRs(t.overdue)} overdue</div>` : ''}
-    ${fc.totalIn + fc.totalOut > 0 ? `<div style="font-size:11px;color:var(--g7);margin-top:6px">Next 30 days: <b style="color:var(--gm)">+${fmtRs(fc.totalIn)}</b> expected, <b style="color:var(--rd)">-${fmtRs(fc.totalOut)}</b> to pay</div>` : ''}
-    ${adv ? `<div style="font-size:11px;margin-top:4px;color:${adv.level === 'danger' ? 'var(--rd)' : 'var(--g7)'};line-height:1.45">${adv.level === 'danger' ? '⚠️ ' : '💡 '}${esc(adv.text)}</div>` : ''}</div>`;
+    ${fc.totalIn + fc.totalOut > 0 ? `<div style="font-size:12px;color:var(--g7);margin-top:6px">Next 30 days: <b style="color:var(--gm)">+${fmtRs(fc.totalIn)}</b> expected, <b style="color:var(--rd)">-${fmtRs(fc.totalOut)}</b> to pay</div>` : ''}
+    ${adv ? `<div style="font-size:12px;margin-top:4px;color:${adv.level === 'danger' ? 'var(--rd)' : 'var(--g7)'};line-height:1.45">${adv.level === 'danger' ? '⚠️ ' : '💡 '}${esc(adv.text)}</div>` : ''}</div>`;
 }
 
 // money entries for the cash-flow page (credit goods are NOT cash until paid)
@@ -1220,8 +1220,8 @@ function khCashEntries() {
 function khOutstandingHtml() {
   const t = khTotals(); if(!t.parties) return '';
   const rows = (S.khataParties || []).map(p => ({p, b: khBalance(p.id), d: khDue(p.id)})).filter(r => Math.abs(r.b) > 0.5);
-  const sec = (title, color, list) => list.length ? `<div style="font-size:11px;font-weight:700;color:${color};text-transform:uppercase;letter-spacing:.5px;padding:8px 0 5px">${title}</div>` + list.map(r =>
-    `<div class="card-sm" style="margin-bottom:6px;border-left:3px solid ${r.d.overdueAmt > 0 ? 'var(--rd)' : color};cursor:pointer" onclick="khOpenPartyPage('${r.p.id}')"><div style="display:flex;justify-content:space-between"><div><div style="font-size:13px;font-weight:600">${esc(r.p.name)}</div><div style="font-size:11px;color:var(--g4)">${esc(r.p.type || '')}${r.d.overdueAmt > 0 ? ' - overdue ' + fmtRs(r.d.overdueAmt) : (r.d.nextDue ? ' - due ' + fmtDate(r.d.nextDue.date) : '')}</div></div><div style="font-size:14px;font-weight:700;color:${color}">${fmtRs(Math.abs(r.b))}</div></div></div>`).join('') : '';
+  const sec = (title, color, list) => list.length ? `<div style="font-size:12px;font-weight:700;color:${color};text-transform:uppercase;letter-spacing:.5px;padding:8px 0 5px">${title}</div>` + list.map(r =>
+    `<div class="card-sm" style="margin-bottom:6px;border-left:3px solid ${r.d.overdueAmt > 0 ? 'var(--rd)' : color};cursor:pointer" onclick="khOpenPartyPage('${r.p.id}')"><div style="display:flex;justify-content:space-between"><div><div style="font-size:13px;font-weight:600">${esc(r.p.name)}</div><div style="font-size:12px;color:var(--g4)">${esc(r.p.type || '')}${r.d.overdueAmt > 0 ? ' - overdue ' + fmtRs(r.d.overdueAmt) : (r.d.nextDue ? ' - due ' + fmtDate(r.d.nextDue.date) : '')}</div></div><div style="font-size:14px;font-weight:700;color:${color}">${fmtRs(Math.abs(r.b))}</div></div></div>`).join('') : '';
   return sec('📒 You will give', 'var(--rd)', rows.filter(r => r.b < 0).sort((a, b) => a.b - b.b)) + sec('📒 You will get', 'var(--gm)', rows.filter(r => r.b > 0).sort((a, b) => b.b - a.b));
 }
 
@@ -1292,7 +1292,7 @@ function khFinanceSummary(from, to) {
 function khFinanceHtml() {
   const f = khFinanceSummary();
   if(!(f.interestEarned || f.interestCost || f.writtenOff)) return '';
-  const bit = (l, v, c) => v ? `<div style="text-align:center"><div style="font-size:12px;font-weight:700;color:${c}">${fmtRs(v)}</div><div style="font-size:9px;color:var(--g4)">${l}</div></div>` : '';
+  const bit = (l, v, c) => v ? `<div style="text-align:center"><div style="font-size:12px;font-weight:700;color:${c}">${fmtRs(v)}</div><div style="font-size:12px;color:var(--g4)">${l}</div></div>` : '';
   return `<div class="kh-dash" style="margin:8px 0;cursor:default"><div style="font-size:12px;font-weight:800;margin-bottom:6px">📈 This year</div><div style="display:flex;justify-content:space-around;gap:6px">${bit('Interest earned', f.interestEarned, 'var(--gm)')}${bit('Interest cost', f.interestCost, 'var(--rd)')}${bit('Written off', f.writtenOff, '#7b1fa2')}</div></div>`;
 }
 
@@ -1320,8 +1320,8 @@ function khAgeingHtml() {
   const col = ['var(--gm)', '#d4a017', '#e67e22', 'var(--rd)', '#7b1fa2'];
   return `<div class="kh-dash" style="margin:8px 0;cursor:default"><div style="font-size:12px;font-weight:800;margin-bottom:6px">⏳ Money to collect, by age</div>
     <div style="display:flex;height:10px;border-radius:6px;overflow:hidden;background:var(--g1)">${a.buckets.map((b, i) => b.amt > 0 ? `<div style="width:${b.amt / a.total * 100}%;background:${col[i]}"></div>` : '').join('')}</div>
-    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:6px">${a.buckets.map((b, i) => `<div style="text-align:center"><div style="font-size:11px;font-weight:700;color:${col[i]}">${khShort(b.amt)}</div><div style="font-size:9px;color:var(--g4)">${b.l}</div></div>`).join('')}</div>
-    <div style="font-size:10px;color:var(--g4);margin-top:5px">Days past the due date (or since the entry when no due date was set)</div></div>`;
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:6px">${a.buckets.map((b, i) => `<div style="text-align:center"><div style="font-size:12px;font-weight:700;color:${col[i]}">${khShort(b.amt)}</div><div style="font-size:12px;color:var(--g4)">${b.l}</div></div>`).join('')}</div>
+    <div style="font-size:12px;color:var(--g4);margin-top:5px">Days past the due date (or since the entry when no due date was set)</div></div>`;
 }
 
 function khPromiseState(p) {
@@ -1374,7 +1374,7 @@ function khCollectList(limit) {
 function khCollectHtml() {
   const list = khCollectList(4); if(!list.length) return '';
   const rows = list.map(r => `<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--g1);cursor:pointer" onclick="khOpenPartyPage('${r.p.id}')">
-    <div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700">${esc(r.p.name)}</div><div style="font-size:11px;color:var(--g4)">${r.due.overdueAmt > 0 ? 'Overdue ' + fmtRs(r.due.overdueAmt) + (r.due.oldestOverdueDays ? ' - ' + r.due.oldestOverdueDays + 'd' : '') : r.promise ? (r.promise.state === 'broken' ? 'Promise missed ' : 'Promised ') + fmtDate(r.promise.date) : 'Due soon'} - owes ${fmtRs(r.bal)}</div></div>
+    <div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700">${esc(r.p.name)}</div><div style="font-size:12px;color:var(--g4)">${r.due.overdueAmt > 0 ? 'Overdue ' + fmtRs(r.due.overdueAmt) + (r.due.oldestOverdueDays ? ' - ' + r.due.oldestOverdueDays + 'd' : '') : r.promise ? (r.promise.state === 'broken' ? 'Promise missed ' : 'Promised ') + fmtDate(r.promise.date) : 'Due soon'} - owes ${fmtRs(r.bal)}</div></div>
     ${khPhone(r.p.phone) ? `<button class="kh-cbtn" onclick="event.stopPropagation();khWhatsAppMenu('${r.p.id}','${r.due.oldestOverdueDays > 30 || (r.promise && r.promise.state === 'broken') ? 'firm' : 'reminder'}')">💬</button>` : ''}</div>`).join('');
   return `<div class="kh-dash" style="margin:8px 0;cursor:default"><div style="font-size:12px;font-weight:800;margin-bottom:2px">🔔 Collect first <span class="cpl-link" onclick="khOpenForecast()">30-day forecast ›</span></div>${rows}</div>`;
 }
@@ -1465,7 +1465,7 @@ function renderCfForecast() {
   const fc = khForecast(khFcDays), adv = khAdvice(fc), today = todayStr();
   if(!(S.khataParties || []).length) { el.innerHTML = '<div class="ca-empty">Add parties and due dates in Khata to see the forecast.</div>'; return; }
   const chips = [30, 60, 90].map(n => `<div class="fp ${khFcDays === n ? 'active' : ''}" onclick="khSetForecastDays(${n})">${n} days</div>`).join('');
-  const card = (l, v, c, bg) => `<div style="background:${bg};border-radius:10px;padding:10px;text-align:center"><div style="font-size:13px;font-weight:700;color:${c}">${v}</div><div style="font-size:9px;color:var(--g4);text-transform:uppercase;margin-top:2px">${l}</div></div>`;
+  const card = (l, v, c, bg) => `<div style="background:${bg};border-radius:10px;padding:10px;text-align:center"><div style="font-size:13px;font-weight:700;color:${c}">${v}</div><div style="font-size:12px;color:var(--g4);text-transform:uppercase;margin-top:2px">${l}</div></div>`;
   const weekOf = e => { const dd = khDaysBetween(today, e.date); return dd <= 0 ? 0 : Math.floor((dd - 1) / 7) + 1; };
   const groups = {};
   fc.events.forEach(e => { const w = weekOf(e); (groups[w] = groups[w] || []).push(e); });
@@ -1473,7 +1473,7 @@ function renderCfForecast() {
   const kindTxt = {overdue:'overdue', promise:'promised', emi:'instalment', due:'due date', final:'final due'};
   const wk = Object.keys(groups).map(Number).sort((a, b) => a - b).map(w => {
     const g = groups[w], inn = g.filter(e => e.dir === 'in').reduce((s, e) => s + e.amount, 0), out = g.filter(e => e.dir === 'out').reduce((s, e) => s + e.amount, 0);
-    return `<div class="chart-card" style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><div style="font-size:12px;font-weight:700">${label(w)}</div><div style="font-size:11px;font-weight:700;color:${inn - out >= 0 ? 'var(--gm)' : 'var(--rd)'}">${inn - out >= 0 ? '+' : '-'}${fmtRs(Math.abs(inn - out))}</div></div>
+    return `<div class="chart-card" style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><div style="font-size:12px;font-weight:700">${label(w)}</div><div style="font-size:12px;font-weight:700;color:${inn - out >= 0 ? 'var(--gm)' : 'var(--rd)'}">${inn - out >= 0 ? '+' : '-'}${fmtRs(Math.abs(inn - out))}</div></div>
       ${g.map(e => `<div style="display:flex;justify-content:space-between;padding:5px 0;border-top:1px solid var(--g1);font-size:12px;cursor:pointer" onclick="khOpenPartyPage('${e.pid}')"><span>${e.dir === 'in' ? '📥' : '📤'} ${esc(e.label)}<span style="color:var(--g4)"> - ${kindTxt[e.kind] || ''}${e.date > today ? ' ' + fmtDate(e.date) : ''}</span></span><span style="font-weight:700;color:${e.dir === 'in' ? 'var(--gm)' : 'var(--rd)'}">${e.dir === 'in' ? '+' : '-'}${fmtRs(e.amount)}</span></div>`).join('')}</div>`;
   }).join('');
   el.innerHTML = `<div class="kh-periods" style="margin-bottom:8px">${chips}</div>
@@ -1481,7 +1481,7 @@ function renderCfForecast() {
     ${fc.peakNeed ? `<div class="kh-over" style="margin-bottom:8px">⚠️ Funding gap: you need ${fmtRs(fc.peakNeed.amount)} by ${fmtDate(fc.peakNeed.date)}</div>` : ''}
     ${adv.map(a => `<div style="background:${a.level === 'danger' ? 'var(--rl)' : a.level === 'warn' ? 'var(--al)' : 'var(--bll)'};border-radius:10px;padding:9px 11px;margin-bottom:8px;font-size:12px;line-height:1.5;cursor:pointer" onclick="showPage('khata')">${a.level === 'info' ? '💡' : '⚠️'} ${esc(a.text)}</div>`).join('')}
     ${wk || '<div class="ca-empty">Nothing due in the next ' + khFcDays + ' days.</div>'}
-    <div style="font-size:10px;color:var(--g4);margin-top:4px;line-height:1.5">Built from due dates, instalments and promises on your Khata. It does not know your bank balance.</div>`;
+    <div style="font-size:12px;color:var(--g4);margin-top:4px;line-height:1.5">Built from due dates, instalments and promises on your Khata. It does not know your bank balance.</div>`;
 }
 
 // ================================================================
@@ -1588,7 +1588,7 @@ function khPurchaseBlockHtml(pre) {
     <div style="font-size:12px;font-weight:700;margin-bottom:6px">📒 Supplier account (Khata)</div>
     <div class="fg"><label class="fl">Payment for this purchase</label><select class="fsel" id="${pre}-pay" onchange="khInvPayChange('${pre}')"><option value="none">Do not record in Khata</option><option value="credit">On credit (nothing paid yet)</option><option value="part">Part paid, rest on credit</option><option value="paid">Paid in full</option></select></div>
     <div id="${pre}-pay-more" class="frow" style="display:none"><div class="fg" id="${pre}-paid-wrap" style="display:none"><label class="fl">Paid now (Rs)</label><input class="fi" type="number" inputmode="decimal" id="${pre}-paid"></div><div class="fg"><label class="fl">Pay the rest by</label><input class="fi" type="date" id="${pre}-due"></div></div>
-    <div style="font-size:11px;color:var(--g4);line-height:1.5">Needs a supplier name. The amount owed shows on the supplier's Khata; crops are charged when the stock is used, so nothing is counted twice.</div></div>`;
+    <div style="font-size:12px;color:var(--g4);line-height:1.5">Needs a supplier name. The amount owed shows on the supplier's Khata; crops are charged when the stock is used, so nothing is counted twice.</div></div>`;
 }
 // read the block above and record the purchase; returns true when something was recorded
 function khPurchaseFromForm(pre, o) {
