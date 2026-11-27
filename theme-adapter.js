@@ -25,6 +25,13 @@
     return .2126*channel(color.r)+.7152*channel(color.g)+.0722*channel(color.b);
   };
   const contrast = (a,b) => { const x=luminance(a),y=luminance(b); return (Math.max(x,y)+.05)/(Math.min(x,y)+.05); };
+  const composite = (foreground,background) => {
+    if(!foreground) return background;
+    if(!background||foreground.a>=.99) return {...foreground,a:1};
+    const a=foreground.a+(background.a||1)*(1-foreground.a);
+    if(a<=0) return {r:0,g:0,b:0,a:0};
+    return {r:(foreground.r*foreground.a+background.r*(background.a||1)*(1-foreground.a))/a,g:(foreground.g*foreground.a+background.g*(background.a||1)*(1-foreground.a))/a,b:(foreground.b*foreground.a+background.b*(background.a||1)*(1-foreground.a))/a,a};
+  };
   const hueGroup = color => {
     if(!color) return 'neutral';
     const r=color.r/255,g=color.g/255,b=color.b/255,max=Math.max(r,g,b),min=Math.min(r,g,b),delta=max-min;
@@ -43,19 +50,31 @@
   };
   const directText = el => [...el.childNodes].some(node=>node.nodeType===Node.TEXT_NODE&&node.textContent.trim());
   function effectiveBackground(el) {
-    let node=el;
-    while(node&&node.nodeType===Node.ELEMENT_NODE) {
+    const chain=[];
+    for(let node=el;node&&node.nodeType===Node.ELEMENT_NODE;node=node.parentElement) chain.unshift(node);
+    let background=parseColor(window.getComputedStyle(document.documentElement).backgroundColor)||{r:18,g:24,b:21,a:1};
+    for(const node of chain) {
       const style=window.getComputedStyle(node);
-      const color=parseColor(style.backgroundColor);
-      if(color&&color.a>.94) return color;
-      if(style.backgroundImage&&style.backgroundImage!=='none') {
-        const first=style.backgroundImage.match(/rgba?\([^)]*\)|#[0-9a-f]{3,8}/i);
-        const imageColor=first&&parseColor(first[0]);
-        if(imageColor&&imageColor.a>.3) return imageColor;
+      if(node.classList?.contains('hdr')&&document.documentElement.dataset.theme==='light') {
+        const pageSurface=window.getComputedStyle(document.documentElement).getPropertyValue('--bg');
+        background=parseColor(pageSurface)||background;
+        continue;
       }
-      node=node.parentElement;
+      const colors=style.backgroundImage&&style.backgroundImage!=='none'
+        ? (style.backgroundImage.match(/rgba?\([^)]*\)|#[0-9a-f]{3,8}/ig)||[]).map(parseColor).filter(Boolean)
+        : [];
+      const opaque=colors.find(color=>color.a>.94);
+      if(opaque) {
+        const overlay=colors.find(color=>color.a>.03&&color.a<=.94);
+        background=overlay?composite(overlay,opaque):opaque;
+        continue;
+      }
+      const color=parseColor(style.backgroundColor);
+      if(color&&color.a>0) background=composite(color,background);
+      const overlay=colors.find(item=>item.a>.03);
+      if(overlay) background=composite(overlay,background);
     }
-    return parseColor(window.getComputedStyle(document.documentElement).backgroundColor)||{r:18,g:24,b:21,a:1};
+    return background;
   }
   function tagElement(el) {
     if(!(el instanceof Element)) return;
@@ -65,12 +84,11 @@
 
     const hasVisibleText=directText(el)||(el.querySelector('svg')&&(el.getAttribute('aria-label')||el.getAttribute('title')));
     if(hasVisibleText) {
+      delete el.dataset.afmLowContrast;
       const inlineForeground=parseColor(el.style?.color);
       const foreground=inlineForeground||parseColor(window.getComputedStyle(el).color);
       const background=effectiveBackground(el);
       if(foreground&&contrast(foreground,background)<4.5) el.dataset.afmLowContrast=hueGroup(foreground);
-      else if(!inlineForeground&&!el.dataset.afmLowContrast) delete el.dataset.afmLowContrast;
-      else if(inlineForeground) delete el.dataset.afmLowContrast;
     } else delete el.dataset.afmLowContrast;
   }
   function refresh(root=document) {
@@ -84,6 +102,6 @@
       if(record.type==='attributes') refresh(record.target);
       else record.addedNodes.forEach(node=>{if(node.nodeType===Node.ELEMENT_NODE)refresh(node);});
     }));
-    observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['style','class','data-theme']});
+    observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['style','class','data-theme','data-accent']});
   }
 })();
