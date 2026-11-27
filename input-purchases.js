@@ -411,7 +411,8 @@ const INPUT_PURCHASES = (() => {
       const suppliers = (S.khataParties || []).slice().sort((a,b)=>a.name.localeCompare(b.name));
     const supplierOptions = suppliers.map(p => `<option value="${esc(p.id)}">${esc(p.name)}${p.type?` · ${esc(p.type)}`:''}</option>`).join('');
     const seed = type === 'Seed';
-    return `<div class="ip-form" style="border:1px solid var(--gl);background:var(--gp);border-radius:10px;padding:10px;margin:8px 0">
+    return `<div class="ip-form">
+      <section class="ip-section"><div class="ip-section-head"><span>01</span><div><b>Purchase details</b><small>Item, quantity, unit and bill amount</small></div></div>
       ${prefix==='apf'?`<div class="fg"><label class="fl">Entry</label><select class="fsel" id="${prefix}-mode" onchange="INPUT_PURCHASES.setActivityMode(this.value)"><option value="purchase">New purchase details</option><option value="other">Existing stock or other field cost</option></select></div>`:''}
       <div class="fg"><label class="fl">Destination</label><select class="fsel" id="${prefix}-destination" onchange="INPUT_PURCHASES.setDestination('${prefix}',this.value)"><option value="field_now" ${destination==='field_now'?'selected':''}>Used on field now</option><option value="store" ${destination==='store'?'selected':''}>Into store</option></select><div style="font-size:10px;color:var(--g4);margin-top:3px">Stock purchases are charged to a crop only when stock is used.</div></div>
       <div class="fg"><label class="fl">Input item</label><select class="fsel" id="${prefix}-item" onchange="INPUT_PURCHASES.onItemChange('${prefix}')"><option value="">Choose from catalogue…</option>${itemOptions}</select><button class="btn-s" style="margin-top:5px" onclick="INPUT_PURCHASES.openCatalogModal('${type}','${prefix}')">＋ Add a catalogue item</button></div>
@@ -419,13 +420,15 @@ const INPUT_PURCHASES = (() => {
       <div class="frow"><div class="fg"><label class="fl">Rate per selected unit (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" inputmode="decimal" min="0" step="any" id="${prefix}-rate" oninput="INPUT_PURCHASES.recalculate('${prefix}','rate')"></div><div class="fg"><label class="fl">Bill total (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" inputmode="decimal" min="0" step="any" id="${prefix}-total" oninput="INPUT_PURCHASES.recalculate('${prefix}','total')"></div></div>
       <div class="fg"><label style="display:flex;align-items:center;gap:7px;font-size:12px"><input type="checkbox" id="${prefix}-unknown" onchange="INPUT_PURCHASES.onUnknown('${prefix}')"> Quantity unknown for now — save as incomplete</label></div>
       <div class="frow"><div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="${prefix}-date" value="${dateToday()}"></div><div class="fg"><label class="fl">Supplier / dealer in Khata</label><select class="fsel" id="${prefix}-supplier"><option value="">No supplier account</option>${supplierOptions}</select></div></div>
-      <div style="border:1px solid var(--g2);border-radius:9px;background:#fff;padding:9px;margin:7px 0"><b style="font-size:12px">Purchase funding and your supplier account</b><div class="sub" style="margin:4px 0 7px">Your cash and your supplier credit are recorded in your Khata. Partner contributions are recorded by person but do not become your supplier debt. Amounts must add up to the bill total.</div>
+      </section>
+      <section class="ip-section ip-funding-section"><div class="ip-section-head"><span>02</span><div><b>Who paid?</b><small>Enter actual amounts for this purchase</small></div></div>
+      <div class="ip-funding-panel"><div class="ip-funding-note">Your cash and supplier credit go to your Khata. Partner payments are recorded by person and stay separate from your supplier debt.</div>
         <div class="frow"><div class="fg"><label class="fl">You paid now (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" inputmode="decimal" min="0" step="any" id="${prefix}-owner-paid" oninput="INPUT_PURCHASES.markFundingEdited('${prefix}','owner');INPUT_PURCHASES.autoOwnerFunding('${prefix}');INPUT_PURCHASES.updateFundingCheck('${prefix}')"></div><div class="fg"><label class="fl">Your supplier credit (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" inputmode="decimal" min="0" step="any" id="${prefix}-owner-credit" oninput="INPUT_PURCHASES.markFundingEdited('${prefix}','credit');INPUT_PURCHASES.autoOwnerFunding('${prefix}');INPUT_PURCHASES.updateFundingCheck('${prefix}')"></div></div>
         <div class="fg"><label class="fl">Partner contributions · amount only</label>${fundingRowsHtml(prefix)}</div><div class="fg"><label class="fl">Your credit due date</label><input class="fi" type="date" id="${prefix}-due"></div>
         <input type="hidden" id="${prefix}-preserve-legacy-funding" value="0"><div id="${prefix}-funding-check" class="sub" style="margin-top:4px"></div>
-      </div>
-      ${seed?`<label style="display:flex;align-items:center;gap:7px;font-size:12px;margin:3px 0 8px"><input type="checkbox" id="${prefix}-own-seed" onchange="INPUT_PURCHASES.onOwnSeed('${prefix}')"> Farm-saved seed — value at the current market rate when sown</label>`:''}
-      <div id="${prefix}-status" style="font-size:11px;color:var(--g4);line-height:1.45"></div>
+      </div></section>
+      ${seed?`<label class="ip-own-seed"><input type="checkbox" id="${prefix}-own-seed" onchange="INPUT_PURCHASES.onOwnSeed('${prefix}')"><span><b>Farm-saved seed</b><small>Value it at the current market rate when sown.</small></span></label>`:''}
+      <div id="${prefix}-status" class="ip-entry-status"></div>
     </div>`;
   }
 
@@ -649,7 +652,7 @@ const INPUT_PURCHASES = (() => {
     document.getElementById('generic-modal-title').textContent=options.id?'Edit input purchase':'Record input purchase';
     const host=document.getElementById('generic-modal-body');
     host.innerHTML=formHtml('ap',type,options.destination||old?.destination||'store');
-    document.getElementById('generic-modal-body').insertAdjacentHTML('beforeend',`<div style="display:flex;gap:7px;margin-top:8px"><button class="btn-p" onclick="INPUT_PURCHASES.saveModal('${options.id||''}')">${options.id?'Save changes':'Save purchase'}</button><button class="btn-s" onclick="closeGenericModal()">Cancel</button></div>`);
+    document.getElementById('generic-modal-body').insertAdjacentHTML('beforeend',`<div class="ip-form-actions"><button class="btn-p" onclick="INPUT_PURCHASES.saveModal('${options.id||''}')">${options.id?'Save changes':'Save purchase'}</button><button class="btn-s" onclick="closeGenericModal()">Cancel</button></div>`);
     if(old) {
       const set=(id,v)=>{const x=document.getElementById(`ap-${id}`);if(x&&v!==undefined&&v!==null)x.value=v;};
       set('item',old.itemId); onItemChange('ap'); set('qty',old.quantity); set('unit',old.unitId); set('rate',old.rate); set('total',old.total); set('date',old.date); set('supplier',old.supplierId); set('paid-how',old.paidHow); set('paid',old.paidAmount); set('destination',old.destination);
@@ -862,7 +865,7 @@ const INPUT_PURCHASES = (() => {
       const partners=(m.partnerContributions||[]).map(x=>`${x.partnerName||((S.partners||[]).find(p=>String(p.id)===String(x.partnerId))?.name)||'Partner'} paid ${currency} ${Number(x.amount||0).toLocaleString()}`);
       const whoPaid=isOpening?'Opening-stock valuation; no cash payment recorded':m.fundingModelV1?[m.ownerPaidAmount?`You paid ${currency} ${Number(m.ownerPaidAmount).toLocaleString()}`:'',m.ownerCreditAmount?`Your supplier credit ${currency} ${Number(m.ownerCreditAmount).toLocaleString()}`:'',...partners].filter(Boolean).join(' · '):m.paidBy?`${m.paidBy==='owner'?'You paid':m.paidBy==='partner'?'Partner paid':'Split payer (saved)'}`:'Original payer details retained';
       rows.push({id:`move:${inv.id}:${m.id||m.date}`,source:isOpening?'Opening balance':'Inventory movement',purchaseId:'',date:m.date||'',item:inv.name||'Inventory item',enteredQuantity:m.enteredQuantity??m.qty??'',enteredUnit:m.enteredUnit||inv.unit||'',baseQuantity:Number(m.qty)||0,baseUnit:inv.unit||'',total,currency,unitCost:Number(m.unitCost)||0,supplier:m.supplier||inv.supplier||'',whoPaid:whoPaid||'Original payer details retained',costShare:'',location:isOpening?'Opening balance':'Inventory',fields:'',crop:'',status:isOpening?'opening':'complete',legacy:!m.fundingModelV1});
-    })));
+    }));
     (S.activities||[]).filter(a=>!a.inputPurchaseId&&!a.inputPurchaseDetails&&afmIsMoneyActivityCompat(a)&&(['Seed','Fertilizer','Spray','Expense','Other input'].includes(a.type)||a.itemId||a.itemName||a.qty||a.itemUnit)).forEach(a=>{
       const details=legacyFundingDetails(a,S), currency=a.currency||afmCurrencyLabel(), payer=details.legacyPayer||a.paidBy||'';
       const legacyPartner=(S.partners||[]).find(x=>String(x.id)===String(details.legacyPartnerId||a.paidByPartnerId||''))?.name||'Partner';
@@ -887,11 +890,20 @@ const INPUT_PURCHASES = (() => {
     const selected=rows.filter(row=>(!itemFilter||row.item===itemFilter)&&(!from||row.date>=from)&&(!to||row.date<=to));
     const sums=new Map(); selected.filter(row=>row.status!=='opening').forEach(row=>sums.set(row.currency,(sums.get(row.currency)||0)+row.total));
     const totalLabel=[...sums].map(([code,value])=>`${code} ${value.toLocaleString()}`).join(' · ')||`${afmCurrencyLabel()} 0`;
-    const tableRows=selected.map(row=>`<tr><td>${esc(row.date||'—')}</td><td><b>${esc(row.item)}</b><div class="sub">${esc(row.source)}${row.crop?` · ${esc(row.crop)}`:''}${row.fields?` · ${esc(row.fields)}`:''}</div></td><td>${row.enteredQuantity!==''?Number(row.enteredQuantity).toLocaleString():'—'} ${esc(row.enteredUnit)}</td><td>${row.baseQuantity!==''?Number(row.baseQuantity).toLocaleString():'—'} ${esc(row.baseUnit)}</td><td>${row.status==='opening'?'Opening value only':`${esc(row.currency)} ${Number(row.total).toLocaleString()}`}</td><td>${row.unitCost?`${esc(row.currency)} ${Number(row.unitCost).toLocaleString()} / ${esc(row.baseUnit||'unit')}`:'—'}</td><td>${esc(row.supplier||'—')}</td><td>${esc(row.whoPaid||'—')}<div class="sub">${esc(row.costShare||'')}</div></td><td>${esc(row.location)}${row.status==='incomplete'?' · Incomplete':''}</td><td>${row.purchaseId?`<button class="edit-btn" onclick="INPUT_PURCHASES.editPurchase('${esc(row.purchaseId)}')">Edit</button>`:''}</td></tr>`).join('');
-    return `<div class="hf-sect">Purchase by item · ${selected.length} records · ${esc(totalLabel)}</div>
-      <div class="frow"><div class="fg"><label class="fl">Item</label><select class="fsel" id="pr-item" onchange="INPUT_PURCHASES.refreshPurchaseReport()"><option value="">All items</option>${names.map(name=>`<option value="${esc(name)}" ${name===itemFilter?'selected':''}>${esc(name)}</option>`).join('')}</select></div><div class="fg"><label class="fl">From</label><input class="fi" type="date" id="pr-from" value="${esc(from)}" onchange="INPUT_PURCHASES.refreshPurchaseReport()"></div><div class="fg"><label class="fl">To</label><input class="fi" type="date" id="pr-to" value="${esc(to)}" onchange="INPUT_PURCHASES.refreshPurchaseReport()"></div></div>
-      <div class="btns"><button class="btn-s" onclick="INPUT_PURCHASES.exportPurchaseReport('pdf')">PDF</button><button class="btn-s" onclick="INPUT_PURCHASES.exportPurchaseReport('xlsx')">Excel</button><button class="btn-s" onclick="INPUT_PURCHASES.exportPurchaseReport('jpg')">JPEG</button><span class="sub">On Android, Save/share opens the system share sheet (including WhatsApp).</span></div>
-      <div id="purchase-report-sheet" style="overflow:auto;background:#fff;border:1px solid var(--g2);border-radius:9px;max-height:460px"><table style="border-collapse:collapse;width:100%;min-width:950px;font-size:11px"><thead><tr style="position:sticky;top:0;background:var(--g1);z-index:1">${['Date','Item / crop','Bought quantity','Comparable stock quantity','Bill total','Cost per stock unit','Supplier','Who funded it · cost share','Destination',''].map(label=>`<th style="padding:7px;text-align:left;border-bottom:1px solid var(--g2)">${esc(label)}</th>`).join('')}</tr></thead><tbody>${tableRows||'<tr><td colspan="10" style="padding:16px;color:var(--g4);text-align:center">No purchase or expense records match this filter.</td></tr>'}</tbody></table></div>`;
+    const cards=selected.map(row=>{
+      const entered=row.enteredQuantity!==''?`${Number(row.enteredQuantity).toLocaleString()} ${row.enteredUnit}`:'—';
+      const stock=row.baseQuantity!==''?`${Number(row.baseQuantity).toLocaleString()} ${row.baseUnit}`:'—';
+      const total=row.status==='opening'?'Opening value only':`${esc(row.currency)} ${Number(row.total).toLocaleString()}`;
+      const unitCost=row.unitCost?`${esc(row.currency)} ${Number(row.unitCost).toLocaleString()} / ${esc(row.baseUnit||'unit')}`:'—';
+      return `<article class="pr-card"><div class="pr-card-top"><div class="pr-title-block"><time>${esc(row.date||'Date not set')}</time><h4>${esc(row.item)}</h4><p>${esc(row.source)}${row.crop?` · ${esc(row.crop)}`:''}${row.fields?` · ${esc(row.fields)}`:''}</p></div><div class="pr-total">${total}</div></div>
+        <div class="pr-facts"><div><small>Bought</small><b>${esc(entered)}</b></div><div><small>Stock equivalent</small><b>${esc(stock)}</b></div><div><small>Cost per unit</small><b>${unitCost}</b></div></div>
+        <div class="pr-funding"><small>Funding recorded</small><p>${esc(row.whoPaid||'Original payment detail retained')}</p>${row.costShare?`<span>${esc(row.costShare)}</span>`:''}</div>
+        <div class="pr-card-foot"><span>${esc(row.location)}${row.status==='incomplete'?' · Incomplete':''}</span><span>${esc(row.supplier||'No supplier')}</span>${row.purchaseId?`<button class="pr-edit" onclick="INPUT_PURCHASES.editPurchase('${esc(row.purchaseId)}')">Edit</button>`:''}</div></article>`;
+    }).join('');
+    return `<section class="pr-wrap" aria-label="Purchase by item report"><header class="pr-summary"><div><span>TRANSACTION HISTORY</span><h3>Purchases by item</h3><p>${selected.length} matching record${selected.length===1?'':'s'}</p></div><strong>${esc(totalLabel)}</strong></header>
+      <div class="pr-filters"><label class="pr-filter-field">Item<select class="fsel" id="pr-item" onchange="INPUT_PURCHASES.refreshPurchaseReport()"><option value="">All items</option>${names.map(name=>`<option value="${esc(name)}" ${name===itemFilter?'selected':''}>${esc(name)}</option>`).join('')}</select></label><div class="pr-date-filters"><label class="pr-filter-field">From<input class="fi" type="date" id="pr-from" value="${esc(from)}" onchange="INPUT_PURCHASES.refreshPurchaseReport()"></label><label class="pr-filter-field">To<input class="fi" type="date" id="pr-to" value="${esc(to)}" onchange="INPUT_PURCHASES.refreshPurchaseReport()"></label></div></div>
+      <div class="pr-export"><button type="button" onclick="INPUT_PURCHASES.exportPurchaseReport('pdf')"><span>▤</span>PDF</button><button type="button" onclick="INPUT_PURCHASES.exportPurchaseReport('xlsx')"><span>▦</span>Excel</button><button type="button" onclick="INPUT_PURCHASES.exportPurchaseReport('jpg')"><span>▧</span>Image</button><p>Save to your phone or share the report, including through WhatsApp.</p></div>
+      <div class="pr-report" id="purchase-report-sheet"><div class="pr-report-head"><b>Villicus · Purchase history</b><span>${selected.length} records · ${esc(totalLabel)}</span></div><div class="pr-list" aria-live="polite">${cards||'<div class="pr-empty"><b>No matching records</b><span>Change the item or date filters to see purchases.</span></div>'}</div></div></section>`;
   }
 
   async function exportPurchaseReport(format) {
@@ -924,12 +936,14 @@ const INPUT_PURCHASES = (() => {
       if(format==='jpg') {
         if(typeof html2canvas==='undefined'||!host) throw new Error('Image export library or report view is unavailable.');
         const oldMaxHeight=host.style.maxHeight, oldOverflow=host.style.overflow;
+        const list=host.querySelector('.pr-list'), oldListMaxHeight=list?.style.maxHeight||'', oldListOverflow=list?.style.overflow||'';
         const actionCells=[...host.querySelectorAll('th:last-child,td:last-child')], oldDisplays=actionCells.map(cell=>cell.style.display);
         host.style.maxHeight='none'; host.style.overflow='visible';
+        if(list) { list.style.maxHeight='none'; list.style.overflow='visible'; }
         actionCells.forEach(cell=>cell.style.display='none');
         let canvas;
         try { canvas=await html2canvas(host,{backgroundColor:'#ffffff',scale:1.5,useCORS:true}); }
-        finally { host.style.maxHeight=oldMaxHeight; host.style.overflow=oldOverflow; actionCells.forEach((cell,index)=>cell.style.display=oldDisplays[index]); }
+        finally { host.style.maxHeight=oldMaxHeight; host.style.overflow=oldOverflow; if(list){list.style.maxHeight=oldListMaxHeight;list.style.overflow=oldListOverflow;} actionCells.forEach((cell,index)=>cell.style.display=oldDisplays[index]); }
         const blob=await (await fetch(canvas.toDataURL('image/jpeg',0.92))).blob();
         return await saveFileToDevice(blob,filename,'Purchase report image saved. Share it from the system share sheet.');
       }

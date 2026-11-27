@@ -121,10 +121,10 @@ const LIVESTOCK_UI = (() => {
     const empty = view.list === 'closed' ? 'No closed groups yet.' : `<div class="ls-empty"><div class="ls-big">🐐🐄🐔</div>
       <p><b>Start with a group.</b> A group is one batch, herd or flock that you buy, feed and sell together.</p>
       <p class="ls-muted">Milking cows and breeding does can be tracked animal by animal inside a group. Poultry and fattening batches are tracked by head count.</p></div>`;
-    return `<div class="ph"><div><div class="pt">Livestock</div><div class="erp-subtitle">Batches, animals, costs and results</div></div>
+    return `<div class="ph ls-page-head"><div class="ls-heading"><div class="pt">Livestock</div><div class="erp-subtitle">Groups, animal care and farm results</div></div>
         <button class="ls-add" onclick="LIVESTOCK_UI.openGroupForm()">＋ Group</button></div>
-      <div class="stat-row"><div class="stat-card"><div class="stat-label">On the farm</div><div class="stat-val">${f.head} head</div><div class="stat-sub">${f.activeGroups} active group${f.activeGroups === 1 ? '' : 's'}</div></div>
-        <div class="stat-card"><div class="stat-label">Spent so far</div><div class="stat-val">${money(f.totalCost)}</div><div class="stat-sub">active groups, all costs</div></div></div>
+      <div class="stat-row ls-summary"><div class="stat-card ls-summary-card"><div class="stat-label">On the farm</div><div class="stat-val">${f.head} head</div><div class="stat-sub">${f.activeGroups} active group${f.activeGroups === 1 ? '' : 's'}</div></div>
+        <div class="stat-card ls-summary-card"><div class="stat-label">Spent so far</div><div class="stat-val">${money(f.totalCost)}</div><div class="stat-sub">active groups, all costs</div></div></div>
       <div class="ls-wrap">${alertsHtml(C.farmAlerts(S, today()))}
         <div class="ls-tabs"><button class="section-tab ${view.list === 'active' ? 'active' : ''}" onclick="LIVESTOCK_UI.setList('active')">Active</button>
           <button class="section-tab ${view.list === 'closed' ? 'active' : ''}" onclick="LIVESTOCK_UI.setList('closed')">Closed</button></div>
@@ -141,23 +141,43 @@ const LIVESTOCK_UI = (() => {
     tabs.push(['records', 'Records'], ['closeout', 'Close-out']);
     if (!tabs.some(t => t[0] === view.tab)) view.tab = 'overview';
     const body = view.tab === 'overview' ? overviewTab(g) : view.tab === 'animals' ? animalsTab(g) : view.tab === 'records' ? recordsTab(g) : closeoutTab(g);
-    return `<div class="ph"><div style="display:flex;align-items:center;gap:10px"><button class="ls-back" onclick="LIVESTOCK_UI.back()" aria-label="Back to groups">‹</button>
-        <div><div class="pt">${cls.emoji} ${E(g.name)}</div><div class="erp-subtitle">${E(cls.name)} · ${E(g.species)} · ${E(C.MODES[g.mode].name)}${active ? '' : ' · closed ' + fmtDate(g.closedOn)}</div></div></div>
+    return `<div class="ph ls-page-head ls-detail-head"><div class="ls-detail-heading"><button class="ls-back" onclick="LIVESTOCK_UI.back()" aria-label="Back to groups">‹</button>
+        <div class="ls-heading"><div class="pt">${cls.emoji} ${E(g.name)}</div><div class="erp-subtitle">${E(cls.name)} · ${E(g.species)} · ${E(C.MODES[g.mode].name)}${active ? '' : ' · closed ' + fmtDate(g.closedOn)}</div></div></div>
         <button class="ls-add ghost" onclick="LIVESTOCK_UI.openGroupEdit('${g.id}')">Edit</button></div>
       <div class="ls-wrap"><div class="ls-tabs">${tabs.map(t => `<button class="section-tab ${view.tab === t[0] ? 'active' : ''}" onclick="LIVESTOCK_UI.setTab('${t[0]}')">${t[1]}</button>`).join('')}</div>${body}</div>`;
   }
+  function quickTypes(g) {
+    const cls = C.CLASSES[g.classId];
+    const available = C.allowedTypes(g).filter(t => t !== 'transfer' && t !== 'note');
+    const preferred = cls.milk ? ['milk', 'feed', 'health', 'weigh', 'sale']
+      : cls.eggs ? ['eggs', 'feed', 'health', 'weigh', 'sale']
+        : ['feed', 'weigh', 'health', 'sale', 'arrival'];
+    return preferred.filter(t => available.includes(t)).slice(0, g.mode === 'individual' ? 2 : 3);
+  }
   function quickActions(g) {
     if (g.status !== 'active') return '';
-    const types = C.allowedTypes(g).filter(t => t !== 'transfer' && t !== 'note');
+    const visible = quickTypes(g);
     const btns = [];
-    if (g.mode === 'individual') btns.push(`<button class="ls-act primary" onclick="LIVESTOCK_UI.openAnimalForm('${g.id}')"><span>＋</span>Add animal</button>`);
-    types.forEach(t => {
-      const s = C.EVENT_TYPES[t];
+    if (g.mode === 'individual') btns.push(`<button class="ls-act primary" onclick="LIVESTOCK_UI.openAnimalForm('${g.id}')"><span>＋</span><b>Add animal</b></button>`);
+    visible.forEach(t => {
+      const spec = C.EVENT_TYPES[t];
       const fn = t === 'sale' && g.mode === 'individual' ? `LIVESTOCK_UI.openBulkSale('${g.id}')` : `LIVESTOCK_UI.openEvent('${g.id}','${t}')`;
-      btns.push(`<button class="ls-act${t === 'arrival' ? ' primary' : ''}" onclick="${fn}"><span>${s.icon}</span>${E(t === 'sale' && g.mode === 'individual' ? 'Sell animals' : s.label)}</button>`);
+      btns.push(`<button class="ls-act" onclick="${fn}"><span>${spec.icon}</span><b>${E(t === 'sale' && g.mode === 'individual' ? 'Sell animals' : spec.label)}</b></button>`);
     });
-    btns.push(`<button class="ls-act" onclick="LIVESTOCK_UI.openEvent('${g.id}','note')"><span>📝</span>Note</button>`);
-    return `<div class="ls-acts">${btns.join('')}</div>`;
+    btns.push(`<button class="ls-act ls-more" onclick="LIVESTOCK_UI.openEventMenu('${g.id}')"><span>•••</span><b>More records</b></button>`);
+    return `<section class="ls-action-section" aria-label="Common livestock actions"><div class="ls-action-head"><b>Quick records</b><span>Common entries</span></div><div class="ls-acts">${btns.join('')}</div></section>`;
+  }
+  function openEventMenu(groupId) {
+    const g = C.getGroup(S, groupId); if (!g || g.status !== 'active') return;
+    const visible = quickTypes(g);
+    const items = C.allowedTypes(g).filter(t => t !== 'transfer' && t !== 'note' && !visible.includes(t));
+    const options = items.map(t => {
+      const spec = C.EVENT_TYPES[t];
+      const fn = t === 'sale' && g.mode === 'individual' ? `LIVESTOCK_UI.openBulkSale('${g.id}')` : `LIVESTOCK_UI.openEvent('${g.id}','${t}')`;
+      return `<button class="ls-menu-option" onclick="${fn}"><span>${spec.icon}</span><b>${E(spec.label)}</b><i>›</i></button>`;
+    });
+    options.push(`<button class="ls-menu-option" onclick="LIVESTOCK_UI.openEvent('${g.id}','note')"><span>📝</span><b>Note</b><i>›</i></button>`);
+    openModal('More livestock records', `<p class="ls-menu-intro">Choose a record to add to <b>${E(g.name)}</b>.</p><div class="ls-event-menu">${options.join('')}</div>`);
   }
   function guidanceCard(g) {
     if (g.status !== 'active' || C.countOn(S, g.id, today()) <= 0) return '';
@@ -701,7 +721,7 @@ const LIVESTOCK_UI = (() => {
   function setList(l) { view.list = l; render(); }
   function setFilter(v) { view.recFilter = v; render(); }
 
-  return { renderPage, openGroup, back, setTab, setList, setFilter, openGroupForm, groupClassChanged, groupModeNote, saveGroup, openGroupEdit, saveGroupEdit, openFinancePlan, saveFinancePlan, generateGuidance,
+  return { renderPage, openGroup, back, setTab, setList, setFilter, openGroupForm, groupClassChanged, groupModeNote, saveGroup, openGroupEdit, saveGroupEdit, openFinancePlan, saveFinancePlan, generateGuidance, openEventMenu,
     openStockValue, saveStockValue, openEvent, saveEvent, removeEvent, openAnimalForm, saveAnimal, openBulkSale, saveBulkSale, openAnimal, openAnimalEdit, saveAnimalEdit,
     openMove, saveMove, closeThis, reopen, deleteThis };
 })();
