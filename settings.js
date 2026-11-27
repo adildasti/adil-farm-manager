@@ -86,6 +86,73 @@ const FARM_SETTINGS = (() => {
 
   let _settings = load();
 
+  const APPEARANCE_KEY = 'villicus_appearance_v1';
+  function loadAppearance() {
+    try {
+      const value = JSON.parse(localStorage.getItem(APPEARANCE_KEY) || '{}');
+      return {
+        theme: ['dark', 'light', 'system'].includes(value.theme) ? value.theme : 'dark',
+        accent: ['field', 'sky', 'harvest'].includes(value.accent) ? value.accent : 'field'
+      };
+    } catch(e) { return { theme: 'dark', accent: 'field' }; }
+  }
+  let _appearance = loadAppearance();
+
+  function persistAppearance() {
+    try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(_appearance)); } catch(e) {}
+  }
+
+  function applyAppearance() {
+    if(typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const systemDark = !!(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    const theme = _appearance.theme === 'system' ? (systemDark ? 'dark' : 'light') : _appearance.theme;
+    root.dataset.themePreference = _appearance.theme;
+    root.dataset.theme = theme;
+    root.dataset.accent = _appearance.accent;
+    root.style.colorScheme = theme;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if(meta) meta.content = theme === 'dark' ? '#071510' : '#eef4f0';
+    const button = document.getElementById('theme-toggle');
+    if(button) {
+      const target = theme === 'dark' ? 'light' : 'dark';
+      button.setAttribute('aria-label', `Switch to ${target} appearance`);
+      button.title = `Switch to ${target} appearance`;
+      button.innerHTML = theme === 'dark'
+        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>'
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.2A8.6 8.6 0 019.8 3.5 8.8 8.8 0 1020.5 14.2Z"/></svg>';
+    }
+    document.querySelectorAll('[data-appearance-theme]').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.appearanceTheme === _appearance.theme)));
+    document.querySelectorAll('[data-appearance-accent]').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.appearanceAccent === _appearance.accent)));
+  }
+
+  function setThemePreference(theme) {
+    if(!['dark', 'light', 'system'].includes(theme)) return;
+    _appearance.theme = theme;
+    persistAppearance();
+    applyAppearance();
+  }
+
+  function toggleTheme() {
+    const current = document.documentElement.dataset.theme || 'dark';
+    setThemePreference(current === 'dark' ? 'light' : 'dark');
+  }
+
+  function setAccent(accent) {
+    if(!['field', 'sky', 'harvest'].includes(accent)) return;
+    _appearance.accent = accent;
+    persistAppearance();
+    applyAppearance();
+  }
+
+  if(typeof window !== 'undefined' && window.matchMedia) {
+    const colorMode = window.matchMedia('(prefers-color-scheme: dark)');
+    const updateSystemTheme = () => { if(_appearance.theme === 'system') applyAppearance(); };
+    if(colorMode.addEventListener) colorMode.addEventListener('change', updateSystemTheme);
+    else if(colorMode.addListener) colorMode.addListener(updateSystemTheme);
+  }
+  applyAppearance();
+
   function get(key) {
     return key ? _settings[key] : Object.assign({}, _settings);
   }
@@ -290,9 +357,28 @@ const FARM_SETTINGS = (() => {
     if (!el) return;
 
     const s = _settings;
+    const appearance = _appearance;
     const hasCoords = !!s.latitude && !!s.longitude;
 
     el.innerHTML = `
+      <!-- Appearance -->
+      <div class="settings-card appearance-card">
+        <div class="settings-card-title">✦ Appearance</div>
+        <div class="appearance-label">Theme</div>
+        <div class="appearance-choices" role="group" aria-label="App appearance">
+          <button class="appearance-choice" data-appearance-theme="system" aria-pressed="${appearance.theme==='system'}" onclick="FARM_SETTINGS.setThemePreference('system')"><span class="appearance-choice-icon">◐</span>System</button>
+          <button class="appearance-choice" data-appearance-theme="dark" aria-pressed="${appearance.theme==='dark'}" onclick="FARM_SETTINGS.setThemePreference('dark')"><span class="appearance-choice-icon">☾</span>Night</button>
+          <button class="appearance-choice" data-appearance-theme="light" aria-pressed="${appearance.theme==='light'}" onclick="FARM_SETTINGS.setThemePreference('light')"><span class="appearance-choice-icon">☼</span>Day</button>
+        </div>
+        <div class="appearance-label" style="margin-top:14px">Accent color</div>
+        <div class="accent-choices" role="group" aria-label="Accent color">
+          <button class="accent-choice accent-field" data-appearance-accent="field" aria-pressed="${appearance.accent==='field'}" onclick="FARM_SETTINGS.setAccent('field')"><span></span>Field</button>
+          <button class="accent-choice accent-sky" data-appearance-accent="sky" aria-pressed="${appearance.accent==='sky'}" onclick="FARM_SETTINGS.setAccent('sky')"><span></span>Sky</button>
+          <button class="accent-choice accent-harvest" data-appearance-accent="harvest" aria-pressed="${appearance.accent==='harvest'}" onclick="FARM_SETTINGS.setAccent('harvest')"><span></span>Harvest</button>
+        </div>
+        <div class="appearance-note">Your visual preferences stay on this device and do not alter farm records.</div>
+      </div>
+
       <!-- Farm Identity -->
       <div class="settings-card">
         <div class="settings-card-title">🏡 Farm Identity</div>
@@ -558,6 +644,10 @@ const FARM_SETTINGS = (() => {
     setAll,
     load,
     save: () => save(_settings),
+    toggleTheme,
+    setThemePreference,
+    setAccent,
+    getAppearance: () => Object.assign({}, _appearance),
     applyToDOM,
     buildWeatherURL,
     isSetupDone,

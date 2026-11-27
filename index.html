@@ -2,18 +2,36 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' capacitor: blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: capacitor: https:; connect-src 'self' https://*.supabase.co https://api.open-meteo.com https://nominatim.openstreetmap.org; font-src 'self' data:; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self' blob:;">
-<meta name="theme-color" content="#123d32">
+<meta name="theme-color" content="#071510">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Villicus">
 <title>Villicus</title>
+<script>
+(() => {
+  const key = 'villicus_appearance_v1';
+  const modes = ['dark', 'light', 'system'];
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || '{}');
+    const preference = modes.includes(saved.theme) ? saved.theme : 'dark';
+    const systemDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.dataset.themePreference = preference;
+    document.documentElement.dataset.theme = preference === 'system' ? (systemDark ? 'dark' : 'light') : preference;
+    document.documentElement.dataset.accent = ['field', 'sky', 'harvest'].includes(saved.accent) ? saved.accent : 'field';
+  } catch (_) {
+    document.documentElement.dataset.theme = 'dark';
+    document.documentElement.dataset.themePreference = 'dark';
+    document.documentElement.dataset.accent = 'field';
+  }
+})();
+</script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-96.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=erp-2026-11-20">
+<link rel="stylesheet" href="style.css?v=design-2026-11-27">
 </head>
 <body>
 
@@ -35,6 +53,9 @@
   <div class="hdr-top">
     <div class="header-brand"><div class="brand-lockup"><img class="brand-mark" src="icons/villicus-mark-light.svg" alt=""><div class="app-name">Villi<span>cus</span></div></div><div class="hdr-sub">My Farm</div></div>
     <div class="hdr-actions">
+      <button class="theme-toggle" id="theme-toggle" onclick="FARM_SETTINGS.toggleTheme()" aria-label="Switch to light appearance" title="Switch appearance">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+      </button>
       <div class="wx-pill" onclick="showPage('weather')" id="hdr-wx-pill">⛅ —°C</div>
       <div class="net-pill" id="net-status">Online</div>
     </div>
@@ -46,10 +67,12 @@
 
 <!-- ===== DASHBOARD ===== -->
 <div class="page active" id="page-dash">
-  <div class="dash-hero"><div class="dash-season" id="dash-season-label">Season Overview</div><div class="dash-title" id="dash-total-rev">—</div><div class="dash-sub">Total farm revenue this season</div></div>
-  <div class="stat-row">
-    <div class="stat-card"><div class="stat-label">Your Share</div><div class="stat-val" id="dash-owner-share">—</div><div class="stat-sub">After deductions</div></div>
-    <div class="stat-card"><div class="stat-label">Partner Share</div><div class="stat-val" id="dash-partner-share">—</div><div class="stat-sub">Net after expenses</div></div>
+  <div class="dash-overview">
+    <div class="dash-hero"><div class="dash-season" id="dash-season-label">Season Overview</div><div class="dash-title" id="dash-total-rev">—</div><div class="dash-sub">Total farm revenue this season</div><div class="dash-hero-art" aria-hidden="true"><svg viewBox="0 0 220 150"><path d="M8 130c48-40 92-44 204-8M14 146c53-35 104-37 198-3M28 150c51-26 100-26 169-2"/><path d="M111 128V53m0 44C81 95 68 78 63 54c27 1 43 15 48 43Zm0-16c27-4 43-21 46-46-25 4-41 18-46 46Zm0-32c-13-14-14-30-6-47 12 13 14 28 6 47Z"/></svg></div></div>
+    <div class="stat-row">
+      <div class="stat-card"><div class="stat-label">Your Share</div><div class="stat-val" id="dash-owner-share">—</div><div class="stat-sub">After deductions</div></div>
+      <div class="stat-card"><div class="stat-label">Partner Share</div><div class="stat-val" id="dash-partner-share">—</div><div class="stat-sub">Net after expenses</div></div>
+    </div>
   </div>
   <div id="dash-wx-widget" style="margin:10px 12px 0;background:linear-gradient(90deg,#1565c0,#1976d2);border-radius:14px;padding:12px 14px;color:#fff;cursor:pointer" onclick="showPage('weather')">
     <div style="display:flex;align-items:center;justify-content:space-between">
@@ -66,15 +89,15 @@
   <!-- ENGINE: Unified Operations Strip -->
   <div class="sh"><div class="st">🧠 Farm Intelligence</div><div class="sl2" onclick="showPage('engine')">Full View ›</div></div>
   <div style="padding:0 12px 4px" id="engine-dash-strip">
-    <div style="font-size:12px;color:var(--g4);padding:8px 0">⏳ Computing farm intelligence…</div>
+    <div class="skeleton-line" style="width:78%" aria-label="Loading farm intelligence"></div>
   </div>
   <div class="sh"><div class="st">📊 Market Prices</div><div class="sl2" onclick="showPage('market')">Full View ›</div></div>
   <div style="padding:0 12px 4px" id="market-dash-strip">
-    <div style="font-size:12px;color:var(--g4);padding:8px 0">⏳ Loading mandi prices…</div>
+    <div class="skeleton-line" style="width:62%" aria-label="Loading market prices"></div>
   </div>
   <div class="sh"><div class="st">🌾 Crop Execution</div><div class="sl2" onclick="showPage('tracker')">All Trackers ›</div></div>
   <div style="padding:0 12px 4px" id="tracker-dash-strip">
-    <div style="font-size:12px;color:var(--g4);padding:8px 0">⏳ Loading crop trackers…</div>
+    <div class="skeleton-line" style="width:70%" aria-label="Loading crop tracker"></div>
   </div>
   <div id="dash-backup-banner" style="padding:0 12px"></div>
   <div id="dash-khata-card" style="padding:0 12px"></div>

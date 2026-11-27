@@ -1732,6 +1732,21 @@ function renderDashIfActive() {
 }
 
 function showPage(p) {
+  const route = p === 'liab' || p === 'receivables' ? 'khata' : p === 'fields' ? 'mgmt' : p;
+  const active = document.querySelector('.page.active');
+  const target = document.getElementById('page-' + route);
+  const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(target && active && target !== active && typeof document.startViewTransition === 'function' && !reduced) {
+    try {
+      const transition = document.startViewTransition(() => showPageNow(p));
+      if(transition && transition.finished) transition.finished.catch(() => {});
+      return;
+    } catch(e) {}
+  }
+  showPageNow(p);
+}
+
+function showPageNow(p) {
   if(p === 'liab' || p === 'receivables') p = 'khata';
   // Legacy field links now open the single field management surface in Master Data.
   if(p === 'fields') p = 'mgmt';
