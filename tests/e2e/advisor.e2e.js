@@ -242,7 +242,10 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   const climateFetch=w.fetch;
   w.fetch=(url,options)=>{if(String(url).startsWith('https://archive-api.open-meteo.com/'))climateArchiveCalls++;if(String(url).startsWith('https://climate-api.open-meteo.com/'))climateProjectionCalls++;return climateFetch(url,options);};
   ev(`FARM_SETTINGS.setAll({latitude:29.4,longitude:71.7,locationName:'Climate test farm'});showPage('engine');FARM_ADVISOR.showTab('climate')`);
-  check('Climate Timing tab renders with the historical source and explicit location-data notice', /Climate timing and historical field context/.test(d.getElementById('engine-page-content').textContent)&&/Open-Meteo/.test(d.getElementById('engine-page-content').textContent)&&/coordinates are sent/.test(d.getElementById('engine-page-content').textContent));
+  const climatePanel = d.getElementById('engine-page-content');
+  const climateTitle = climatePanel.querySelector('.ct-hero h2')?.textContent.trim() || '';
+  const climateDisclosure = climatePanel.querySelector('.ct-explainer')?.textContent || '';
+  check('Climate Timing tab renders its title, historical source, and location-data notice', climateTitle === 'Climate timing' && /ERA5-Land/.test(climateDisclosure) && /Open-Meteo/.test(climateDisclosure) && /coordinates are sent/i.test(climateDisclosure));
   ev(`FARM_CLIMATE_TIMING.setCrop('wheat')`);
   const climateText=d.getElementById('engine-page-content').textContent;
   check('South Punjab wheat climate view shows the sourced Bahawalpur trial and its one-season transfer limit', /Bahawalpur wheat sowing-date field trial/.test(climateText)&&/one Bahawalpur season/i.test(climateText)&&/PASTIC|Pakistan Journal of Agricultural Sciences/i.test(climateText));
