@@ -657,6 +657,7 @@
     <div class="fp" onclick="filterInventory(this,'Other')">Other</div>
   </div>
   <div id="inv-summary" style="padding:0 12px 6px"></div>
+  <div id="inv-purchase-report" style="padding:0 12px 8px"></div>
   <div style="padding:0 12px 80px" id="inv-list"></div>
 </div>
 
@@ -984,23 +985,27 @@
           </div>
           <div class="fg" id="amount-only-cost-row"><label class="fl">Total Amount</label><input class="fi" type="number" inputmode="decimal" placeholder="0" id="total-cost" oninput="calcDistribution()"></div>
           <div class="fg" id="paid-by-section">
-            <label class="fl" id="paid-by-label">Paid By</label>
+            <label class="fl" id="paid-by-label">Who actually paid?</label>
             <div class="pb-row" id="paid-by-row">
               <button class="pb-btn selected" data-val="owner" onclick="selectPaidBy(this,'owner')">🧑 You</button>
               <button class="pb-btn" data-val="partner" onclick="selectPaidBy(this,'partner')">🤝 Partner</button>
-              <button class="pb-btn" data-val="split" onclick="selectPaidBy(this,'split')">⚖️ Split</button>
+              <button class="pb-btn" data-val="split" onclick="selectPaidBy(this,'split')">⚖️ Split amounts</button>
             </div>
             <div class="fg hidden" id="act-partner-payer-wrap" style="margin-top:8px">
               <label class="fl">Partner who paid / received</label>
               <select class="fsel" id="act-paid-partner"></select>
+            </div>
+            <div id="act-payer-contributions" class="hidden" style="margin-top:8px;background:#fff;border:1px solid var(--g2);border-radius:8px;padding:9px">
+              <div style="font-size:11px;color:var(--g4);margin-bottom:6px">Enter amounts each person actually paid. This is separate from the expense cost-share percentages below.</div>
+              <div id="act-payer-amount-rows"></div>
             </div>
             <div id="settlement-preview" class="hidden" style="font-size:12px;margin-top:5px;padding:6px 10px;background:var(--gp);border-radius:7px;color:var(--gm)"></div>
           </div>
         </div>
         <!-- Share override -->
         <div class="share-override" id="activity-share-override">
-          <div class="so-title">Contribution Split</div>
-          <div id="act-share-hint" style="font-size:11px;color:var(--gm);margin-bottom:6px"></div>
+          <div class="so-title">Expense cost responsibility</div>
+          <div id="act-share-hint" style="font-size:11px;color:var(--gm);margin-bottom:6px">This percentage is the share each side bears. It is separate from who paid cash.</div>
           <div class="so-row">
             <div><div class="so-label" style="color:var(--gm)">Owner %</div><input class="fi-sm" type="number" id="act-owner-pct" value="50" min="0" max="100" oninput="syncSplit('owner')"></div>
             <div class="so-eq">+</div>

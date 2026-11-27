@@ -1561,6 +1561,16 @@ function khSyncInputPurchase(purchase, purchaseId) {
   if(!party) return [];
   const now=new Date().toISOString();
   const common={partyId:party.id,date:purchase.date,method:'',ref:'',attachments:[],createdAt:now,inputPurchaseId:id};
+  if(purchase.fundingModelV1) {
+    const ownerPaid=Math.max(0,Number(purchase.ownerPaidAmount)||0), ownerCredit=Math.max(0,Number(purchase.ownerCreditAmount)||0), ownerTotal=khR2(ownerPaid+ownerCredit);
+    if(ownerTotal<=0) return [];
+    const ownerFraction=Number(purchase.total)>0?ownerTotal/Number(purchase.total):0;
+    const ownerQty=purchase.quantity!=null?khR2(Number(purchase.quantity)*ownerFraction):'';
+    const goods={...common,id:uid(),sign:-1,mode:'goods',amount:ownerTotal,item:purchase.itemName||'Input purchase',qty:ownerQty,unit:purchase.unitLabel||'',rate:purchase.rate||'',dueDate:ownerCredit>0?(purchase.dueDate||''):'',note:'Your share of input purchase',farm:null};
+    S.khataEntries.push(goods);
+    if(ownerPaid>0) S.khataEntries.push({...common,id:uid(),sign:1,mode:'money',amount:khR2(ownerPaid),note:`You paid at input purchase · ${purchase.itemName||''}`.trim(),dueDate:'',payerType:'owner'});
+    return S.khataEntries.filter(e=>e.inputPurchaseId===id).map(e=>e.id);
+  }
   const goods={...common,id:uid(),sign:-1,mode:'goods',amount:khR2(purchase.total),item:purchase.itemName||'Input purchase',qty:purchase.quantity||'',unit:purchase.unitLabel||'',rate:purchase.rate||'',dueDate:Number(purchase.paidAmount)<Number(purchase.total)?(purchase.dueDate||''):'',note:'Input purchase',farm:null};
   S.khataEntries.push(goods);
   const paid=Math.min(Number(purchase.total)||0,Math.max(0,Number(purchase.paidAmount)||0));

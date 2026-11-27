@@ -551,7 +551,18 @@ function afmSettlementPartnerId(settlement, state) {
 }
 
 function afmActivityBalanceContribution(activity, partnerId, state) {
-  if(!afmIsMoneyActivity(activity) || !(Number(activity.amount) > 0) || !activity.paidBy || activity.paidBy === 'split') return 0;
+  state = state || S;
+  if(!afmIsMoneyActivity(activity) || !(Number(activity.amount) > 0)) return 0;
+  if(activity.payerContributionsSnapshotV1 && Array.isArray(activity.payerContributions)) {
+    const shares=afmPartnerShareRows(activity,state);
+    const partnerIds=partnerId?[String(partnerId)]:[...new Set([...shares.map(row=>String(row.partnerId)),...activity.payerContributions.filter(row=>row.type==='partner'&&row.partnerId).map(row=>String(row.partnerId))])];
+    return afmRoundMoney(partnerIds.reduce((sum,pid)=>{
+      const share=afmPartnerShareAmount(activity,pid,state);
+      const receivedOrPaid=activity.payerContributions.filter(row=>row.type==='partner'&&String(row.partnerId)===pid).reduce((n,row)=>n+(Number(row.amount)||0),0);
+      return sum+(activity.type==='Sale'?receivedOrPaid-share:share-receivedOrPaid);
+    },0));
+  }
+  if(!activity.paidBy || activity.paidBy === 'split') return 0;
   const ownerAmt = shareAmount(activity, 'owner');
   const partnerAmt = afmPartnerShareAmount(activity, partnerId, state);
   if(activity.paidBy === 'owner') return activity.type === 'Sale' ? -partnerAmt : partnerAmt;
@@ -601,7 +612,7 @@ function afmSettlementItemsForPartner(partnerId, excludePaymentId, state) {
   const ids = partnerId ? [String(partnerId)] : [''];
   const result = [];
   (state.activities || []).forEach(activity => {
-    if(!afmIsMoneyActivity(activity) || !(Number(activity.amount) > 0) || !activity.paidBy || activity.paidBy === 'split') return;
+    if(!afmIsMoneyActivity(activity) || !(Number(activity.amount) > 0) || (!activity.paidBy && !activity.payerContributionsSnapshotV1) || (activity.paidBy === 'split' && !activity.payerContributionsSnapshotV1)) return;
     ids.forEach(pid => {
       const contribution = afmActivityBalanceContribution(activity, pid || undefined, state);
       if(Math.abs(contribution) < 0.005) return;
@@ -5091,7 +5102,7 @@ function editAct(id) {
     </div>
     <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:pointer"><input type="checkbox" id="ea-lp" ${a.laborPartnerOnly?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:13px;color:#880e4f">Partner Labor (deduct from partner share only)</span></label>
     <label style="display:flex;align-items:center;gap:8px;margin-bottom:12px;cursor:pointer"><input type="checkbox" id="ea-lo" ${a.laborOwnerOnly?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:13px;color:var(--gm)">Owner Labor (deduct from owner share only)</span></label>
-    ${!isH ? `<div class="fg"><label class="fl">${a.type==='Sale'?'Received By':'Paid By'}</label><div class="pb-row"><button class="pb-btn ${(a.paidBy||'owner')==='owner'?'selected':''}" data-val="owner" onclick="eaPaidBy(this,'owner')">🧑 You</button><button class="pb-btn ${a.paidBy==='partner'?'selected':''}" data-val="partner" onclick="eaPaidBy(this,'partner')">🤝 Partner</button><button class="pb-btn ${a.paidBy==='split'?'selected':''}" data-val="split" onclick="eaPaidBy(this,'split')">⚖️ Split</button></div>${(S.partners||[]).length>1?`<select class="fsel" style="margin-top:8px" id="ea-paid-partner"><option value="">Select partner</option>${S.partners.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(a.paidByPartnerId||a.partnerId||afmPrimaryPartnerId())?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`:''}</div>` : ''}
+    ${!isH ? `<div class="fg"><label class="fl">${a.type==='Sale'?'Who received it?':'Who actually paid?'}</label><div class="pb-row"><button class="pb-btn ${(a.paidBy||'owner')==='owner'?'selected':''}" data-val="owner" onclick="eaPaidBy(this,'owner')">🧑 You</button><button class="pb-btn ${a.paidBy==='partner'?'selected':''}" data-val="partner" onclick="eaPaidBy(this,'partner')">🤝 Partner</button><button class="pb-btn ${a.paidBy==='split'?'selected':''}" data-val="split" onclick="eaPaidBy(this,'split')">⚖️ Split amounts</button></div>${(S.partners||[]).length?`<select class="fsel ${a.paidBy==='partner'?'':'hidden'}" style="margin-top:8px" id="ea-paid-partner"><option value="">Select partner</option>${S.partners.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(a.paidByPartnerId||a.partnerId||afmPrimaryPartnerId())?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`:''}<div id="ea-payer-amounts" class="${a.paidBy==='split'?'':'hidden'}" style="margin-top:8px;background:var(--g1);padding:8px;border-radius:8px"><div class="sub">Actual payer amounts are separate from the cost share percentages.</div><div class="frow"><div class="fg"><label class="fl">You ${a.type==='Sale'?'received':'paid'} (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="any" id="ea-payer-owner" value="${esc((a.payerContributions||[]).find(row=>row.type==='owner')?.amount??'')}"></div><div class="fg"><label class="fl">Bill amount</label><div class="fi">${esc(afmCurrencyLabel())} ${Number(a.amount||0).toLocaleString()}</div></div></div>${(S.partners||[]).map((p,i)=>`<div class="fg"><label class="fl">${esc(p.name)} ${a.type==='Sale'?'received':'paid'} (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="any" id="ea-payer-partner-${i}" data-partner-id="${esc(p.id)}" value="${esc((a.payerContributions||[]).find(row=>row.type==='partner'&&String(row.partnerId)===String(p.id))?.amount??'')}"></div>`).join('')}</div></div>` : ''}
     <div style="background:var(--bll);border-radius:9px;padding:10px 12px;margin:8px 0 12px">
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--bl);font-weight:700">
         <input type="checkbox" id="ea-wx-enabled" ${wxOn?'checked':''} onchange="toggleEditWeatherFields()" style="width:18px;height:18px;accent-color:var(--bl)"> Track in weather action log
@@ -5113,6 +5124,9 @@ function editAct(id) {
 function eaPaidBy(el, val) {
   document.querySelectorAll('#generic-modal-body .pb-btn').forEach(b => b.classList.remove('selected'));
   el.classList.add('selected');
+  document.getElementById('ea-payer-amounts')?.classList.toggle('hidden',val!=='split');
+  const partner=document.getElementById('ea-paid-partner');
+  if(partner) partner.classList.toggle('hidden',val!=='partner');
 }
 
 function toggleEditWeatherFields() {
@@ -5137,6 +5151,21 @@ function saveEditAct(id) {
   if(!Number.isFinite(_eaAmt) || _eaAmt < 0) { toast('⚠️ Enter a valid amount (not negative)'); return; }
   if(_eaAmt === 0 && !['Irrigation','Weather Action'].includes(document.getElementById('ea-type').value)) { toast('⚠️ Enter amount'); return; }
   const wxEnabled = document.getElementById('ea-wx-enabled')?.checked || document.getElementById('ea-type').value === 'Weather Action';
+  const paidBy=document.querySelector('#generic-modal-body .pb-btn.selected')?.dataset.val||'owner';
+  let payerContributions=null;
+  if(_eaUnit==='money'&&_eaAmt>0&&afmIsMoneyActivity({type:document.getElementById('ea-type').value,amount:_eaAmt,unit:_eaUnit})) {
+    if(paidBy==='split') {
+      const ownerPaid=Math.max(0,Number(document.getElementById('ea-payer-owner')?.value)||0), rows=ownerPaid?[{type:'owner',amount:ownerPaid}]:[];
+      (S.partners||[]).forEach((partner,index)=>{ const value=Math.max(0,Number(document.getElementById(`ea-payer-partner-${index}`)?.value)||0); if(value>0) rows.push({type:'partner',partnerId:String(partner.id),amount:value}); });
+      const sum=rows.reduce((n,row)=>n+row.amount,0);
+      if(Math.abs(sum-_eaAmt)>Math.max(0.02,_eaAmt*0.00001)) { toast(`⚠️ Payer amounts must equal the bill total (${afmCurrencyLabel()} ${_eaAmt.toLocaleString()}).`); return; }
+      payerContributions=rows;
+    } else if(paidBy==='partner') {
+      const partnerId=document.getElementById('ea-paid-partner')?.value||afmPrimaryPartnerId();
+      if(!partnerId) { toast('⚠️ Choose the partner who paid or received this amount.'); return; }
+      payerContributions=[{type:'partner',partnerId:String(partnerId),amount:_eaAmt}];
+    } else payerContributions=[{type:'owner',amount:_eaAmt}];
+  }
   const updated = {
     ...prev,
     id,
@@ -5155,7 +5184,7 @@ function saveEditAct(id) {
     partnerShares: [],
     laborPartnerOnly: isLP,
     laborOwnerOnly: isLO,
-    paidBy: document.querySelector('#generic-modal-body .pb-btn.selected')?.dataset.val || 'owner',
+    paidBy,
     paidByPartnerId: document.getElementById('ea-paid-partner')?.value || prev.paidByPartnerId || afmPrimaryPartnerId(),
     weatherTrigger: wxEnabled ? (document.getElementById('ea-wx-trigger')?.value || '') : '',
     weatherActionType: wxEnabled ? (document.getElementById('ea-wx-action-type')?.value || '') : '',
@@ -5165,6 +5194,12 @@ function saveEditAct(id) {
     sourceId: prev.sourceId,
     attachments: editActivityAttachmentDraft.slice(),
   };
+  if(payerContributions) {
+    updated.payerContributions=payerContributions;
+    updated.payerContributionsSnapshotV1=true;
+  }
+  updated.partnerShares=afmPartnerShareRows({...updated,partnerShares:[],partnerSharesSnapshotV1:false,partnerSharesAuto:false},S);
+  updated.partnerSharesSnapshotV1=true;
   if(prev.realizedSaleRate && Number(prev.realizedSaleQty)>0) updated.realizedSaleRate=afmRoundMoney(_eaAmt/Number(prev.realizedSaleQty));
   if(!updated.cycleId) {
     const inferred = findCycleForActivity(updated);
@@ -5226,6 +5261,7 @@ function repeatActivity(id) {
 // ================================================================
 let actType = null, selFields = {}, actPaidBy = 'owner';
 let _actShareTouched = false;
+let actPayerAmountsDraft = {owner:'', partners:{}};
 
 function selectPaidBy(el, val) {
   actPaidBy = val;
@@ -5238,30 +5274,71 @@ function selectPaidBy(el, val) {
 function toggleActivityPayerSelect() {
   const wrap = document.getElementById('act-partner-payer-wrap');
   const select = document.getElementById('act-paid-partner');
-  if(!wrap || !select) return;
-  select.innerHTML = (S.partners || []).map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
-  if(!select.value) select.value = afmPrimaryPartnerId();
-  wrap.classList.toggle('hidden', actPaidBy !== 'partner' || !S.partners?.length);
+  if(wrap && select) {
+    const selected=select.value||afmPrimaryPartnerId();
+    select.innerHTML = (S.partners || []).map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+    if(selected && (S.partners||[]).some(p=>String(p.id)===String(selected))) select.value=selected;
+    wrap.classList.toggle('hidden', actPaidBy !== 'partner' || !S.partners?.length);
+  }
+  renderActivityPayerAmounts();
+}
+
+function renderActivityPayerAmounts() {
+  const host=document.getElementById('act-payer-amount-rows');
+  const wrap=document.getElementById('act-payer-contributions');
+  if(!host||!wrap) return;
+  wrap.classList.toggle('hidden',actPaidBy!=='split');
+  if(actPaidBy!=='split') return;
+  const total=Number(document.getElementById('total-cost')?.value)||0;
+  const action=actType==='Sale'?'received':'paid';
+  host.innerHTML=`<div class="frow"><div class="fg"><label class="fl">You ${action} (${afmCurrencyLabel()})</label><input class="fi" type="number" min="0" step="any" id="act-payer-owner-amount" value="${esc(actPayerAmountsDraft.owner)}" oninput="setActivityPayerDraft('owner','',this.value)"></div><div class="fg"><label class="fl">Bill total</label><div class="fi" id="act-payer-total" style="background:var(--g1)">${afmCurrencyLabel()} ${total.toLocaleString()}</div></div></div>`+
+    (S.partners||[]).map((partner,index)=>`<div class="fg"><label class="fl">${esc(partner.name)} ${action} (${afmCurrencyLabel()})</label><input class="fi" type="number" min="0" step="any" id="act-payer-partner-${index}" data-partner-id="${esc(partner.id)}" value="${esc(actPayerAmountsDraft.partners[String(partner.id)]??'')}" oninput="setActivityPayerDraft('partner','${esc(partner.id)}',this.value)"></div>`).join('');
+}
+
+function setActivityPayerDraft(type, partnerId, value) {
+  if(type==='owner') actPayerAmountsDraft.owner=value;
+  else actPayerAmountsDraft.partners[String(partnerId)]=value;
+  updateSettlementPreview();
+}
+
+function readActivityPayerContributions(total) {
+  const amount=Math.max(0,Number(total)||0);
+  if(actPaidBy==='owner') return {ok:true,rows:amount?[{type:'owner',amount}]:[]};
+  if(actPaidBy==='partner') {
+    const partnerId=document.getElementById('act-paid-partner')?.value||afmPrimaryPartnerId();
+    if(!partnerId) return {ok:false,error:'Choose the partner who paid or received this amount.'};
+    return {ok:true,rows:amount?[{type:'partner',partnerId:String(partnerId),amount}]:[]};
+  }
+  const ownerAmount=Math.max(0,Number(document.getElementById('act-payer-owner-amount')?.value??actPayerAmountsDraft.owner)||0);
+  const rows=ownerAmount?[{type:'owner',amount:ownerAmount}]:[];
+  (S.partners||[]).forEach((partner,index)=>{
+    const paid=Math.max(0,Number(document.getElementById(`act-payer-partner-${index}`)?.value??actPayerAmountsDraft.partners[String(partner.id)])||0);
+    if(paid>0) rows.push({type:'partner',partnerId:String(partner.id),amount:paid});
+  });
+  const sum=rows.reduce((n,row)=>n+row.amount,0);
+  if(Math.abs(sum-amount)>Math.max(0.02,amount*0.00001)) return {ok:false,error:`Actual payment amounts must equal the bill total (${afmCurrencyLabel()} ${amount.toLocaleString()}).`};
+  return {ok:true,rows};
 }
 
 function updateSettlementPreview() {
   const total = parseFloat(document.getElementById('total-cost')?.value)||0;
   const spEl = document.getElementById('settlement-preview');
   if(!spEl) return;
-  if(!total || actPaidBy === 'split') { spEl.classList.add('hidden'); return; }
+  if(!total) { spEl.classList.add('hidden'); return; }
   spEl.classList.remove('hidden');
   const op = afmClampPct(document.getElementById('act-owner-pct')?.value, 50);
-  const ownerAmt = Math.round(total * op/100);
-  const partnerAmt = total - ownerAmt;
-  const partnerName = afmPartnerLabel();
   const isSale = actType === 'Sale';
-  if(actPaidBy === 'owner') {
-    spEl.innerHTML = isSale ? `→ You received all. You owe partner <b>${fmtRs(partnerAmt)}</b>` : `→ ${esc(partnerName)} owes you <b>${fmtRs(partnerAmt)}</b>`;
-    spEl.style.background = 'var(--bll)'; spEl.style.color = 'var(--bl)';
-  } else {
-    spEl.innerHTML = isSale ? `→ Partner received all. Partner owes you <b>${fmtRs(ownerAmt)}</b>` : `→ You owe ${esc(partnerName)} <b>${fmtRs(ownerAmt)}</b>`;
-    spEl.style.background = 'var(--al)'; spEl.style.color = '#856404';
-  }
+  const payments=readActivityPayerContributions(total);
+  if(!payments.ok) { spEl.textContent=payments.error; spEl.style.background='var(--al)'; spEl.style.color='#856404'; return; }
+  const basis={amount:total,ownerPct:op,partnerPct:100-op,fieldIds:Object.keys(selFields||{}),fields:selectedActivityFieldNames()};
+  const rows=(S.partners||[]).map(partner=>{
+    const share=afmPartnerShareAmount(basis,partner.id,S);
+    const paid=payments.rows.filter(row=>row.type==='partner'&&String(row.partnerId)===String(partner.id)).reduce((n,row)=>n+row.amount,0);
+    const balance=isSale?paid-share:share-paid;
+    return {name:partner.name,balance};
+  }).filter(row=>Math.abs(row.balance)>=0.005);
+  spEl.innerHTML=rows.length?rows.map(row=>row.balance>0?`${esc(row.name)} owes you <b>${fmtRs(Math.abs(row.balance))}</b>`:`You owe ${esc(row.name)} <b>${fmtRs(Math.abs(row.balance))}</b>`).join('<br>'):'Payer amounts match each partner’s cost share.';
+  spEl.style.background='var(--bll)'; spEl.style.color='var(--bl)';
 }
 
 function selectedActivityFieldNames() {
@@ -5327,6 +5404,7 @@ function openAddActivity(type) {
   activityAttachmentDraft = [];
   actType = null;
   actPaidBy = 'owner';
+  actPayerAmountsDraft = {owner:'', partners:{}};
   _actShareTouched = false;
   try { refreshStockUseSection(); } catch(_) {}
   document.querySelectorAll('.fchip').forEach(c => c.classList.remove('selected'));
@@ -5406,6 +5484,7 @@ function toggleField(el, fid, acres) {
 
 function calcDistribution() {
   const total = parseFloat(document.getElementById('total-cost')?.value)||0;
+  const payerTotal=document.getElementById('act-payer-total'); if(payerTotal) payerTotal.textContent=`${afmCurrencyLabel()} ${total.toLocaleString()}`;
   const fields = Object.keys(selFields);
   if(!fields.length || total<=0) { document.getElementById('dist-preview').classList.add('hidden'); return; }
   document.getElementById('dist-preview').classList.remove('hidden');
@@ -5434,7 +5513,7 @@ function syncSplit(caller) {
   if(caller==='owner') { opEl.value = clamped; ppEl.value = 100 - clamped; }
   else { ppEl.value = clamped; opEl.value = 100 - clamped; }
   if(warnEl) warnEl.style.display = 'none';
-  updateSharePreview();
+  updateSharePreview(); updateSettlementPreview();
 }
 
 function eaSyncSplit(caller) {
@@ -5474,6 +5553,15 @@ function saveActivity() {
     unit = 'money';
     if(!isIrr && !isWeather && !amount) { toast('⚠️ Enter amount'); return; }
   }
+  const stockId=(!isH&&STOCK_CATEGORY_BY_TYPE[actType])?(document.getElementById('stock-item')?.value||''):'';
+  const stockItem=stockId?(S.inventory||[]).find(i=>i.id===stockId)||null:null;
+  const stockFundingManaged=!!(stockItem&&Array.isArray(stockItem.fundingMix)&&stockItem.fundingMix.length);
+  let stockQty=0;
+  let payerContributions={ok:true,rows:[]};
+  if(!isH && amount>0 && unit==='money' && afmIsMoneyActivity({type:actType,amount,unit}) && !stockFundingManaged) {
+    payerContributions=readActivityPayerContributions(amount);
+    if(!payerContributions.ok) { toast(`⚠️ ${payerContributions.error}`); return; }
+  }
   const _opRaw = parseFloat(document.getElementById('act-owner-pct')?.value);
   const op = Number.isFinite(_opRaw) ? Math.min(100, Math.max(0, _opRaw)) : 50;
   const pp = 100-op;
@@ -5501,20 +5589,26 @@ function saveActivity() {
     weatherOutcome: wxEnabled ? (document.getElementById('act-wx-outcome')?.value.trim() || '') : '',
     attachments: activityAttachmentDraft.slice(),
   };
+  if(payerContributions.rows.length || (!isH && amount>0 && unit==='money' && afmIsMoneyActivity(newAct))) {
+    newAct.payerContributions=payerContributions.rows.map(row=>({...row}));
+    newAct.payerContributionsSnapshotV1=true;
+    newAct.partnerShares=afmPartnerShareRows(newAct,S);
+    newAct.partnerSharesSnapshotV1=true;
+  }
   newAct.cropId=afmCropIdFor(newAct);
   if(!newAct.cycleId) {
     const inferred = findCycleForActivity(newAct);
     if(inferred) newAct.cycleId = inferred.id;
   }
-  let stockItem = null, stockQty = 0;
-  const stockId = (!isH && STOCK_CATEGORY_BY_TYPE[actType]) ? (document.getElementById('stock-item')?.value || '') : '';
   if(stockId) {
-    stockItem = (S.inventory || []).find(i => i.id === stockId) || null;
     stockQty = parseFloat(document.getElementById('stock-qty')?.value) || 0;
     if(stockItem && !(stockQty > 0)) { toast('⚠️ Enter how much stock was used'); return; }
     if(stockItem && stockItem.qty !== null && stockItem.qty !== undefined && stockQty > stockItem.qty &&
        !confirm(`Only ${stockItem.qty} ${stockItem.unit || ''} of ${stockItem.name} is in stock, but you entered ${stockQty}.\n\nUse it anyway? Stock will show a negative balance.`)) return;
     if(stockItem) newAct.inventoryUse = {itemId: stockItem.id, name: stockItem.name, qty: stockQty, unit: stockItem.unit || '', unitCost: parseFloat(document.getElementById('stock-unit-cost')?.value) || stockItem.costPerUnit || 0};
+  }
+  if(stockFundingManaged) {
+    newAct.paidBy=''; delete newAct.payerContributions; delete newAct.payerContributionsSnapshotV1;
   }
   if(isH) {
     const _hp = parseFloat(document.getElementById('harvest-price')?.value) || 0;
@@ -8256,6 +8350,9 @@ function renderInventory() {
       +`<div style="font-size:12px;color:var(--g4);margin:0 2px 8px">Stock on hand (consumables): <b style="color:var(--g7)">${fmtRs(Math.round(S.inventory.filter(i=>i.category!=='Equipment'&&i.status!=='finished').reduce((t,i)=>t+Math.max(0,i.qty||0)*(i.costPerUnit||0),0)))}</b> - costed to crops when used</div>`;
   }
 
+  const purchaseReportEl=document.getElementById('inv-purchase-report');
+  if(purchaseReportEl&&typeof INPUT_PURCHASES!=='undefined') purchaseReportEl.innerHTML=INPUT_PURCHASES.renderPurchaseLedger();
+
   // List
   const el = document.getElementById('inv-list');
   if(!el) return;
@@ -8328,7 +8425,7 @@ function openInventoryModal(id) {
   const item = id ? (S.inventory||[]).find(x=>x.id===id) : null;
   document.getElementById('generic-modal-title').textContent = id?'Edit Item':'Add Inventory Item';
   document.getElementById('generic-modal-body').innerHTML = `
-    ${!id?`<div class="hf-owe" style="margin:0 0 8px">Use <b>Record Purchase</b> for seed, fertilizer and spray bought now. This form is for equipment, other items, or an opening stock balance already on hand.</div>`:''}
+    ${!id?`<div class="hf-owe" style="margin:0 0 8px">Use <b>Record Purchase</b> for consumable stock bought now so amount contributors and units are recorded. This form is for equipment or a starting stock balance already on hand.</div>`:''}
     <div class="fg"><label class="fl">Item Name</label><input class="fi" id="iv-name" value="${item?.name||''}" placeholder="e.g. Imidacloprid 200SL"></div>
     <div class="frow">
       <div class="fg"><label class="fl">Category</label><select class="fsel" id="iv-cat" onchange="toggleEqFields(this.value);toggleInputOpeningFields(this.value)">
@@ -8338,11 +8435,12 @@ function openInventoryModal(id) {
         ${['active','finished'].map(s=>`<option value="${s}" ${(item?.status||'active')===s?'selected':''}>${s==='active'?'In Stock / Active':'Finished / Retired'}</option>`).join('')}
       </select></div>
     </div>
-    ${!id?`<div class="fg" id="iv-opening-stock-wrap" style="display:${['Seed','Fertilizer','Pesticide'].includes(item?.category||'Pesticide')?'':'none'}"><label style="display:flex;align-items:center;gap:7px;font-size:12px"><input type="checkbox" id="iv-opening-stock"> This is stock already on hand, not a new purchase</label><div style="font-size:10px;color:var(--g4);margin-top:3px">The value is only a starting inventory valuation; it does not create a cash expense, Khata entry or market quote.</div></div>`:''}
-    <div class="frow">
-      <div class="fg"><label class="fl">Quantity</label><input class="fi" type="number" id="iv-qty" value="${item?.qty??''}" placeholder="e.g. 5"></div>
-      <div class="fg"><label class="fl">Unit</label><input class="fi" id="iv-unit" value="${item?.unit||''}" placeholder="L / Kg / Bag / Unit"></div>
+    ${!id?`<div class="fg" id="iv-opening-stock-wrap" style="display:${['Seed','Fertilizer','Pesticide','Other'].includes(item?.category||'Pesticide')?'':'none'}"><label style="display:flex;align-items:center;gap:7px;font-size:12px"><input type="checkbox" id="iv-opening-stock"> This is stock already on hand, not a new purchase</label><div style="font-size:10px;color:var(--g4);margin-top:3px">The value is only a starting inventory valuation; it does not create a cash expense, Khata entry or market quote.</div></div>`:''}
+      <div class="frow">
+        <div class="fg"><label class="fl">Quantity on hand</label><input class="fi" type="number" id="iv-qty" value="${item?.qty??''}" placeholder="e.g. 5"></div>
+        <div class="fg"><label class="fl">Stock/base unit</label><input class="fi" id="iv-unit" value="${item?.unit||''}" placeholder="kg / litre / bag / piece"><div class="sub">Existing stock stays in this unit.</div></div>
     </div>
+      <div class="frow"><div class="fg"><label class="fl">Purchase pack label (optional)</label><input class="fi" id="iv-pack-label" value="${esc(item?.purchaseUnitLabel||item?.packLabel||'')}" placeholder="e.g. 50 kg bag"></div><div class="fg"><label class="fl">Base units per pack</label><input class="fi" type="number" min="0" step="any" id="iv-pack-factor" value="${item?.purchaseUnitFactor??item?.packFactor??''}" placeholder="e.g. 50"><div class="sub">Example: 1 bag = 50 kg. Leave both blank if purchases use the stock unit.</div></div></div>
     <div class="frow">
       <div class="fg"><label class="fl">Min Stock Alert</label><input class="fi" type="number" id="iv-minqty" value="${item?.minQty||''}" placeholder="e.g. 1"></div>
       <div class="fg"><label class="fl">Cost per Unit (Rs)</label><input class="fi" type="number" id="iv-cost" value="${item?.costPerUnit||''}" placeholder="e.g. 1200"></div>
@@ -8386,8 +8484,13 @@ function saveInventoryItem() {
   const newQty = _numOrNull(document.getElementById('iv-qty').value);
   const category=document.getElementById('iv-cat').value;
   const isInputCategory=['Seed','Fertilizer','Pesticide'].includes(category);
+  const isConsumableStock=['Seed','Fertilizer','Pesticide','Other'].includes(category);
+  const purchaseUnitLabel=document.getElementById('iv-pack-label')?.value.trim()||'';
+  const purchaseUnitFactor=_numOrNull(document.getElementById('iv-pack-factor')?.value);
+  if((purchaseUnitLabel&&!(purchaseUnitFactor>0))||(!purchaseUnitLabel&&purchaseUnitFactor>0)) { toast('⚠️ Enter both a purchase pack label and a positive number of stock/base units per pack.'); return; }
   const openingStock=!!document.getElementById('iv-opening-stock')?.checked;
   if(!existingItem&&isInputCategory&&!openingStock) { toast('Record new seed, fertilizer or spray purchases through Record Purchase. For stock you already owned, mark it as an opening balance.'); return; }
+  if(!existingItem&&category==='Other'&&newQty>0&&!openingStock) { toast('Record bought consumable stock through Record Purchase. Mark opening stock only for goods already on hand.'); return; }
   const item = {
     ...(existingItem || {}),
     id: _editInvId||uid(),
@@ -8397,6 +8500,8 @@ function saveInventoryItem() {
     paidBy: document.getElementById('iv-paidby')?.value || existingItem?.paidBy || 'owner',
     moves: existingItem?.moves || [],
     unit: document.getElementById('iv-unit').value.trim(),
+    purchaseUnitLabel,
+    purchaseUnitFactor:purchaseUnitFactor||null,
     minQty: _numOrNull(document.getElementById('iv-minqty').value) || null,
     costPerUnit: parseFloat(document.getElementById('iv-cost').value)||null,
     purchaseDate: document.getElementById('iv-pdate').value,
@@ -8408,14 +8513,14 @@ function saveInventoryItem() {
     eqOwnership: document.getElementById('iv-eq-own')?.value||null,
     eqNextService: document.getElementById('iv-eq-svc')?.value||null,
     eqDepreciation: parseFloat(document.getElementById('iv-eq-dep')?.value)||null,
-    openingBalance:!!existingItem?.openingBalance||!existingItem&&isInputCategory&&openingStock,
+    openingBalance:!!existingItem?.openingBalance||!existingItem&&isConsumableStock&&openingStock,
   };
   if(!S.inventory) S.inventory=[];
   if(existingItem) {
     const delta = (newQty || 0) - (existingItem.qty || 0);
     if(newQty !== null && delta !== 0) item.moves.push({id:uid(), date:todayStr(), type:'adjust', qty:delta, note:'Edited stock quantity'});
   } else if(newQty) {
-    item.moves.push({id:uid(), date:item.purchaseDate || todayStr(), type:isInputCategory&&openingStock?'opening_balance':'purchase', qty:newQty, unitCost:item.costPerUnit || 0, note:isInputCategory&&openingStock?'Opening stock balance':'Opening stock'});
+    item.moves.push({id:uid(), date:item.purchaseDate || todayStr(), type:isConsumableStock&&openingStock?'opening_balance':'purchase', qty:newQty, unitCost:item.costPerUnit || 0, note:isConsumableStock&&openingStock?'Opening stock balance':'Opening stock'});
   }
   if(item.qty !== null && item.qty <= 0) item.status = 'finished';
   if(_editInvId) S.inventory = S.inventory.map(x=>x.id===_editInvId?item:x);
@@ -8484,11 +8589,46 @@ function openInventoryHistory(id) {
 // Take stock out when an activity uses it
 function consumeInventory(item, qty, act) {
   if(!item || !(qty > 0)) return;
+  const beforeQty=Number(item.qty);
+  const fundingBefore=Array.isArray(item.fundingMix)?item.fundingMix.map(row=>({...row})):null;
+  const managedFunding=!!(fundingBefore&&fundingBefore.length);
+  if(managedFunding) {
+    const rows=afmStockFundingRows(item,Number(act.amount)||qty*(Number(act.inventoryUse?.unitCost)||Number(item.costPerUnit)||0),beforeQty,qty);
+    if(rows) {
+      act.payerContributions=rows; act.payerContributionsSnapshotV1=true;
+      const partnerRows=rows.filter(row=>row.type==='partner'&&Number(row.amount)>0);
+      const ownerRows=rows.filter(row=>row.type==='owner'&&Number(row.amount)>0);
+      act.paidBy=partnerRows.length&&ownerRows.length?'split':partnerRows.length?'partner':'owner';
+      act.paidByPartnerId=partnerRows.length===1?partnerRows[0].partnerId:'';
+      act.partnerShares=afmPartnerShareRows(act,S); act.partnerSharesSnapshotV1=true;
+      if(beforeQty>0&&qty<=beforeQty) {
+        const fraction=Math.min(1,qty/beforeQty);
+        const consumed=fundingBefore.map(row=>({...row,amount:afmRoundMoney((Number(row.amount)||0)*fraction)})).filter(row=>row.amount>0);
+        item.fundingMix=fundingBefore.map((row,index)=>({...row,amount:afmRoundMoney((Number(row.amount)||0)-(Number(consumed[index]?.amount)||0))})).filter(row=>row.amount>0);
+        if(act.inventoryUse) act.inventoryUse.fundingMixConsumed=consumed;
+      }
+    } else {
+      act.paidBy=''; delete act.payerContributions; delete act.payerContributionsSnapshotV1;
+    }
+  }
   if(item.qty !== null && item.qty !== undefined) {
     item.qty = Math.round((item.qty - qty) * 1000) / 1000;
     if(item.qty <= 0) item.status = 'finished';
   }
-  (item.moves = item.moves || []).push({id:uid(), date:act.date, type:'use', qty:-qty, unitCost:act.inventoryUse?.unitCost || item.costPerUnit || 0, activityId:act.id, crop:act.crop, fields:act.fields, note:act.type});
+  (item.moves = item.moves || []).push({id:uid(), date:act.date, type:'use', qty:-qty, unitCost:act.inventoryUse?.unitCost || item.costPerUnit || 0, activityId:act.id, crop:act.crop, fields:act.fields, fundingMixConsumed:act.inventoryUse?.fundingMixConsumed||[],note:act.type});
+}
+
+function afmStockFundingRows(item,total,beforeQty,usedQty) {
+  const mix=Array.isArray(item?.fundingMix)?item.fundingMix.filter(row=>Number(row.amount)>0):[];
+  if(!mix.length||!(beforeQty>0)||!(usedQty>0)||usedQty>beforeQty) return null;
+  if(mix.some(row=>!['owner','partner'].includes(row.type)||(row.type==='partner'&&!(S.partners||[]).some(p=>String(p.id)===String(row.partnerId))))) return null;
+  const weight=mix.reduce((n,row)=>n+Number(row.amount||0),0); if(!(weight>0)) return null;
+  let used=0;
+  return mix.map((row,index)=>{
+    const amount=index===mix.length-1?afmRoundMoney(total-used):afmRoundMoney(total*Number(row.amount)/weight);
+    used+=amount;
+    return {type:row.type,partnerId:row.type==='partner'?String(row.partnerId):'',partnerName:row.partnerName||'',amount};
+  }).filter(row=>row.amount>0);
 }
 
 // Put stock back when the activity that used it is deleted
@@ -8498,6 +8638,15 @@ function restoreInventory(act) {
   if(item.qty !== null && item.qty !== undefined) {
     item.qty = Math.round((item.qty + u.qty) * 1000) / 1000;
     if(item.qty > 0 && item.status === 'finished') item.status = 'active';
+  }
+  if(Array.isArray(u.fundingMixConsumed)&&u.fundingMixConsumed.length) {
+    const mix=Array.isArray(item.fundingMix)?item.fundingMix.map(row=>({...row})):[];
+    u.fundingMixConsumed.forEach(row=>{
+      const found=mix.find(candidate=>candidate.type===row.type&&String(candidate.partnerId||'')===String(row.partnerId||''));
+      if(found) found.amount=afmRoundMoney((Number(found.amount)||0)+(Number(row.amount)||0));
+      else mix.push({...row,amount:afmRoundMoney(Number(row.amount)||0)});
+    });
+    item.fundingMix=mix.filter(row=>Number(row.amount)>0);
   }
   (item.moves = item.moves || []).push({id:uid(), date:todayStr(), type:'return', qty:u.qty, activityId:act.id, note:'Activity deleted'});
 }
@@ -8522,9 +8671,17 @@ function onStockItemChange() {
   if(!item) { document.getElementById('stock-hint').textContent = ''; return; }
   document.getElementById('stock-unit-cost').value = item.costPerUnit || '';
   document.getElementById('stock-qty-label').textContent = `Quantity used (${item.unit || 'units'})`;
-  const btn = document.querySelector(`.pb-btn[data-val="${item.paidBy || 'owner'}"]`);
-  if(btn) selectPaidBy(btn, item.paidBy || 'owner');
+  const payerSection=document.getElementById('paid-by-section'), hasFundingMix=Array.isArray(item.fundingMix)&&item.fundingMix.length>0;
+  if(payerSection) payerSection.classList.toggle('hidden',hasFundingMix);
+  if(!hasFundingMix) {
+    const btn = document.querySelector(`.pb-btn[data-val="${item.paidBy || 'owner'}"]`);
+    if(btn) selectPaidBy(btn, item.paidBy || 'owner');
+  } else document.getElementById('settlement-preview')?.classList.add('hidden');
   onStockQtyChange();
+  if(hasFundingMix) {
+    const hint=document.getElementById('stock-hint');
+    if(hint) hint.textContent+=afmStockFundingRows(item,1,Number(item.qty),1)?' · Payer amounts and settlement use the saved purchase funding.':' · Original payer amounts are incomplete; the app will not guess a settlement split.';
+  }
 }
 
 function onStockQtyChange() {
@@ -8591,7 +8748,7 @@ function toggleEqFields(cat) {
 
 function toggleInputOpeningFields(cat) {
   const el=document.getElementById('iv-opening-stock-wrap');
-  if(el) el.style.display=['Seed','Fertilizer','Pesticide'].includes(cat)?'':'none';
+  if(el) el.style.display=['Seed','Fertilizer','Pesticide','Other'].includes(cat)?'':'none';
 }
 
 // ================================================================
