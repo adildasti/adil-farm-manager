@@ -989,9 +989,7 @@ function saveIndexedDbBackedState() {
   clearTimeout(_afmSaveTimer);
   _afmSaveTimer = setTimeout(() => { _afmSavePending = false; _afmWriteNow(); }, 120);
   if(typeof AFM_CLOUD !== 'undefined' && typeof AFM_CLOUD.scheduleSync==='function') {
-    const hasExternalPhotos=(S.activities||[]).some(activity=>(activity.attachments||[]).some(attachment=>attachment.storeKey&&!attachment.dataUrl));
-    if(hasExternalPhotos) afmStateWithInlineAttachments(S).then(snapshot=>AFM_CLOUD.scheduleSync(snapshot)).catch(error=>console.warn('[storage] sync snapshot skipped:',error));
-    else AFM_CLOUD.scheduleSync(S);
+    AFM_CLOUD.scheduleSync(); // the upload itself inlines photos when it runs, so it always sends the latest state
   }
 }
 save = saveIndexedDbBackedState;
@@ -2632,7 +2630,9 @@ function refreshCycleHarvestState() {
 // Owner share % agreed for a cycle (defaults to 50/50)
 function arrangementOwnerPct(cycleId, fields, crop, date, fieldIds) {
   const cyc = cycleId ? (S.cycles || []).find(c => c.id === cycleId) : findCycleForActivity({fieldIds:fieldIds||[],fields, crop, date});
-  const v = Number(cyc?.ownerPct);
+  // Blank/null must not become Number(null)=0 (a silent 0% owner share); only a real number counts.
+  const raw = cyc?.ownerPct;
+  const v = (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) ? NaN : Number(raw);
   return Number.isFinite(v) && v >= 0 && v <= 100 ? v : 50;
 }
 
@@ -3586,6 +3586,10 @@ function harvestLedgerNote(log) {
   return bits.filter(Boolean).join(' - ');
 }
 
+// !! LEGACY "Other Harvest Logs" tab renderer. renderHarvestRegister is REASSIGNED further down (search
+// "renderHarvestRegister = function"); that later version is the one the Harvest Register page runs. This
+// original body only runs through _legacyHarvestRegisterRenderer() for the 'legacy' tab. To change the
+// main Harvest Register / Harvest Ledger UI, edit the later definition, not this one.
 function renderHarvestRegister() {
   if(!S.harvestLogs) S.harvestLogs = [];
   const listEl = document.getElementById('hr-list');
@@ -3818,6 +3822,8 @@ function deleteHarvestLog(id) {
   save(); renderHarvestRegister(); renderDashIfActive(); toast('Harvest log deleted');
 }
 
+// !! LEGACY summary text. copyHarvestRegisterSummary is REASSIGNED further down; this original only runs as
+// the empty-register fallback via _legacyHarvestRegisterSummary(). Edit the later definition for the main summary.
 function copyHarvestRegisterSummary() {
   const logs = (S.harvestLogs||[]).slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).slice(0, 40);
   if(!logs.length) { toast('No harvest logs to copy'); return; }

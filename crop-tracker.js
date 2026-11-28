@@ -216,7 +216,7 @@ const CROP_TRACKER = (() => {
     _saveState(_state);
     _runVarianceEngine(t);
     _runAuditRules(t);
-    renderTrackerDetail(trackerId);
+    renderTrackerPage();
   }
 
   // ── 5. VARIANCE ENGINE ────────────────────────────────────────────────────

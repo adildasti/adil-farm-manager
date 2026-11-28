@@ -1,0 +1,109 @@
+// Regression tests for the crop-tracker, owner-share and cloud-sync fixes.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { load } = require('./helpers');
+
+const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+
+// ---- Crop tracker: logging an activity must not throw -------------------------------------------------
+test('crop tracker: submitLog completes (no ReferenceError), saves once, closes modal and toasts', () => {
+  const toasts = [];
+  let n = 0;
+  const el = value => new Proxy({ value }, { get: (t, k) => k in t ? t[k] : k === 'classList' ? { add() {}, remove() {}, toggle() {}, contains: () => false } : (k === 'style' || k === 'dataset') ? {} : () => el(''), set: (t, k, v) => (t[k] = v, true) });
+  const store = { afm_crop_tracker_v1: JSON.stringify({ schemaVersion: 1, referenceSchemaV1: true, migrationWarnings: [],
+    trackers: { t1: { id: 't1', crop: 'NoKB', milestones: [{ key: 'sow', done: false }], log: [], alerts: [], status: 'active' } } }) };
+  const ctx = vm.createContext({
+    console, Math, Date, JSON, Number, String, Array, Object, Set, setTimeout,
+    localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
+    S: { crops: [], fields: [], cycles: [], activities: [] }, uid: () => 'id' + (++n), toast: m => toasts.push(m),
+    afmRefKey: x => String(x || '').toLowerCase(), FARM_KB: new Proxy({ DATA: {} }, { get: (t, k) => k in t ? t[k] : (k === 'cropCatalog' ? () => [] : () => null) }), FARM_SETTINGS: { get: () => ({}) },
+    document: { getElementById: id => el(id === 'ct-log-date' ? '2026-11-20' : ''), querySelectorAll: () => [], createElement: () => el(''), body: el('') },
+    ENGINE: el(''), window: {}, todayStr: () => '2026-11-29', CROP_SEASON_DATA: {}, afmCurrencyLabel: () => 'PKR', esc: x => String(x ?? '')
+  });
+  vm.runInContext(read('crop-tracker.js') + '\nglobalThis.CT = CROP_TRACKER;', ctx);
+  assert.doesNotThrow(() => ctx.CT.submitLog('t1', 'sow'));
+  const t = ctx.CT.getTracker('t1');
+  assert.equal(t.log.length, 1);
+  assert.equal(t.milestones[0].done, true);
+  assert.ok(toasts.includes('✅ Logged'), 'the success toast after closing the modal must be reached');
+});
+
+// ---- Owner share helpers --------------------------------------------------------------------------------
+test('afmClampPct keeps 0 and 100, and only falls back for blank/garbage', () => {
+  const { afmClampPct } = load('app.js', ['afmClampPct']);
+  assert.equal(afmClampPct('0', 50), 0);
+  assert.equal(afmClampPct(0, 50), 0);
+  assert.equal(afmClampPct('100', 50), 100);
+  assert.equal(afmClampPct('', 50), 50);
+  assert.equal(afmClampPct(null, 50), 50);
+  assert.equal(afmClampPct('abc', 50), 50);
+});
+
+test('arrangementOwnerPct: real 0% is kept; blank/null ownerPct falls back to 50, not a silent 0', () => {
+  const mk = ownerPct => load('app.js', ['arrangementOwnerPct'], { globals: { S: { cycles: [{ id: 'c1', ownerPct }] }, findCycleForActivity: () => null } }).arrangementOwnerPct('c1');
+  assert.equal(mk(0), 0);
+  assert.equal(mk('0'), 0);
+  assert.equal(mk(70), 70);
+  assert.equal(mk(null), 50);
+  assert.equal(mk(undefined), 50);
+  assert.equal(mk(''), 50);
+  assert.equal(mk('  '), 50);
+  assert.equal(mk(150), 50);
+});
+
+// ---- Cloud sync ----------------------------------------------------------------------------------------
+function cloudEnv({ farm, fetchImpl }) {
+  const calls = [];
+  const settings = { cloudUserId: 'u1', cloudLastRevision: 1, supabaseUrl: 'https://x.supabase.co', supabaseAnonKey: 'anon' };
+  const timers = [];
+  const session = { access_token: 'tok', user: { id: 'u1', email: 'a@b.c' } };
+  const ctx = vm.createContext({
+    console, JSON, Number, String, Array, Object, Date, Math, Promise, Error,
+    localStorage: { getItem: () => JSON.stringify(session), setItem() {}, removeItem() {} },
+    document: { getElementById: () => null },
+    FARM_SETTINGS: { get: () => settings, setAll: v => Object.assign(settings, v) },
+    setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {},
+    S: farm, toast() {},
+    afmStateWithInlineAttachments: async state => {
+      const copy = JSON.parse(JSON.stringify(state));
+      for (const a of copy.activities) for (const x of a.attachments || []) if (x.storeKey && !x.dataUrl) { x.dataUrl = 'data:image/jpeg;base64,PHOTO'; delete x.storeKey; }
+      return copy;
+    },
+    fetch: async (url, opts) => { calls.push({ url, body: opts?.body ? JSON.parse(opts.body) : null }); return fetchImpl(url, opts, calls); }
+  });
+  vm.runInContext(read('cloud-sync.js') + '\nglobalThis.CLOUD = AFM_CLOUD;', ctx);
+  return { cloud: ctx.CLOUD, calls, timers, settings };
+}
+const reply = body => ({ status: 200, ok: true, text: async () => JSON.stringify(body) });
+
+test('cloud sync: uploaded snapshot contains the photo data, not just local storage keys', async () => {
+  const farm = { activities: [{ id: 'a1', attachments: [{ id: 'p1', storeKey: 'k1' }] }] };
+  const { cloud, calls } = cloudEnv({ farm, fetchImpl: url => url.includes('rpc/save_farm_snapshot') ? reply([{ status: 'saved', revision: 2 }]) : reply([{ revision: 1, state: {} }]) });
+  await cloud.syncNow('upload');
+  const up = calls.find(c => c.url.includes('save_farm_snapshot'));
+  const att = up.body.p_state.farm.activities[0].attachments[0];
+  assert.equal(att.dataUrl, 'data:image/jpeg;base64,PHOTO');
+  assert.equal(att.storeKey, undefined);
+  assert.equal(farm.activities[0].attachments[0].storeKey, 'k1', 'local state must not be mutated');
+});
+
+test('cloud sync: a sync requested while one is in flight is re-run afterwards, not dropped', async () => {
+  const farm = { activities: [] };
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const { cloud, calls, timers } = cloudEnv({ farm, fetchImpl: async url => {
+    if (url.includes('save_farm_snapshot')) { await gate; return reply([{ status: 'saved', revision: 2 }]); }
+    return reply([{ revision: 1, state: {} }]);
+  } });
+  const first = cloud.syncNow();                // auto-sync starts and blocks on the upload
+  await new Promise(r => setImmediate(r));
+  cloud.syncNow();                              // an edit triggers another auto-sync mid-flight
+  assert.equal(timers.length, 0);
+  release();
+  await first;
+  assert.equal(timers.length, 1, 'a follow-up sync must be scheduled once the in-flight one finishes');
+  assert.equal(calls.filter(c => c.url.includes('save_farm_snapshot')).length, 1);
+});
