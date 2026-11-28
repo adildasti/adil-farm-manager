@@ -306,6 +306,28 @@ def validate(data: dict[str, Any]) -> list[str]:
                 if not task.get("title") or not isinstance(task.get("day"), (int, float)):
                     errors.append(f"Farmer field guide {guide.get('id')} has an incomplete stage task")
 
+    # Every named crop needs a usable field-stage sequence. The oilseed-unspecified
+    # catalogue row is intentionally excluded because a species must be selected
+    # before any phenology or calendar can be soundly assigned.
+    crop_field_guides = {
+        guide.get("crop_id"): guide
+        for guide in data["field_guides"]
+        if guide.get("scope") == "crop"
+    }
+    for crop_id in sorted(crop_ids - {"oilseed-unspecified"}):
+        guide = crop_field_guides.get(crop_id)
+        if not guide:
+            errors.append(f"Named crop {crop_id} needs a field-stage guide")
+            continue
+        stages = guide.get("stages", [])
+        if len(stages) < 6:
+            errors.append(f"Named crop {crop_id} needs at least six observable stages")
+        start_days = [stage.get("start_day") for stage in stages]
+        if any(not isinstance(day, (int, float)) for day in start_days):
+            errors.append(f"Named crop {crop_id} needs a numeric planning anchor for every stage")
+        elif start_days != sorted(start_days):
+            errors.append(f"Named crop {crop_id} stages must follow chronological planning-anchor order")
+
     soil_taxonomy = data["soil_taxonomy"]
     soil_textures = unique_ids(soil_taxonomy.get("texture_classes", []), "id", "soil texture class")
     soil_salinity = unique_ids(soil_taxonomy.get("salinity_classes", []), "id", "soil salinity class")
