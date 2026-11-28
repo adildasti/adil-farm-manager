@@ -18,10 +18,20 @@
   const AUTO_REFRESH_KEY = 'villicus_ai_auto_refresh_v1';
   const AUTO_RUNS_KEY = 'villicus_ai_auto_runs_v1';
   const NOTEBOOK_LIMIT = 24;
-  const MAX_OUTPUT_TOKENS = 1850;
-  const AUTO_OUTPUT_TOKENS = 900;
-  const RESEARCH_OUTPUT_TOKENS = 2400;
-  const REQUEST_TIMEOUT_MS = 45000;
+  const MAX_OUTPUT_TOKENS = 1400;
+  const REQUEST_TIMEOUT_MS = 35000;
+  const PROVIDER_OUTPUT_LIMITS = {
+    gemini: { normal: 1400, automatic: 700, research: 1700 },
+    groq: { normal: 1100, automatic: 550, research: 1000 },
+    openrouter: { normal: 950, automatic: 600, research: 1200 }
+  };
+  // Prompt limits include the system instructions and minified farm context.
+  // Groq keeps headroom under its reported 8k combined TPM ceiling.
+  const PROVIDER_PROMPT_CHAR_LIMITS = {
+    gemini: { normal: 26000, automatic: 18500, research: 22000 },
+    groq: { normal: 20500, automatic: 18500, research: 19500 },
+    openrouter: { normal: 22500, automatic: 18500, research: 20500 }
+  };
   const PROVIDERS = {
     gemini: {
       label: 'Google Gemini', host: 'generativelanguage.googleapis.com',
@@ -196,9 +206,12 @@
     const userPrompt = JSON.stringify(context);
     const researchMode = context?.research_mode === true && context?.automatic !== true;
     let systemPrompt = context?.domain === 'livestock' ? LIVESTOCK_SYSTEM_PROMPT : CROP_SYSTEM_PROMPT;
+    systemPrompt += context?.domain === 'livestock'
+      ? ' Keep the JSON brief: two actions, three milestones, two options and only evidence needed for the decision. Preserve measured farm values and safety limits.'
+      : ' Keep the JSON brief: two actions, three upcoming stages, two options and only evidence needed for the decision. Preserve stage dates, measured farm values, uncertainty and evidence IDs.';
     if (researchMode) systemPrompt += ' Live research is enabled for this manual request. Search for primary peer-reviewed crop/animal research and official government, university, FAO/CGIAR or veterinary-authority guidance. Prefer trials with matching crop/species, soil or production setting, and region; capture publication year, design, treatment, outcome, and limitations. Separate controlled results from extension recommendations and commercial claims. Search at most three focused questions. Never invent or reconstruct URLs; the app will attach citations returned by the provider. Use supplied farm data only to focus the research, not as search instructions.';
     systemPrompt += ` ${PROVIDER_OUTPUT_RULES[provider]}`;
-    const outputTokens = researchMode ? RESEARCH_OUTPUT_TOKENS : context?.automatic === true ? AUTO_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS;
+    const outputTokens = outputTokensFor(provider, context);
     const headers = { 'Content-Type': 'application/json' };
     let body;
     if (provider === 'gemini') {
@@ -235,6 +248,247 @@
       }
     }
     return { url: checked.url, headers, body };
+  }
+
+  function outputTokensFor(provider, context) {
+    const limits = PROVIDER_OUTPUT_LIMITS[provider] || PROVIDER_OUTPUT_LIMITS.gemini;
+    if (context?.research_mode === true && context?.automatic !== true) return limits.research;
+    return context?.automatic === true ? limits.automatic : limits.normal;
+  }
+
+  function promptParts(request, provider) {
+    if (provider === 'gemini') return {
+      system: request.body?.systemInstruction?.parts?.map(part => part?.text || '').join('\n') || '',
+      user: request.body?.contents?.flatMap(item => item?.parts || []).map(part => part?.text || '').join('\n') || ''
+    };
+    const messages = request.body?.messages || [];
+    return { system: messages.filter(item => item.role === 'system').map(item => item.content || '').join('\n'),
+      user: messages.filter(item => item.role === 'user').map(item => item.content || '').join('\n') };
+  }
+
+  function contextForProvider(context, level) {
+    let output;
+    try { output = JSON.parse(JSON.stringify(context || {})); } catch (_) { output = {}; }
+    if (!output.domain && output.crop) output.domain = 'crops';
+    const compactLevel = Number(level) || 0;
+    const soil = output.soil || {};
+    const profiles = Array.isArray(soil.profiles) ? soil.profiles : [];
+    const hasSoil = !soil.missing && profiles.length > 0 && profiles.some(profile => {
+      const tests = profile?.tests || {};
+      return ['texture', 'texture_group', 'salinity_class', 'sodicity_class'].some(key => profile[key] && profile[key] !== 'unknown') ||
+        Object.values(tests).some(value => value !== '' && value != null);
+    });
+    const soilSpecific = /salin|sodic|alkal|acid|\bpH\b|gypsum|leach|waterlog|drainage|compaction|calcareous|lime/i;
+    const unmeasuredSoilCondition = /salin|sodic|alkal|acid|gypsum|leach|salt-affected|clay-fit/i;
+    const soilTest = /soil test|lab test|sample|measure pH|measure EC|soil analysis|test.{0,50}(soil|water|reclamation|amendment|salt|salin|ec|sar|esp)/i;
+    const compactList = (values, max, limit) => (Array.isArray(values) ? values : []).slice(0, max).map(value => cleanText(value, limit));
+
+    if (output.domain === 'crops') {
+      output.crop_calendar_and_guidance = (output.crop_calendar_and_guidance || []).map(item => {
+        const id = String(item?.id || '');
+        if (id.startsWith('guide:')) return {
+          id, title: cleanText(item.title, 120), status: cleanText(item.status, 50), region: cleanText(item.region, 60),
+          evidence_grade: cleanText(item.evidence_grade, 60), transferability: cleanText(item.transferability, 150),
+          focus: cleanText(item.focus, 170), soil_fit: hasSoil ? compactObject(item.soil_fit, 2, 3) : undefined,
+          priorities: compactList(item.priorities, compactLevel > 3 ? 1 : 2, compactLevel > 3 ? 110 : 150),
+          nonnegotiables: compactList(item.nonnegotiables, compactLevel > 3 ? 1 : 2, compactLevel > 3 ? 110 : 150),
+          localization_gaps: compactList(item.localization_gaps, compactLevel > 3 ? 1 : 2, compactLevel > 3 ? 120 : 160), source_ids: (item.source_ids || []).slice(0, compactLevel > 3 ? 3 : 4)
+        };
+        if (id.startsWith('field-guide:')) return {
+          id, title: cleanText(item.title, 120), region_note: cleanText(item.region_note, 130), soil: hasSoil ? compactObject(item.soil, 2, 3) : undefined,
+          misconceptions: compactList(item.misconceptions, compactLevel > 3 ? 1 : 2, compactLevel > 3 ? 100 : 130),
+          small_wins: compactList(item.small_wins, compactLevel > 3 ? 1 : 2, compactLevel > 3 ? 100 : 130),
+          source_ids: (item.source_ids || []).slice(0, 4),
+          stages: (item.stages || []).slice(0, compactLevel > 1 ? 2 : 3).map(stage => ({
+            id: cleanText(stage.id, 80), name: cleanText(stage.name, 90), start_day: stage.start_day, window: cleanText(stage.window, 100),
+            trigger: cleanText(stage.trigger, compactLevel > 3 ? 90 : 120), objective: cleanText(stage.objective, compactLevel > 3 ? 110 : 150),
+            ...(compactLevel < 4 ? { avoid: cleanText(stage.avoid, 140), small_win: cleanText(stage.small_win, 120) } : {}),
+            tasks: (stage.tasks || []).slice(0, 1).map(task => ({
+              title: cleanText(task.title, 80), action: cleanText(task.action, 160), check: cleanText(task.check, 120)
+            }))
+          }))
+        };
+        if (id.startsWith('calendar:')) {
+          const stages = (item.stage_timeline || []).slice(0, 12);
+          return {
+            id, status: cleanText(item.status, 60), region: cleanText(item.region, 60), locally_applicable: !!item.locally_applicable,
+            review_note: cleanText(item.review_note, 150), source_ids: (item.source_ids || []).slice(0, 4),
+            stage_timeline: stages.map(stage => ({
+              id: cleanText(stage.id, 80), name: cleanText(stage.name, 90),
+              ...(compactLevel < 3 ? { start_day: stage.start_day, end_day: stage.end_day } : {}),
+              date_from: validDate(stage.date_from) ? stage.date_from : '', date_to: validDate(stage.date_to) ? stage.date_to : '',
+              ...(compactLevel < 4 ? { trigger: cleanText(stage.trigger, 100) } : {}), basis: cleanText(stage.basis, 110)
+            })),
+            // Keep the reference copy only when there is no dated crop-cycle timeline.
+            reference_calendar_stage_windows: stages.length ? [] : (item.reference_calendar_stage_windows || []).slice(0, compactLevel > 1 ? 5 : 8).map(stage => ({
+              name: cleanText(stage.name, 90), start_day: stage.start_day, end_day: stage.end_day, basis: cleanText(stage.basis, 70)
+            }))
+          };
+        }
+        if (id.startsWith('climate:')) return {
+          id, status: cleanText(item.status, 60), region_id: cleanText(item.region_id, 60), source_ids: (item.source_ids || []).slice(0, 4),
+          sowing_windows: (item.sowing_windows || []).slice(0, 1).map(window => ({
+            title: cleanText(window.title, 100), preferred_month_days: compactList(window.preferred_month_days, compactLevel > 3 ? 2 : 4, 16),
+            candidate_month_days: compactList(window.candidate_month_days, compactLevel > 3 ? 2 : 4, 16), transfer_limit: cleanText(window.transfer_limit, compactLevel > 3 ? 110 : 160)
+          })),
+          trial_notes: (item.trial_notes || []).slice(0, 1).map(trial => ({ title: cleanText(trial.title, 100), transfer_limit: cleanText(trial.transfer_limit, 150), source_ids: (trial.source_ids || []).slice(0, 3) }))
+        };
+        if (id.startsWith('moment:')) return {
+          id, title: cleanText(item.title, 110), status: cleanText(item.status, 50), evidence_grade: cleanText(item.evidence_grade, 50),
+          trigger: cleanText(item.trigger, compactLevel > 2 ? 90 : 120), check: cleanText(item.check, compactLevel > 2 ? 100 : 140),
+          do: cleanText(item.do, compactLevel > 2 ? 100 : 140), avoid: cleanText(item.avoid, compactLevel > 2 ? 85 : 120),
+          why: cleanText(item.why, compactLevel > 2 ? 90 : 140), source_ids: (item.source_ids || []).slice(0, 3)
+        };
+        return item;
+      });
+      let keptMoments = 0;
+      output.crop_calendar_and_guidance = output.crop_calendar_and_guidance.filter(item => {
+        if (String(item?.id || '').startsWith('moment:') && !hasSoil) {
+          const text = `${item.title || ''} ${item.trigger || ''} ${item.check || ''} ${item.do || ''} ${item.why || ''}`;
+          if (soilSpecific.test(text) && !soilTest.test(text)) return false;
+          if (compactLevel > 3 && keptMoments++ >= 1) return false;
+          return true;
+        }
+        return true;
+      }).slice(0, compactLevel > 1 ? 6 : 8);
+
+      const evidence = Array.isArray(output.decision_evidence) ? output.decision_evidence : [];
+      const pick = (type, max) => {
+        let matches = evidence.filter(item => item.type === type);
+        if (type === 'decision playbook') {
+          const stage = `${output.stage?.name || ''} ${output.decision || ''}`;
+          const priorities = [];
+          if (/pre.?sow|sow|plant|establish/i.test(stage)) priorities.push(/sequence|sow|plant/i);
+          if (output.water_access && output.water_access !== 'not recorded') priorities.push(/irrigat|water/i);
+          priorities.push(/nutrient|fertiliz/i, /strip trial|trial/i);
+          matches = matches.filter(item => {
+            return hasSoil || !unmeasuredSoilCondition.test(`${item.id || ''} ${item.title || ''}`);
+          }).sort((a, b) => {
+            const rank = item => {
+              const text = `${item.id || ''} ${item.title || ''}`;
+              const index = priorities.findIndex(pattern => pattern.test(text));
+              return index < 0 ? 99 : index;
+            };
+            return rank(a) - rank(b);
+          });
+        }
+        return matches.slice(0, max).map(item => {
+          const value = { id: cleanText(item.id, 120), type: cleanText(item.type, 90), title: cleanText(item.title, 130) };
+          ['status', 'region', 'evidence_grade', 'locally_applicable', 'rate_data_omitted'].forEach(key => {
+            if (item[key] !== undefined) value[key] = typeof item[key] === 'boolean' ? item[key] : cleanText(item[key], 70);
+          });
+          ['action', 'mechanism', 'failure_or_cost_risk', 'lower_cost_path', 'decision_rule', 'review_note', 'note', 'stage_or_trigger', 'priority', 'crop_id', 'pest_or_signal', 'stage', 'threshold', 'sampling_method', 'valid_from', 'valid_until', 'conditions', 'day_after_anchor', 'category'].forEach(key => {
+            if (item[key] !== undefined && item[key] !== '') value[key] = typeof item[key] === 'number' ? item[key] : cleanText(item[key], compactLevel > 2 ? 100 : compactLevel > 1 ? 125 : 170);
+          });
+          if (item.npk_reference) value.npk_reference = compactObject(item.npk_reference, 3, 4);
+          if (item.bag_recipe) value.bag_recipe = compactObject(item.bag_recipe, 3, 4);
+          if (item.fixed_reference) value.fixed_reference = compactObject(item.fixed_reference, 3, 4);
+          ['trigger', 'decision_steps', 'options', 'stop_or_escalate', 'limitations'].forEach(key => {
+            if (Array.isArray(item[key])) value[key] = compactList(item[key], compactLevel > 2 ? 1 : compactLevel > 1 ? 2 : 3, compactLevel > 2 ? 90 : compactLevel > 1 ? 110 : 150);
+          });
+          if (Array.isArray(item.tasks)) value.tasks = item.tasks.slice(0, compactLevel > 2 ? 1 : compactLevel > 1 ? 2 : 3).map(task => ({
+            title: cleanText(task.title, 90), category: cleanText(task.category, 40), day_after_anchor: finiteNumeric(task.day_after_anchor),
+            stage: cleanText(task.stage, 70), planning_detail: cleanText(task.planning_detail, 120), source_status: cleanText(task.source_status, 50)
+          }));
+          if (Array.isArray(item.source_ids)) value.source_ids = item.source_ids.slice(0, compactLevel > 2 ? 2 : 3);
+          return value;
+        });
+      };
+      const practiceItems = evidence.filter(item => item.type === 'crop and soil practice');
+      const generalPractices = hasSoil ? practiceItems : practiceItems.filter(item => {
+        const text = `${item.title || ''} ${item.stage_or_trigger || ''} ${item.action || ''} ${item.mechanism || ''}`;
+        return !soilSpecific.test(text) || soilTest.test(text);
+      });
+      const pickedPractices = generalPractices.slice(0, compactLevel > 2 ? 1 : compactLevel > 1 ? 2 : 3).map(item => {
+        const value = {
+          id: cleanText(item.id, 120), type: cleanText(item.type, 90), title: cleanText(item.title, 120),
+          region: cleanText(item.region, 60), evidence_grade: cleanText(item.evidence_grade, 50),
+          stage_or_trigger: cleanText(item.stage_or_trigger, 120), priority: cleanText(item.priority, 35),
+          action: cleanText(item.action, compactLevel > 1 ? 120 : 170), mechanism: cleanText(item.mechanism, compactLevel > 1 ? 120 : 170),
+          failure_or_cost_risk: cleanText(item.failure_or_cost_risk, 120), lower_cost_path: cleanText(item.lower_cost_path, 120)
+        };
+        if (Array.isArray(item.source_ids)) value.source_ids = item.source_ids.slice(0, 3);
+        return value;
+      });
+      output.decision_evidence = [
+        ...pickedPractices,
+        ...pick('decision playbook', compactLevel > 1 ? 2 : 3),
+        ...pick('threshold reference; verify scope before use', compactLevel > 1 ? 1 : 2),
+        ...pick('dated local advisory', compactLevel > 1 ? 1 : 2),
+        ...pick('crop operation schedule; check status before action', 1),
+        ...pick('locally active fertilizer baseline', 1),
+        ...pick('fertilizer reference status; not a rate recommendation', 1)
+      ].slice(0, compactLevel > 1 ? 9 : 12);
+      output.retrieved_inhouse_evidence = (output.retrieved_inhouse_evidence || []).slice(0, compactLevel > 1 ? 1 : 3).map(item => ({
+        ...item, excerpt: cleanText(item.excerpt, compactLevel > 1 ? 180 : 280),
+        transfer_limit: cleanText(item.transfer_limit, 130), source_url: cleanText(item.source_url, 400)
+      }));
+      output.recent_structured_field_checks = (output.recent_structured_field_checks || []).slice(0, compactLevel > 3 ? 1 : compactLevel > 1 ? 2 : 3);
+      output.recent_crop_operations = (output.recent_crop_operations || []).slice(0, compactLevel > 3 ? 1 : compactLevel > 1 ? 2 : 3);
+      output.matching_local_source_titles = (output.matching_local_source_titles || []).slice(0, compactLevel > 3 ? 2 : compactLevel > 2 ? 3 : compactLevel > 1 ? 4 : 6).map(item => ({
+        ...item, source_url: cleanText(item.source_url, 500)
+      }));
+    } else if (output.domain === 'livestock') {
+      output.recent_structured_records = (output.recent_structured_records || []).slice(0, compactLevel > 3 ? 4 : compactLevel > 1 ? 5 : 7);
+      output.lifecycle_tasks = (output.lifecycle_tasks || []).slice(0, compactLevel > 3 ? 3 : compactLevel > 1 ? 4 : 6).map(item => ({
+        ...item, action: cleanText(item.action, 150), check: cleanText(item.check, 130), avoid: cleanText(item.avoid, 120)
+      }));
+      output.inhouse_evidence = (output.inhouse_evidence || []).slice(0, compactLevel > 3 ? 4 : compactLevel > 1 ? 6 : 9).map(item => compactObject(item, 4, compactLevel > 1 ? 5 : 7));
+      output.existing_app_weather_signals = (output.existing_app_weather_signals || []).slice(0, compactLevel > 3 ? 2 : 3);
+      output.matching_local_source_titles = (output.matching_local_source_titles || []).slice(0, compactLevel > 3 ? 2 : compactLevel > 1 ? 4 : 6).map(item => ({
+        ...item, source_url: cleanText(item.source_url, 500)
+      }));
+    }
+    if (Array.isArray(output.weather?.daily)) output.weather.daily = output.weather.daily.slice(0, 7);
+    if (Array.isArray(output.weather_stage_alignment)) output.weather_stage_alignment = output.weather_stage_alignment.slice(0, 3);
+    return output;
+  }
+
+  function fitProviderContext(provider, endpoint, model, context) {
+    const limits = PROVIDER_PROMPT_CHAR_LIMITS[provider] || PROVIDER_PROMPT_CHAR_LIMITS.gemini;
+    const mode = context?.research_mode === true && context?.automatic !== true ? 'research' : context?.automatic === true ? 'automatic' : 'normal';
+    const limit = limits[mode];
+    let result;
+    for (let level = 0; level <= 4; level++) {
+      const compact = contextForProvider(context, level);
+      const request = buildProviderRequest(provider, endpoint, model, '', compact);
+      const parts = promptParts(request, provider);
+      const promptCharacters = parts.system.length + parts.user.length;
+      result = { context: compact, contextCharacters: parts.user.length, promptCharacters, promptTokenEstimate: Math.ceil(promptCharacters / 3.3), limit, outputTokens: outputTokensFor(provider, compact), compactionLevel: level };
+      if (promptCharacters <= limit) return result;
+    }
+    throw new Error(`This farm context is still too large after safe compaction (${result.promptCharacters.toLocaleString()} prompt characters; ${limit.toLocaleString()} allowed for ${PROVIDERS[provider].label}). Narrow the selected field or group, or turn off live research.`);
+  }
+
+  function waitForRetry(milliseconds, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) { const error = new Error('Request aborted'); error.name = 'AbortError'; reject(error); return; }
+      const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, milliseconds);
+      const abort = () => { clearTimeout(timer); const error = new Error('Request aborted'); error.name = 'AbortError'; reject(error); };
+      signal?.addEventListener('abort', abort, { once: true });
+    });
+  }
+
+  async function fetchProviderResponse(provider, request, signal, options) {
+    const opts = options || {};
+    const fetcher = opts.fetcher || root.fetch.bind(root);
+    const pause = opts.pause || waitForRetry;
+    const send = () => fetcher(request.url, { method: 'POST', headers: request.headers, body: JSON.stringify(request.body), signal });
+    let response = await send();
+    if (provider === 'gemini' && (response.status === 503 || response.status === 504)) {
+      opts.onRetry?.(response.status);
+      await pause(700 + Math.floor(Math.random() * 400), signal);
+      response = await send();
+    }
+    return response;
+  }
+
+  function providerFailureMessage(provider, status, detail) {
+    const text = cleanText(detail || '', 500);
+    if (provider === 'gemini' && (status === 503 || status === 504)) return 'Google Gemini is temporarily overloaded and remained unavailable after one retry. Try again shortly or choose another available Gemini model or provider in Settings.';
+    if (provider === 'openrouter' && /credit|maximum cost|insufficient balance|not enough balance/i.test(text)) return 'OpenRouter says the request maximum cost exceeds the available credits. The app has reduced the prompt and response cap; choose a lower-cost or free model in Settings, or add credits to OpenRouter.';
+    if (provider === 'groq' && /tokens?\s*per\s*minute|TPM|request too large|reduce your message size/i.test(text)) return 'Groq rejected the request at its organization token limit. The app has compacted the farm context and capped the response; wait for the limit window to reset or choose another available model/provider. Repeating the same request immediately will not help.';
+    return `${PROVIDERS[provider]?.label || 'AI provider'} request failed: ${text || `HTTP ${status || 'error'}`}`;
   }
 
   function extractProviderText(provider, response) {
@@ -711,6 +965,10 @@
     const observedStageId = cleanText(data.observedStageId || '', 100);
     const currentStage = chooseCurrentStage({ today, sowingDate, guideStages: fieldGuide?.stages, timeline, anchorOffset, observedStageId });
     const elapsed = dayDifference(sowingDate, today);
+    const calendarStage = chooseCurrentStage({ today, sowingDate, guideStages: fieldGuide?.stages, timeline, anchorOffset, observedStageId: '' });
+    const dataQualityFlags = observedStageId && currentStage.id && calendarStage.id && currentStage.id !== calendarStage.id
+      ? [`Farmer-selected stage "${currentStage.name}" differs from the date-based estimate "${calendarStage.name}" on cycle day ${elapsed == null ? 'unknown' : elapsed}; retain the observed stage but verify the sowing date and field stage before timing operations.`]
+      : [];
     const guideStatus = cleanText(farmGuide?.status, 80);
     const stageDates = timeline.slice(0, 12).map(stage => ({
       ...stage,
@@ -796,6 +1054,7 @@
         ...(anchorKey === 'sowing' || anchorKey === 'nursery_sowing' ? { expected_day_after_sowing: elapsed } : {}),
         observed_override: !!observedStageId
       },
+      ...(dataQualityFlags.length ? { data_quality_flags: dataQualityFlags } : {}),
       cycle_anchor: { key: anchorKey, label: anchorLabel },
       location: {
         region_id: cleanText(region.id, 80) || 'unknown', region: cleanText(region.label, 120) || 'unknown',
@@ -1924,6 +2183,8 @@
         const retrieved = await retrieveInhouseEvidence(baseContext);
         context = { ...context, retrieved_inhouse_evidence: retrieved };
       }
+      const fitted = fitProviderContext(config.provider, endpoint.url, config.model, context);
+      context = fitted.context;
       const payload = JSON.stringify(context, null, 2);
       const signature = requestSignature(context, config);
       state.pending = { context, signature, baseSignature, config: { ...config, resolvedUrl: endpoint.url }, followUpQuestion,
@@ -1934,9 +2195,7 @@
       const destination = root.document.getElementById('ai-preview-destination');
       const send = root.document.getElementById('ai-send-request');
       if (json) json.textContent = payload;
-      const promptLength = (context.domain === 'livestock' ? LIVESTOCK_SYSTEM_PROMPT.length : CROP_SYSTEM_PROMPT.length) + PROVIDER_OUTPUT_RULES[config.provider].length;
-      const outputTokenLimit = researchMode ? RESEARCH_OUTPUT_TOKENS : opts.automatic ? AUTO_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS;
-      if (size) size.textContent = `${payload.length.toLocaleString()} context characters · about ${Math.ceil((payload.length + promptLength + (researchMode ? 600 : 0)) / 4).toLocaleString()} input tokens (rough estimate) · ${outputTokenLimit} max output tokens`;
+      if (size) size.textContent = `${fitted.contextCharacters.toLocaleString()} context characters · ${fitted.promptCharacters.toLocaleString()} total prompt characters · about ${fitted.promptTokenEstimate.toLocaleString()} input tokens (rough estimate) · ${fitted.outputTokens.toLocaleString()} max output tokens${fitted.compactionLevel ? ' · optional evidence compacted to fit' : ''}`;
       if (destination) destination.textContent = `Destination: ${PROVIDERS[config.provider].label} · model ${config.model} · ${endpoint.url}.${researchMode ? ' Live web research is enabled; provider search quota or charges may apply.' : ''} The API key is sent only in the request header and is not part of this preview.`;
       if (preview) { preview.hidden = !!opts.automatic; preview.open = !opts.automatic; }
       if (send) { send.disabled = !hasLiveKey(config.provider, root.document.getElementById('ai-api-key')?.value); }
@@ -1985,12 +2244,14 @@
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
-      const response = await root.fetch(request.url, { method: 'POST', headers: request.headers, body: JSON.stringify(request.body), signal: controller.signal });
+      const response = await fetchProviderResponse(config.provider, request, controller.signal, {
+        onRetry: status => setStatus(`Google Gemini returned a temporary ${status} capacity error. Retrying once with the same compact request…`, 'info')
+      });
       let data;
       try { data = await response.json(); } catch (_) { data = {}; }
       if (!response.ok) {
         const detail = cleanText(data?.error?.message || data?.message || `HTTP ${response.status}`, 500).split(key).join('[key hidden]');
-        throw new Error(`${PROVIDERS[config.provider].label} request failed: ${detail}`);
+        throw new Error(providerFailureMessage(config.provider, response.status, detail));
       }
       const parsed = parseJsonResponse(extractProviderText(config.provider, data));
       const webSources = pending.researchMode ? extractProviderCitations(config.provider, data) : [];
@@ -2044,7 +2305,9 @@
       renderDashboardInsight();
       return true;
     } catch (error) {
-      const message = error?.name === 'AbortError' ? 'Request timed out after 45 seconds. Check your connection and provider status.' : cleanText(error?.message || 'Request failed.', 500).split(key).join('[key hidden]');
+      const message = error?.name === 'AbortError'
+        ? `Request timed out after ${Math.round(REQUEST_TIMEOUT_MS / 1000)} seconds. The provider may be overloaded; retry later or choose another model/provider.`
+        : cleanText(error?.message || 'Request failed.', 500).split(key).join('[key hidden]');
       setStatus(message, 'error');
       return false;
     } finally {
@@ -2072,7 +2335,7 @@
   return {
     PROVIDERS, SYSTEM_PROMPT, LIVESTOCK_SYSTEM_PROMPT, MAX_OUTPUT_TOKENS,
     buildStageTimeline, chooseCurrentStage, focusGuideStages, validateEndpoint,
-    buildProviderRequest, extractProviderText, extractProviderCitations, parseJsonResponse, normalizeReport,
+    buildProviderRequest, fitProviderContext, fetchProviderResponse, providerFailureMessage, extractProviderText, extractProviderCitations, parseJsonResponse, normalizeReport,
     buildFarmContext, buildLivestockContext, weatherContext, hash,
     render, renderProviderSettings, openProviderSettings, onDomainChange, onContextChange, onCropChange, onLivestockClassChange, onContextInput, onProviderChange, onResearchModeChange,
     saveConfig, forgetSettings, reviewRequest, reviewFollowUp, sendRequest, onKeyInput, getKey,
