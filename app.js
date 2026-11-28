@@ -6311,7 +6311,8 @@ function openCycleModal(id) {
   const c = id ? S.cycles.find(x=>x.id===id) : null;
   const cycleCropName=c?.crop || S.crops[0]?.name || '';
   const cycleAnchor=FARM_KB.cycleAnchor(cycleCropName);
-  const cropOpts = S.crops.map(cr=>`<option value="${cr.name}" ${c?.crop===cr.name?'selected':''}>${cr.emoji} ${cr.name}</option>`).join('');
+  const cycleStartLabel=FARM_KB.cropId(cycleCropName)==='oilseed-unspecified'?'Choose the exact oilseed before starting':cycleAnchor.label;
+  const cropOpts = S.crops.map(cr=>`<option value="${esc(cr.name)}" ${c?.crop===cr.name?'selected':''}>${esc(cr.emoji)} ${esc(cr.name)}${FARM_KB.cropId(cr.name)==='oilseed-unspecified'?' — select species first':''}</option>`).join('');
   const fieldChecks = S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" class="cy-fchk" value="${esc(f.name)}" ${(c?.fields||[]).includes(f.name)?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:14px">${esc(f.name)} <span style="color:var(--g4);font-size:12px">${esc(f.location)} · ${f.acres}ac</span></span></label>`).join('');
   const statusOpts = STATUS_ORDER.map(v=>`<option value="${v}" ${(c?.status||'planned')===v?'selected':''}>${STATUS_LABEL[v]}</option>`).join('');
   document.getElementById('generic-modal-title').textContent = id ? 'Edit Cycle' : 'New Crop Cycle';
@@ -6319,7 +6320,7 @@ function openCycleModal(id) {
     <div class="fg"><label class="fl">Crop</label><select class="fsel" id="cy-crop" onchange="updateCycleDateLabel(this.value)">${cropOpts}</select></div>
     <div class="fg"><label class="fl">Select Fields</label>${fieldChecks}</div>
     <div class="frow">
-      <div class="fg"><label class="fl" id="cy-start-label">${esc(cycleAnchor.label)}</label><input class="fi" type="date" id="cy-start" value="${c?.start||''}"></div>
+      <div class="fg"><label class="fl" id="cy-start-label">${esc(cycleStartLabel)}</label><input class="fi" type="date" id="cy-start" value="${c?.start||''}"></div>
       <div class="fg"><label class="fl">Est. Harvest</label><input class="fi" type="date" id="cy-harvest" value="${c?.harvest||''}"></div>
     </div>
     <div class="frow">
@@ -6343,7 +6344,7 @@ function openCycleModal(id) {
 
 function updateCycleDateLabel(cropName) {
   const label=document.getElementById('cy-start-label');
-  if(label) label.textContent=FARM_KB.cycleAnchor(cropName).label;
+  if(label) label.textContent=FARM_KB.cropId(cropName)==='oilseed-unspecified'?'Choose the exact oilseed before starting':FARM_KB.cycleAnchor(cropName).label;
 }
 
 function cySyncShare(caller) {
@@ -6369,6 +6370,7 @@ function applyCycleShareToEntries(cycle, ownerPct) {
 
 function saveCycleModal() {
   const cropName = document.getElementById('cy-crop').value;
+  if(FARM_KB.cropId(cropName)==='oilseed-unspecified') { toast('Select a specific oilseed crop (for example canola, mustard, sesame, sunflower or linseed) before starting its cycle.'); return; }
   const crop = S.crops.find(c=>c.name===cropName);
   const fields = [...document.querySelectorAll('.cy-fchk:checked')].map(x=>x.value);
   if(!fields.length) { toast('⚠️ Select at least one field'); return; }

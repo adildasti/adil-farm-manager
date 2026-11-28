@@ -28,6 +28,18 @@ function buildKnowledgeRuntime() {
   if (!Array.isArray(db.field_guides)) throw new Error('Canonical knowledge database is missing its field_guides collection.');
   const fieldGuides = db.field_guides;
   unique(fieldGuides, 'id', 'field guide');
+  const cropGuides = new Map(fieldGuides.filter(guide => guide.scope === 'crop').map(guide => [guide.crop_id, guide]));
+  for (const crop of db.crops || []) {
+    // This is a catalogue placeholder, not an agronomic species. Require the farmer to select a specific oilseed.
+    if (crop.id === 'oilseed-unspecified') continue;
+    const guide = cropGuides.get(crop.id);
+    if (!guide) throw new Error(`Named crop is missing its staged field guide: ${crop.id}`);
+    if (!Array.isArray(guide.stages) || guide.stages.length < 6) throw new Error(`Named crop needs at least six field stages: ${crop.id}`);
+    const stageDays = guide.stages.map(stage => stage.start_day);
+    if (stageDays.some(day => typeof day !== 'number' || !Number.isFinite(day)) || stageDays.some((day, index) => index > 0 && day < stageDays[index - 1])) {
+      throw new Error(`Named crop stages need ordered numeric planning anchors: ${crop.id}`);
+    }
+  }
   if (!Array.isArray(db.field_moments) || !Array.isArray(db.farmer_stories) || !db.soil_taxonomy) {
     throw new Error('Canonical knowledge database is missing field moments, farmer stories, or soil taxonomy.');
   }
