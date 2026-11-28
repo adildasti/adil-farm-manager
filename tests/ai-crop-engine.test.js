@@ -300,3 +300,63 @@ test('weather context is capped to seven days and states the forecast limit', ()
   assert.equal(data.forecast_through, '2026-11-07');
   assert.match(data.beyond_forecast, /unknown, not a forecast/i);
 });
+
+function heavyCropContext(flags) {
+  const long = (label, length) => `${label} `.repeat(Math.ceil(length / (label.length + 1))).slice(0, length);
+  const stages = ['sowing', 'early-growth', 'crown-root-initiation', 'tillering', 'jointing', 'booting'].map((id, index) => ({
+    id, name: `Stage ${id}`, start_day: index * 10, window: long('window', 110), trigger: long('trigger', 110), objective: long('objective', 160),
+    avoid: long('avoid', 140), small_win: long('win', 120), tasks: [{ title: long('task', 70), action: long('action', 180), check: long('check', 130) }]
+  }));
+  return {
+    domain: 'crops', today: '2026-11-28', crop: { id: 'wheat', name: 'Wheat' }, sowing_date: '2026-11-10', stage: { id: 'sowing', name: 'Sowing and emergence', basis: 'observed' },
+    soil: { linked_field_count: 1, missing: false, profiles: [{ texture: 'clay_loam', salinity_class: 'concern_ungraded', constraints: ['salinity'], tests: { ece: 2.1, ph: 8.2 } }] },
+    weather: { status: 'available', daily: ['27', '28'].map(day => ({ date: `2026-11-${day}`, max_c: 22, min_c: 9, rain_mm: 0 })) },
+    weather_stage_alignment: [{ stage: 'Sowing and emergence', date_window: '2026-11-10 to 2026-11-19', date_basis: long('basis', 90), status: 'reference_only',
+      forecast_days: ['27', '28'].map(day => ({ date: `2026-11-${day}`, max_c: 22, min_c: 9, rain_mm: 0 })) }],
+    crop_calendar_and_guidance: [
+      { id: 'guide:wheat', title: 'Wheat guide', status: 'reference_only', region: 'PK-PB-SP', evidence_grade: long('grade', 60), transferability: long('transfer', 150), focus: long('focus', 170),
+        soil_fit: { clay: long('clay', 220), saline: long('saline', 220) }, priorities: [long('priority', 150)], nonnegotiables: [long('rule', 150)], localization_gaps: [long('gap', 160)] },
+      { id: 'field-guide:wheat', title: 'Wheat: field-side guide', region_note: long('note', 130), soil: { clay: long('clay', 120) }, small_wins: [long('win', 130)], stages },
+      { id: 'calendar:wheat', status: 'reference_only_legacy_calendar', region: 'PK-PB-SP', locally_applicable: true, review_note: long('review', 150),
+        stage_timeline: stages.map((stage, index) => ({ id: stage.id, name: stage.name, date_from: `2026-11-${String(10 + index * 3).padStart(2, '0')}`, date_to: `2026-11-${String(12 + index * 3).padStart(2, '0')}`, basis: long('basis', 110) })) },
+      { id: 'climate:wheat-south-punjab', status: 'single_site_reference', region_id: 'PK-PB-SP', sowing_windows: [{ title: long('window', 100), preferred_month_days: ['11-01', '11-16'], candidate_month_days: ['11-01', '11-16'], transfer_limit: long('limit', 160) }] }
+    ],
+    decision_evidence: [
+      { id: 'practice:test-before-reclamation', type: 'crop and soil practice', title: long('practice', 90), action: long('action', 170), mechanism: long('mechanism', 170), failure_or_cost_risk: long('risk', 170) },
+      { id: 'playbook:crop-sequence', type: 'decision playbook', title: long('playbook', 90), status: 'reference_only', decision_rule: long('rule', 170), limitations: [long('limit', 150)] },
+      { id: 'advisory:pk-punjab-wheat-sowing', type: 'dated local advisory', title: long('advisory', 90), status: 'active', valid_from: '2026-11-16', valid_until: '2026-11-30', conditions: long('conditions', 80) },
+      { id: 'operation-template:wheat', type: 'crop operation schedule; check status before action', title: 'Wheat operation schedule', status: 'captured_historical_unverified', locally_applicable: false, tasks: [{ title: long('irrigation', 60), stage: 'Crown Root', day_after_anchor: 21, planning_detail: long('detail', 200) }] },
+      { id: 'fertilizer-baseline:wheat', type: 'fertilizer reference status; not a rate recommendation', title: 'Wheat fertilizer data status', rate_data_omitted: true, decision_rule: long('rule', 120), note: long('note', 120) }
+    ],
+    ...flags
+  };
+}
+
+test('a realistic crop context fits every provider and request mode instead of failing as too large', () => {
+  for (const provider of ['gemini', 'groq', 'openrouter']) {
+    for (const flags of [{}, { automatic: true }, { research_mode: true }]) {
+      const label = `${provider} ${Object.keys(flags)[0] || 'normal'}`;
+      const fit = AI.fitProviderContext(provider, AI.PROVIDERS[provider].endpoint, 'openai/gpt-oss-20b', heavyCropContext(flags));
+      assert.ok(fit.promptCharacters <= fit.limit, `${label} prompt characters must fit`);
+      assert.ok(fit.estimatedRequestTokens <= fit.tokenBudget, `${label} estimated request tokens must fit`);
+      const text = JSON.stringify(fit.context);
+      assert.match(text, /"date_from":"2026-11-10"/, `${label} keeps the dated stage timeline`);
+      assert.equal(fit.context.soil.profiles[0].tests.ece, 2.1, `${label} keeps measured soil values`);
+      assert.equal(fit.context.crop_calendar_and_guidance.some(item => item.id === 'calendar:wheat'), true, `${label} keeps the stage calendar`);
+    }
+  }
+});
+
+test('deepest compaction keeps advisory validity dates and reference-only flags rather than dropping them silently', () => {
+  const compact = AI.fitProviderContext('groq', AI.PROVIDERS.groq.endpoint, 'openai/gpt-oss-20b', heavyCropContext({ automatic: true })).context;
+  const advisory = compact.decision_evidence.find(item => item.id.startsWith('advisory:'));
+  assert.deepEqual([advisory.valid_from, advisory.valid_until], ['2026-11-16', '2026-11-30']);
+  const calendar = compact.crop_calendar_and_guidance.find(item => item.id === 'calendar:wheat');
+  assert.equal(calendar.status, 'reference_only_legacy_calendar');
+  assert.ok(compact.decision_evidence.every(item => item.id), 'every retained evidence item keeps its citeable ID');
+});
+
+test('compaction levels never grow the request as detail is removed', () => {
+  const sizes = [0, 1, 2, 3, 4, 5, 6, 7].map(level => JSON.stringify(AI.contextForProvider(heavyCropContext({}), level)).length);
+  for (let index = 1; index < sizes.length; index++) assert.ok(sizes[index] <= sizes[index - 1], `level ${index} (${sizes[index]}) must not exceed level ${index - 1} (${sizes[index - 1]})`);
+});
