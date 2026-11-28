@@ -21,6 +21,19 @@ test('observed stage takes precedence over an estimate and missing dates stay un
   assert.equal(AI.chooseCurrentStage({ today: '2026-12-01', sowingDate: '', guideStages: guide }).basis, 'unknown');
 });
 
+test('farm request flags an observed crop stage that conflicts with the cycle date', () => {
+  const context = AI.buildFarmContext({
+    cropName: 'Wheat', cropId: 'wheat', sowingDate: '2026-11-01', today: '2026-11-28', observedStageId: 'pre-sow',
+    fieldGuide: { stages: [
+      { id: 'pre-sow', name: 'Pre-sowing', start_day: -14 },
+      { id: 'tillering', name: 'Tillering', start_day: 20 }
+    ] }, knowledge: { getSources: () => [] }, weather: { daily: [] }
+  });
+  assert.equal(context.stage.name, 'Pre-sowing');
+  assert.equal(context.stage.basis, 'observed');
+  assert.match(context.data_quality_flags[0], /differs from the date-based estimate "Tillering" on cycle day 27/i);
+});
+
 test('provider endpoints require HTTPS and the selected official host', () => {
   assert.equal(AI.validateEndpoint('gemini', AI.PROVIDERS.gemini.endpoint, 'gemini-example').ok, true);
   assert.equal(AI.validateEndpoint('groq', 'http://api.groq.com/openai/v1/chat/completions', 'model').ok, false);
@@ -32,7 +45,7 @@ test('Gemini sends its key only in the auth header and limits the response size'
   const request = AI.buildProviderRequest('gemini', AI.PROVIDERS.gemini.endpoint, 'gemini-test', 'secret-key', { crop: { name: 'Wheat' } });
   assert.equal(request.headers['x-goog-api-key'], 'secret-key');
   assert.equal(JSON.stringify(request.body).includes('secret-key'), false);
-  assert.equal(request.body.generationConfig.maxOutputTokens, 1850);
+  assert.equal(request.body.generationConfig.maxOutputTokens, 1400);
   assert.equal(request.body.generationConfig.responseMimeType, 'application/json');
   assert.match(request.body.systemInstruction.parts[0].text, /Gemini protocol.*candidate text/i);
   assert.match(request.url, /models\/gemini-test:generateContent$/);
@@ -42,12 +55,13 @@ test('OpenAI-compatible providers use chat completions with bounded output', () 
   const request = AI.buildProviderRequest('groq', AI.PROVIDERS.groq.endpoint, 'test-model', 'secret-key', { crop: { name: 'Wheat' } });
   assert.equal(request.headers.Authorization, 'Bearer secret-key');
   assert.equal(JSON.stringify(request.body).includes('secret-key'), false);
-  assert.equal(request.body.max_completion_tokens, 1850);
+  assert.equal(request.body.max_completion_tokens, 1100);
   assert.deepEqual(request.body.response_format, { type: 'json_object' });
   assert.match(request.body.messages[0].content, /Groq protocol.*final Chat Completions message content/i);
   assert.equal(request.body.model, 'test-model');
   assert.equal(AI.extractProviderText('groq', { choices: [{ message: { content: 'answer' } }] }), 'answer');
   const openrouter = AI.buildProviderRequest('openrouter', AI.PROVIDERS.openrouter.endpoint, 'test-model', 'secret-key', { crop: { name: 'Wheat' } });
+  assert.equal(openrouter.body.max_tokens, 950);
   assert.deepEqual(openrouter.body.response_format, { type: 'json_object' });
   assert.deepEqual(openrouter.body.provider, { require_parameters: true });
   assert.match(openrouter.body.messages[0].content, /OpenRouter protocol.*choices\[0\]\.message\.content/i);
@@ -56,11 +70,11 @@ test('OpenAI-compatible providers use chat completions with bounded output', () 
 test('manual scientific research enables provider search while automatic requests stay compact and search-free', () => {
   const research = AI.buildProviderRequest('gemini', AI.PROVIDERS.gemini.endpoint, 'gemini-test', 'key', { research_mode: true, crop: { name: 'Wheat' } });
   assert.deepEqual(research.body.tools, [{ google_search: {} }]);
-  assert.equal(research.body.generationConfig.maxOutputTokens, 2400);
+  assert.equal(research.body.generationConfig.maxOutputTokens, 1700);
   assert.equal(research.body.generationConfig.responseMimeType, undefined);
   const automatic = AI.buildProviderRequest('gemini', AI.PROVIDERS.gemini.endpoint, 'gemini-test', 'key', { research_mode: true, automatic: true });
   assert.equal(automatic.body.tools, undefined);
-  assert.equal(automatic.body.generationConfig.maxOutputTokens, 900);
+  assert.equal(automatic.body.generationConfig.maxOutputTokens, 700);
   assert.equal(automatic.body.generationConfig.responseMimeType, 'application/json');
   const groqResearch = AI.buildProviderRequest('groq', AI.PROVIDERS.groq.endpoint, 'openai/gpt-oss-20b', 'key', { research_mode: true });
   assert.equal(groqResearch.body.response_format, undefined);
@@ -74,12 +88,76 @@ test('OpenRouter and Groq research tools are bounded and unsupported Groq models
   const openrouter = AI.buildProviderRequest('openrouter', AI.PROVIDERS.openrouter.endpoint, 'test-model', 'key', { research_mode: true });
   assert.equal(openrouter.body.tools[0].type, 'openrouter:web_search');
   assert.equal(openrouter.body.tools[0].parameters.max_uses, 3);
-  assert.equal(openrouter.body.max_tokens, 2400);
+  assert.equal(openrouter.body.max_tokens, 1200);
   assert.throws(() => AI.buildProviderRequest('groq', AI.PROVIDERS.groq.endpoint, 'llama-test', 'key', { research_mode: true }), /requires a supported GPT-OSS/i);
   const groq = AI.buildProviderRequest('groq', AI.PROVIDERS.groq.endpoint, 'openai/gpt-oss-20b', 'key', { research_mode: true });
   assert.equal(groq.body.tools[0].type, 'browser_search');
   assert.equal(groq.body.tool_choice, 'required');
-  assert.equal(groq.body.max_completion_tokens, 2400);
+  assert.equal(groq.body.max_completion_tokens, 1000);
+});
+
+test('provider request compaction retains farm facts and removes duplicate or unmatched soil evidence', () => {
+  const context = {
+    domain: 'crops', today: '2026-11-28', crop: { id: 'wheat', name: 'Wheat' },
+    cycle_start_date: '2026-11-01', sowing_date: '2026-11-01', water_access: 'irrigated',
+    stage: { id: 'sowing', name: 'Sowing', basis: 'observed', expected_day_after_sowing: 27 },
+    data_quality_flags: ['Observed stage and cycle date differ; verify before timing work.'],
+    soil: { linked_field_count: 1, profiles: [], missing: true },
+    weather: { status: 'available', daily: [{ date: '2026-11-29', rain_mm: 8 }], beyond_forecast: 'Unknown' },
+    crop_calendar_and_guidance: [
+      { id: 'guide:wheat', status: 'active', focus: 'Establishment and water timing.', soil_fit: { constraints: ['saline'] }, priorities: ['Count plants'] },
+      { id: 'field-guide:wheat', stages: [{ id: 'sowing', name: 'Sowing', start_day: 0, tasks: [{ title: 'Check stand', action: 'Count plants', check: 'Use fixed points' }] }] },
+      { id: 'calendar:wheat', stage_timeline: [{ id: 'sowing', name: 'Sowing', start_day: 0, end_day: 20, date_from: '2026-11-01', date_to: '2026-11-21' }, { id: 'tillering', name: 'Tillering', start_day: 21, date_from: '2026-11-22' }], reference_calendar_stage_windows: [{ name: 'Sowing', start_day: 0, end_day: 20, date_from: '2026-11-01', date_to: '2026-11-21' }] },
+      { id: 'moment:salinity', title: 'Salinity treatment', trigger: 'Saline soil', check: 'Check salt symptoms', do: 'Leach salts' },
+      { id: 'moment:residue', title: 'Residue check', trigger: 'Before sowing', check: 'Estimate residue cover', do: 'Retain suitable residue' }
+    ],
+    decision_evidence: [
+      { id: 'practice:wheat-establishment', type: 'crop and soil practice', title: 'Check seed placement', action: 'Compare seed depth and emergence at fixed points.', source_ids: ['src-wheat'] },
+      { id: 'practice:wheat-salinity', type: 'crop and soil practice', title: 'Salinity treatment', action: 'Leach saline soil before sowing.', source_ids: ['src-salt'] },
+      { id: 'playbook:wheat-water', type: 'decision playbook', title: 'Irrigation decision', decision_rule: 'Use root-zone depletion and available water.', decision_steps: ['Inspect soil', 'Check forecast', 'Record applied water'], source_ids: ['src-water'] },
+      { id: 'fertilizer-baseline:wheat', type: 'fertilizer reference status; not a rate recommendation', title: 'Wheat fertilizer status', status: 'reference_only', decision_rule: 'No verified local numeric rate.', source_ids: ['src-fert'] },
+      { id: 'operation-template:wheat', type: 'crop operation schedule; check status before action', title: 'Wheat operation schedule', tasks: Array.from({ length: 7 }, (_, i) => ({ title: `Task ${i}`, planning_detail: 'A'.repeat(300) })) }
+    ],
+    matching_local_source_titles: [{ id: 'src-wheat', title: 'Local wheat guide', source_url: 'https://example.org/wheat' }],
+    retrieved_inhouse_evidence: [{ id: 'knowledge:wheat-1', excerpt: 'B'.repeat(3000), source_ids: ['src-wheat'] }],
+    recent_structured_field_checks: [{ date: '2026-11-27', type: 'stand count' }], recent_crop_operations: [{ date: '2026-11-26', type: 'planting' }]
+  };
+  for (const provider of ['gemini', 'groq', 'openrouter']) {
+    const endpoint = AI.PROVIDERS[provider].endpoint;
+    const fit = AI.fitProviderContext(provider, endpoint, 'test-model', context);
+    const request = AI.buildProviderRequest(provider, endpoint, 'test-model', 'key', fit.context);
+    assert.ok(fit.promptCharacters <= fit.limit, `${provider} prompt must fit its provider budget`);
+    assert.equal(fit.promptTokenEstimate, Math.ceil(fit.promptCharacters / 3.3));
+    assert.equal(fit.context.crop.name, 'Wheat');
+    assert.equal(fit.context.sowing_date, '2026-11-01');
+    assert.equal(fit.context.weather.daily[0].rain_mm, 8);
+    assert.equal(fit.context.crop_calendar_and_guidance.find(item => item.id === 'calendar:wheat').stage_timeline.length, 2);
+    assert.deepEqual(fit.context.crop_calendar_and_guidance.find(item => item.id === 'calendar:wheat').reference_calendar_stage_windows, []);
+    assert.equal(fit.context.crop_calendar_and_guidance.some(item => item.id === 'moment:salinity'), false);
+    assert.equal(fit.context.crop_calendar_and_guidance.some(item => item.id === 'moment:residue'), true);
+    assert.equal(fit.context.decision_evidence.some(item => item.id === 'practice:wheat-salinity'), false);
+    assert.equal(fit.context.decision_evidence.some(item => item.id === 'fertilizer-baseline:wheat'), true);
+    assert.equal(fit.context.decision_evidence.some(item => item.id === 'playbook:wheat-water'), true);
+    assert.ok(request.body);
+  }
+});
+
+test('Gemini retries one temporary capacity failure and provider errors give actionable guidance', async () => {
+  let calls = 0, retries = 0;
+  const response = await AI.fetchProviderResponse('gemini', { url: 'https://example.org', headers: {}, body: {} }, new AbortController().signal, {
+    fetcher: async () => ({ status: ++calls === 1 ? 503 : 200 }), pause: async () => {}, onRetry: status => { retries++; assert.equal(status, 503); }
+  });
+  assert.equal(response.status, 200);
+  assert.equal(calls, 2);
+  assert.equal(retries, 1);
+  let groqCalls = 0;
+  await AI.fetchProviderResponse('groq', { url: 'https://example.org', headers: {}, body: {} }, undefined, {
+    fetcher: async () => ({ status: ++groqCalls === 1 ? 503 : 200 }), pause: async () => {}
+  });
+  assert.equal(groqCalls, 1);
+  assert.match(AI.providerFailureMessage('openrouter', 402, "This request's maximum cost exceeds your available credits."), /lower-cost or free model/i);
+  assert.match(AI.providerFailureMessage('groq', 413, 'tokens per minute (TPM): Limit 8000'), /organization token limit/i);
+  assert.match(AI.providerFailureMessage('gemini', 503, 'high demand'), /temporarily overloaded/i);
 });
 
 test('provider research citations accept only safe HTTPS sources', () => {
