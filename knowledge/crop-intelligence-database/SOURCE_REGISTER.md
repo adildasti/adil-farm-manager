@@ -1,8 +1,8 @@
 # Villicus Source Register
 
-Dataset version: 0.19.0<br>
+Dataset version: 0.20.0<br>
 Local files: 47 supplied, 44 unique source contents<br>
-Web sources: 172; source documents: 177; source claims: 143; farm-intelligence guides: 39; livestock schedules: 12; livestock scheduled tasks: 38
+Web sources: 175; source documents: 177; source claims: 143; farm-intelligence guides: 39; livestock schedules: 12; livestock scheduled tasks: 38
 
 ## User-supplied web pages
 
@@ -185,6 +185,9 @@ Web sources: 172; source documents: 177; source claims: 143; farm-intelligence g
 | umn-vegetable-critical-stages | [University of Minnesota Extension: critical water-sensitive vegetable stages](https://extension.umn.edu/agriculture/specialty-crops/vegetable-farming/irrigation-strategies-for-vegetables) |  | A2 | reviewed_reference | Used only to corroborate crop-specific critical stage categories (root enlargement, head development, flowering/fruit set/maturation). Minnesota water advice, weather and dates are not transferred. | Not stated in the source metadata reviewed; unknown. |
 | illinois-beet-growth-harvest | [University of Illinois Extension: beet stand, root growth and harvest](https://extension.illinois.edu/gardening/beet) |  | A2 | reviewed_reference | Home-garden reference. Used for seed-cluster emergence, thinning/spacing effects and variable harvest size; climate, variety, dates and market grade are not transferred. | Not stated in the source metadata reviewed; unknown. |
 | illinois-lettuce-bolting-harvest | [University of Illinois Extension: lettuce harvest and bolting](https://extension.illinois.edu/gardening/lettuce) |  | A2 | reviewed_reference | Home-garden reference. Used for head-versus-leaf harvest and seed-stalk/bolting cues; local cultivar, season and market requirements take precedence. | Not stated in the source metadata reviewed; unknown. |
+| irri-rice-postproduction-to-market-2022 | [IRRI Rice: Post-production to Market](https://education.irri.org/science-courses/rice-post-production-to-market/) | 2022-08-02 | A2 | reviewed_reference | Used for the post-harvest chain and quality-check sequence only. Drying, storage and milling targets must match variety, buyer, equipment and local standard. | The course page identifies IRRI; no additional funding/conflict statement was identified in the reviewed metadata. |
+| fao-grain-drying-storage-t1838 | [FAO Grain Storage Techniques: Drying and Storage Principles](https://www.fao.org/4/t1838e/T1838E0t.htm) |  | A2 | reviewed_reference | Used for general drying, cleanliness and storage inspection principles. The guide is old and does not set an operational moisture threshold for this farm, crop lot or storage duration. | No funding/conflict statement was identified in the reviewed source metadata; unknown. |
+| tnau-sunflower-production-harvest | [TNAU Sunflower: harvest maturity and post-harvest handling](https://www.agritech.tnau.ac.in/agriculture/oilseeds_sunflower.html) |  | A2 | reviewed_reference | Used for head-maturity cues and prompt drying after harvest only. Variety, climate, seed moisture, drying duration and storage targets are not transferred to South Punjab. | Not stated in the source metadata reviewed; unknown. |
 
 ## Local files
 
