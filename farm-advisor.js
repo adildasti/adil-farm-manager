@@ -210,10 +210,9 @@ const FARM_ADVISOR = (() => {
     return `<div class="hf-calc">Today ${Math.round(d0.tmin)}-${Math.round(d0.tmax)} C, humidity ${Math.round(wx.rh || 0)}%, rain next 2 days ${Math.round(wx.rainNext2)} mm, wind up to ${Math.round(wx.windMax)} km/h.</div>`;
   }
   function settingsBar() {
-    const c=cfg(), region=FARM_KB.regionContext(), update=FARM_KB.getDataUpdateStatus();
+    const c=cfg(), region=FARM_KB.regionContext();
     return `<div class="hf-split" style="margin:6px 0"><div class="hf-split-row" style="grid-template-columns:1fr"><label class="fl" style="margin:0">Water access for the current plan
-      <select class="fsel" onchange="FARM_ADVISOR.set('mode',this.value)"><option value="irrigated" ${c.mode === 'irrigated' ? 'selected' : ''}>Irrigated</option><option value="barani" ${c.mode === 'barani' ? 'selected' : ''}>Rain-fed</option></select></label></div><div style="font-size:12px;color:var(--g4);margin-top:5px">Region: ${ESC(region.label)} · soil details are read from your field records. Change the region in System Settings.</div>
-      <div class="hf-card" style="padding:9px;margin-top:7px"><b>Farm Intelligence data v${ESC(update.datasetVersion)}</b> · ${ESC(update.origin==='online'?'Updated from knowledge library':update.origin==='cached'?'Using saved data update':'Offline-ready')}${update.error?`<div class="sub">Latest check: ${ESC(update.error)}</div>`:''}<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button class="btn-s" onclick="FARM_ADVISOR.checkKnowledgeUpdate()">Check for data update</button><button class="btn-s" onclick="document.getElementById('farm-kb-import').click()">Import updated database JSON</button><input id="farm-kb-import" type="file" accept="application/json,.json" hidden onchange="FARM_ADVISOR.importKnowledgeFile(this)"></div><small>Knowledge can update online or from a JSON file. Saved farm records stay on this device.</small></div></div>`;
+      <select class="fsel" onchange="FARM_ADVISOR.set('mode',this.value)"><option value="irrigated" ${c.mode === 'irrigated' ? 'selected' : ''}>Irrigated</option><option value="barani" ${c.mode === 'barani' ? 'selected' : ''}>Rain-fed</option></select></label></div><div style="font-size:12px;color:var(--g4);margin-top:5px">Region: ${ESC(region.label)} · soil details are read from your field records. Change the region and manage knowledge data in Settings.</div><button type="button" class="btn-s" style="margin-top:8px" onclick="showPage('settings')">Open Farm Intelligence Settings</button></div>`;
   }
 
   function renderToday(el) {
@@ -585,15 +584,23 @@ const FARM_ADVISOR = (() => {
   async function checkKnowledgeUpdate(){
     const result=await FARM_KB.refreshLatest();
     renderIntelligencePage();
+    renderKnowledgeSettings();
     if(result.updated)toast(`Farm Intelligence data updated to v${result.version}`);
     else if(result.error)toast(`Knowledge update unavailable: ${result.error}`);
     else toast(`Farm Intelligence data v${result.version} is current`);
   }
   async function importKnowledgeFile(input){
     const file=input?.files?.[0];if(!file)return;
-    try{const result=await FARM_KB.importDatabaseText(await file.text());renderIntelligencePage();toast(`Knowledge database updated to v${result.version}`);}
-    catch(error){toast(`Knowledge update not applied: ${error.message}`);}
+    try{const result=await FARM_KB.importDatabaseText(await file.text());renderIntelligencePage();renderKnowledgeSettings();toast(`Knowledge database updated to v${result.version}`);}
+    catch(error){renderKnowledgeSettings(error.message);toast(`Knowledge update not applied: ${error.message}`);}
     finally{input.value='';}
+  }
+  function renderKnowledgeSettings(errorMessage){
+    const target=document.getElementById('farm-knowledge-update-settings');if(!target||!FARM_KB?.getDataUpdateStatus)return;
+    const update=FARM_KB.getDataUpdateStatus();
+    const origin=update.origin==='online'?'Updated from the online knowledge library':update.origin==='cached'?'Using the saved offline update':'Using the bundled offline database';
+    const error=errorMessage||update.error;
+    target.innerHTML=`<div class="hf-card" style="padding:11px;margin:0"><div style="font-size:13px;font-weight:700;color:var(--tx)">Database v${ESC(update.datasetVersion)}</div><div style="font-size:12px;color:var(--g4);margin-top:3px">${ESC(origin)}${update.lastChecked?` · checked ${ESC(update.lastChecked)}`:''}</div>${error?`<div class="sub" role="status" style="color:var(--rd);margin-top:6px">${ESC(error)}</div>`:'<div class="sub" role="status" style="margin-top:6px">Knowledge updates affect the installed crop and livestock guidance library. Farm records remain on this device.</div>'}<div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:9px"><button type="button" class="btn-s" onclick="FARM_ADVISOR.checkKnowledgeUpdate()">Check for update</button><button type="button" class="btn-s" onclick="document.getElementById('farm-kb-import').click()">Import database JSON</button><input id="farm-kb-import" type="file" accept="application/json,.json" hidden onchange="FARM_ADVISOR.importKnowledgeFile(this)"></div><small>Import a trusted Villicus knowledge database JSON file. Invalid or incompatible files are rejected.</small></div>`;
   }
   function respondToFieldMoment(momentId,cycleId,fieldIdsSerialized,action){
     const moment=(FARM_KB.DATA.fieldMoments||[]).find(row=>row.id===momentId);if(!moment)return;
@@ -663,7 +670,7 @@ const FARM_ADVISOR = (() => {
     applyGuideScope:applyScopeFromControls,
     clearCropScope,
     clearGuideFields,
-    checkKnowledgeUpdate,importKnowledgeFile,respondToFieldMoment,anotherFieldMoment,setDomainGuideStage,
+    checkKnowledgeUpdate,importKnowledgeFile,renderKnowledgeSettings,respondToFieldMoment,anotherFieldMoment,setDomainGuideStage,
     filterCrops,
     async searchKnowledge() {
       const el=document.getElementById('kb-search-query'); _guideSearchQuery=el?el.value.trim():'';

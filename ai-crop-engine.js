@@ -63,6 +63,11 @@
     'Return one JSON object: {"overview":"farm-specific decision","confidence":"low|moderate|high","confidence_basis":["..."],"decision_logic":{"decision":"...","evidence_used":["..."],"mechanism":"...","limiting_factors":["..."]},"current_stage":{"name":"...","basis":"record-derived estimate|farmer-confirmed|planned enterprise|unknown","risk":"low|moderate|high|unknown","risk_reason":"...","actions":[{"action":"...","trigger":"...","reason":"..."}]},"upcoming_stages":[{"name":"...","date_window":"... or unknown","date_basis":"...","risk":"low|moderate|high|unknown","watch_for":"...","prepare":"..."}],"livestock_review":{"fit":"...","trend_analysis":["..."],"checks":["..."],"veterinary_review":"..."},"weather_review":{"forecast_signal":"...","stage_impacts":[{"stage":"...","date":"...","signal":"...","risk":"low|moderate|high|unknown","basis":"..."}],"beyond_forecast":"..."},"options":[{"name":"...","type":"baseline|alternative|trial","condition":"...","reason":"...","tradeoff":"...","measurement":"...","evidence_refs":["exact supplied evidence ID"]}],"field_trial":{"question":"...","control":"...","treatment":"...","measurements":["..."],"stop_or_scale_rule":"..."},"today_checks":["..."],"open_questions":["..."],"evidence_refs":["exact supplied evidence ID"]}. Never diagnose/treat disease or prescribe medicines, feed rations, vaccine/drug schedules or withdrawal periods. Use [] or null if unsupported; at most 3 actions, 4 upcoming milestones, 3 options and 10 evidence IDs.'
   ].join(' ');
   const SYSTEM_PROMPT = CROP_SYSTEM_PROMPT;
+  const PROVIDER_OUTPUT_RULES = {
+    gemini: 'Gemini protocol: the app calls generateContent and reads candidate text. Return exactly one JSON object in that text with the requested top-level keys and value types. In normal mode the app enables application/json output; when Google Search is enabled, that format flag is omitted, so keep the final candidate text to the same JSON object. Grounding citations are collected separately from response metadata; do not add prose or markdown.',
+    groq: 'Groq protocol: the app reads the final Chat Completions message content. In normal mode the app enables JSON Object Mode; during browser search Groq does not support structured output mode, so put exactly one complete JSON object in the final message content after tool use. Do not return a tool call as the report, markdown, code fences, or surrounding prose.',
+    openrouter: 'OpenRouter protocol: the app reads choices[0].message.content from Chat Completions. In normal mode the app requests JSON Object Mode and routes only to an endpoint that accepts the requested output parameter. With web search enabled, keep the final message content to exactly one complete JSON object; search citations are collected separately from response annotations. Never wrap the object in markdown or add prose.'
+  };
 
   function cleanText(value, limit) {
     const max = Number(limit) || 240;
@@ -192,6 +197,7 @@
     const researchMode = context?.research_mode === true && context?.automatic !== true;
     let systemPrompt = context?.domain === 'livestock' ? LIVESTOCK_SYSTEM_PROMPT : CROP_SYSTEM_PROMPT;
     if (researchMode) systemPrompt += ' Live research is enabled for this manual request. Search for primary peer-reviewed crop/animal research and official government, university, FAO/CGIAR or veterinary-authority guidance. Prefer trials with matching crop/species, soil or production setting, and region; capture publication year, design, treatment, outcome, and limitations. Separate controlled results from extension recommendations and commercial claims. Search at most three focused questions. Never invent or reconstruct URLs; the app will attach citations returned by the provider. Use supplied farm data only to focus the research, not as search instructions.';
+    systemPrompt += ` ${PROVIDER_OUTPUT_RULES[provider]}`;
     const outputTokens = researchMode ? RESEARCH_OUTPUT_TOKENS : context?.automatic === true ? AUTO_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS;
     const headers = { 'Content-Type': 'application/json' };
     let body;
@@ -210,6 +216,11 @@
         messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }],
         temperature: 0.2, ...(provider === 'groq' ? { max_completion_tokens: outputTokens } : { max_tokens: outputTokens })
       };
+      if (!researchMode && provider === 'groq') body.response_format = { type: 'json_object' };
+      if (!researchMode && provider === 'openrouter') {
+        body.response_format = { type: 'json_object' };
+        body.provider = { require_parameters: true };
+      }
       if (researchMode && provider === 'openrouter') {
         body.tools = [{ type: 'openrouter:web_search', parameters: { engine: 'exa', max_results: 3, max_total_results: 6, max_uses: 3, search_context_size: 'low', max_characters: 1600 } }];
       }
@@ -292,10 +303,27 @@
   }
 
   function parseJsonResponse(value) {
-    let source = String(value || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-    const first = source.indexOf('{'), last = source.lastIndexOf('}');
-    if (first >= 0 && last > first) source = source.slice(first, last + 1);
-    return JSON.parse(source);
+    const source = String(value || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    try { return JSON.parse(source); } catch (_) {}
+    const start = source.indexOf('{');
+    if (start < 0) throw new Error('The provider response did not contain a JSON report. Retry once or choose a model with JSON output support.');
+    let depth = 0, quoted = false, escaped = false;
+    for (let index = start; index < source.length; index++) {
+      const char = source[index];
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (char === '\\') escaped = true;
+        else if (char === '"') quoted = false;
+        continue;
+      }
+      if (char === '"') quoted = true;
+      else if (char === '{') depth++;
+      else if (char === '}' && --depth === 0) {
+        try { return JSON.parse(source.slice(start, index + 1)); }
+        catch (_) { throw new Error('The provider returned malformed JSON. Try a model with JSON output support or shorten the request.'); }
+      }
+    }
+    throw new Error('The provider returned an incomplete JSON report. Increase the model output limit or retry with a shorter context.');
   }
 
   function stringArray(value, max, chars) {
@@ -1141,18 +1169,22 @@
   }
 
   function configFromForm() {
-    const provider = root.document.getElementById('ai-provider')?.value || 'gemini';
-    const model = cleanText(root.document.getElementById('ai-model')?.value, 160);
-    const url = cleanText(root.document.getElementById('ai-endpoint')?.value, 500);
+    const saved = getConfig(), provider = root.document?.getElementById('ai-provider')?.value || saved.activeProvider;
+    const fields = saved.providers[provider] || {};
+    const modelInput = root.document?.getElementById('ai-model'), endpointInput = root.document?.getElementById('ai-endpoint');
+    const model = cleanText(modelInput ? modelInput.value : fields.model, 160);
+    const url = cleanText(endpointInput ? endpointInput.value : (fields.url || PROVIDERS[provider]?.endpoint), 500);
     return { provider, model, url };
   }
   function requestSignature(context, config) { return hash({ context, provider: config.provider, model: config.model, url: config.url }); }
   function hasLiveKey(provider, typedKey) { return !!(String(typedKey || '').trim() || getKey(provider)); }
   function setStatus(message, kind) {
-    const el = root.document?.getElementById('ai-engine-status');
-    if (!el) return;
-    el.textContent = message;
-    el.dataset.kind = kind || 'info';
+    ['ai-engine-status', 'ai-provider-status'].forEach(id => {
+      const el = root.document?.getElementById(id);
+      if (!el) return;
+      el.textContent = message;
+      el.dataset.kind = kind || 'info';
+    });
   }
   function currentReport() { return jsonRead(browserStorage('localStorage'), REPORT_KEY, null); }
   function reportIsStale(saved) {
@@ -1285,6 +1317,40 @@
       key.placeholder = getKey(provider) ? 'Key saved for this session or device' : 'Paste your API key';
     }
     if (remember) remember.checked = !!getKeys(SAVED_KEYS_KEY)[provider];
+  }
+
+  function renderProviderSettings() {
+    const target = root.document?.getElementById('ai-provider-settings');
+    if (!target) return;
+    const config = getConfig(), provider = config.activeProvider;
+    target.innerHTML = `<div class="ai-provider-details" style="padding:10px 0 2px">
+      <div class="ai-form-grid ai-provider-grid" style="padding:0 10px 10px">
+        <div class="ai-field"><label for="ai-provider">Provider</label><select id="ai-provider" onchange="AI_CROP_ENGINE.onProviderChange()"><option value="gemini">Google Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option></select></div>
+        <div class="ai-field"><label for="ai-model">Model ID</label><input id="ai-model" type="text" maxlength="160" autocomplete="off" placeholder="Enter the model ID from the provider"><a id="ai-model-catalog" class="ai-help-link" target="_blank" rel="noopener">Find model IDs</a></div>
+        <div class="ai-field ai-wide"><label for="ai-endpoint">API endpoint URL</label><input id="ai-endpoint" type="url" maxlength="500" autocapitalize="off" spellcheck="false"></div>
+        <div class="ai-field ai-wide"><label for="ai-api-key">API key</label><input id="ai-api-key" type="password" maxlength="4000" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="Paste your API key" oninput="AI_CROP_ENGINE.onKeyInput()"><label class="ai-checkline"><input id="ai-remember-key" type="checkbox"> Remember this key on this device</label></div>
+      </div>
+      <div class="ai-provider-actions" style="padding:0 10px 8px"><button type="button" class="ai-secondary-button" onclick="AI_CROP_ENGINE.saveConfig()">Save provider setup</button><button type="button" class="ai-text-button" onclick="AI_CROP_ENGINE.forgetSettings()">Forget keys and setup</button></div>
+      <p class="ai-provider-note" style="padding:0 10px 10px">The API key goes directly to the selected provider over HTTPS. It is never added to farm records, backups or cloud sync. Without “Remember,” it stays in this browser session; remembering saves it in this device’s local storage. Anyone with access to this browser profile may be able to inspect saved keys. Provider quotas, privacy and free access vary; check the provider’s current model terms.</p>
+      <div id="ai-provider-status" class="ai-status" role="status" aria-live="polite" style="padding:0 10px 8px"></div>
+    </div>`;
+    const select = root.document.getElementById('ai-provider');
+    if (select) select.value = provider;
+    providerFields(provider, config);
+    const status = root.document.getElementById('ai-provider-status');
+    if (status) {
+      status.textContent = config.providers[provider]?.model
+        ? `${PROVIDERS[provider].label} is selected. ${getKey(provider) ? 'An API key is available on this device or in this session.' : 'Add an API key, then save the setup.'}`
+        : `Select a ${PROVIDERS[provider].label} model ID and add its API key to enable AI guidance.`;
+      status.dataset.kind = 'info';
+    }
+  }
+
+  function openProviderSettings() {
+    if (typeof root.showPage === 'function') root.showPage('settings');
+    const section = root.document?.getElementById('ai-provider-settings');
+    section?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    root.document?.getElementById('ai-provider')?.focus?.({ preventScroll: true });
   }
 
   function activeCycles() {
@@ -1547,13 +1613,11 @@
       goal: root.document.getElementById('ai-livestock-goal')?.value,
       animalId: root.document.getElementById('ai-livestock-animal')?.value,
       animalStage: root.document.getElementById('ai-livestock-stage')?.value,
-      provider: root.document.getElementById('ai-provider')?.value,
       research: !!root.document.getElementById('ai-deep-research')?.checked
     };
-    const config = getConfig();
-    const provider = previous.provider && PROVIDERS[previous.provider] ? previous.provider : config.activeProvider;
     target.innerHTML = `<section class="ai-crop-shell">
       <div class="ai-crop-head"><div class="ai-orb" aria-hidden="true">✦</div><div class="ai-title-block"><div class="ai-eyebrow">DATA-SPECIFIC · OPT-IN</div><h2>AI farm guide</h2><p>Review any catalogued crop or livestock group against your records, local evidence and available forecast. Coverage varies; missing evidence stays explicit.</p></div><span class="ai-live-pill">${autoRefreshEnabled() ? 'Auto updates on' : 'Manual review'}</span></div>
+      <div class="ai-action-row" style="margin:8px 0"><span class="ai-payload-note" style="flex:1">Provider setup and Farm Intelligence database updates are managed in Settings.</span><button type="button" class="ai-secondary-button" onclick="AI_CROP_ENGINE.openProviderSettings()">Open Settings</button></div>
       <div class="ai-auto-control"><div><strong>Update when I open Dashboard or Farm Intelligence</strong><p>When enabled, the selected active crop cycle or livestock group is sent to your configured provider at most once per local day. A crop or livestock stage change can trigger one additional update that day. Selecting a different active cycle or group in this guide can also trigger its update. It uses provider quota and sends the structured context shown in the request preview.</p></div><label class="ai-switch" aria-label="Enable automatic AI outlook updates"><input id="ai-auto-refresh" type="checkbox" ${autoRefreshEnabled() ? 'checked' : ''} onchange="AI_CROP_ENGINE.onAutoRefreshChange()"><span></span></label></div>
       <div class="ai-form-grid">
         <div class="ai-field"><label for="ai-domain">Guidance for</label><select id="ai-domain" onchange="AI_CROP_ENGINE.onDomainChange()"><option value="crops">Crops · full crop catalog</option><option value="livestock">Livestock · groups and animals</option></select></div>
@@ -1574,16 +1638,6 @@
       </div>
       <div class="ai-form-grid"><div class="ai-field"><label id="ai-date-label" for="ai-sowing-date">Planned sowing date</label><input id="ai-sowing-date" type="date" onchange="AI_CROP_ENGINE.onContextInput()"></div></div>
       <div id="ai-selection-summary" class="ai-payload-note" aria-live="polite"></div>
-      <details class="ai-provider-details" id="ai-provider-details"><summary>AI provider setup</summary>
-        <div class="ai-form-grid ai-provider-grid">
-          <div class="ai-field"><label for="ai-provider">Provider</label><select id="ai-provider" onchange="AI_CROP_ENGINE.onProviderChange()"><option value="gemini">Google Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option></select></div>
-          <div class="ai-field"><label for="ai-model">Model ID</label><input id="ai-model" type="text" maxlength="160" autocomplete="off" placeholder="Enter a model ID from the provider"><a id="ai-model-catalog" class="ai-help-link" target="_blank" rel="noopener">Find model IDs</a></div>
-          <div class="ai-field ai-wide"><label for="ai-endpoint">Endpoint URL</label><input id="ai-endpoint" type="url" maxlength="500" autocapitalize="off" spellcheck="false"></div>
-          <div class="ai-field ai-wide"><label for="ai-api-key">API key</label><input id="ai-api-key" type="password" maxlength="4000" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="Paste your API key" oninput="AI_CROP_ENGINE.onKeyInput()"><label class="ai-checkline"><input id="ai-remember-key" type="checkbox"> Remember this key on this device</label></div>
-        </div>
-        <div class="ai-provider-actions"><button type="button" class="ai-secondary-button" onclick="AI_CROP_ENGINE.saveConfig()">Save provider setup</button><button type="button" class="ai-text-button" onclick="AI_CROP_ENGINE.forgetSettings()">Forget keys and setup</button></div>
-        <p class="ai-provider-note">The key goes directly to the provider in an HTTPS header. It is never added to farm records, backups or cloud sync. Without “Remember,” it stays in this browser session; remembering saves it in this device’s local storage. Anyone with access to this device/browser profile may be able to inspect saved keys. Provider quotas, privacy and free access vary; check the provider’s current model terms.</p>
-      </details>
       <div class="ai-research-control"><label class="ai-checkline"><input id="ai-deep-research" type="checkbox" ${previous.research ? 'checked' : ''} onchange="AI_CROP_ENGINE.onResearchModeChange()"><strong>Use scientific web research for this manual request</strong></label><p>Matches local source excerpts first, then lets the selected provider search for primary studies and official guidance. Search may use paid quota. This is manual only; automatic dashboard updates never run live search. Groq requires a supported GPT-OSS model. Review the exact context before sending.</p></div>
       <div class="ai-consent-note"><strong>Data sent:</strong> manual requests require reviewing the exact preview before sending. If automatic updates are enabled, a concise farm-specific context is sent on the schedule above without a new preview. Crop context can include region, rounded coordinates, soil tests, stages, field checks, forecast and matched knowledge excerpts. Livestock context can include species, stage, measured weight gain, milk/egg recording trends, forecast and local care tasks. Names, tags, free-text farm notes, partner details, costs, finances and medical treatment details are excluded. No calls run while the app is closed. Livestock responses never prescribe medicines or doses.</div>
       <div class="ai-action-row"><button type="button" id="ai-review-request" class="ai-primary-button" onclick="AI_CROP_ENGINE.reviewRequest()">Review request on this device</button><button type="button" id="ai-send-request" class="ai-send-button" onclick="AI_CROP_ENGINE.sendRequest()" disabled>Send to provider</button></div>
@@ -1592,13 +1646,6 @@
       <div id="ai-engine-result" class="ai-engine-result" hidden></div>
     </section>`;
     fillModeAndCrop(previous);
-    const providerSelect = root.document.getElementById('ai-provider');
-    if (providerSelect) providerSelect.value = provider;
-    providerFields(provider, config);
-    if (previous.provider && previous.provider !== config.activeProvider && config.providers[previous.provider]) providerFields(previous.provider, config);
-    else providerFields(provider, config);
-    const providerDetails = root.document.getElementById('ai-provider-details');
-    if (providerDetails) providerDetails.open = !config.providers[provider]?.model || !getKey(provider);
     renderSavedReport();
   }
 
@@ -1710,12 +1757,12 @@
     return enabled;
   }
   function onKeyInput() {
-    const provider = root.document.getElementById('ai-provider')?.value || 'gemini';
+    const provider = root.document?.getElementById('ai-provider')?.value || getConfig().activeProvider;
     const button = root.document.getElementById('ai-send-request');
     if (button) button.disabled = !state.pending || !hasLiveKey(provider, root.document.getElementById('ai-api-key')?.value);
   }
   function onProviderChange() {
-    const provider = root.document.getElementById('ai-provider')?.value || 'gemini';
+    const provider = root.document?.getElementById('ai-provider')?.value || getConfig().activeProvider;
     providerFields(provider, getConfig());
     invalidatePreview();
     queueAutoRefresh();
@@ -1762,6 +1809,7 @@
     try { root.sessionStorage.removeItem(SESSION_KEYS_KEY); } catch (_) {}
     state.pending = null;
     render();
+    renderProviderSettings();
     renderDashboardInsight();
     setStatus('AI keys, provider settings, automatic-update choice and saved AI outlooks were removed from this device.', 'success');
     return true;
@@ -1868,9 +1916,9 @@
       const baseSignature = requestSignature(baseContext, config);
       const followUpQuestion = cleanText(opts.followUpQuestion, 360);
       let context = followUpQuestion ? addFollowUpContext(baseContext, followUpQuestion, config) : baseContext;
-      if (!config.model) { root.document.getElementById('ai-provider-details').open = true; setStatus('Choose a provider model ID before sending.', 'error'); return false; }
+      if (!config.model) { if (!opts.automatic) openProviderSettings(); setStatus('Choose a provider model ID in Settings before sending.', 'error'); return false; }
       const endpoint = validateEndpoint(config.provider, config.url, config.model);
-      if (!endpoint.ok) { root.document.getElementById('ai-provider-details').open = true; setStatus(endpoint.error, 'error'); return false; }
+      if (!endpoint.ok) { if (!opts.automatic) openProviderSettings(); setStatus(endpoint.error, 'error'); return false; }
       if (!opts.automatic) {
         setStatus('Matching this crop or livestock context against the installed source library…', 'info');
         const retrieved = await retrieveInhouseEvidence(baseContext);
@@ -1886,7 +1934,7 @@
       const destination = root.document.getElementById('ai-preview-destination');
       const send = root.document.getElementById('ai-send-request');
       if (json) json.textContent = payload;
-      const promptLength = context.domain === 'livestock' ? LIVESTOCK_SYSTEM_PROMPT.length : CROP_SYSTEM_PROMPT.length;
+      const promptLength = (context.domain === 'livestock' ? LIVESTOCK_SYSTEM_PROMPT.length : CROP_SYSTEM_PROMPT.length) + PROVIDER_OUTPUT_RULES[config.provider].length;
       const outputTokenLimit = researchMode ? RESEARCH_OUTPUT_TOKENS : opts.automatic ? AUTO_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS;
       if (size) size.textContent = `${payload.length.toLocaleString()} context characters · about ${Math.ceil((payload.length + promptLength + (researchMode ? 600 : 0)) / 4).toLocaleString()} input tokens (rough estimate) · ${outputTokenLimit} max output tokens`;
       if (destination) destination.textContent = `Destination: ${PROVIDERS[config.provider].label} · model ${config.model} · ${endpoint.url}.${researchMode ? ' Live web research is enabled; provider search quota or charges may apply.' : ''} The API key is sent only in the request header and is not part of this preview.`;
@@ -1922,7 +1970,7 @@
     if (requestSignature(context, config) !== pending.signature) { invalidatePreview(); setStatus('Farm context or provider settings changed. Review the updated request before sending.', 'error'); return false; }
     const typedKey = String(root.document.getElementById('ai-api-key')?.value || '').trim();
     const key = typedKey || getKey(config.provider);
-    if (!key) { root.document.getElementById('ai-provider-details').open = true; setStatus('Add an API key for the selected provider first.', 'error'); return false; }
+    if (!key) { if (!pending.automatic) openProviderSettings(); setStatus('Add an API key for the selected provider in Settings first.', 'error'); return false; }
     const checked = validateEndpoint(config.provider, config.url, config.model);
     if (!checked.ok) { setStatus(checked.error, 'error'); return false; }
     let request;
@@ -2026,7 +2074,7 @@
     buildStageTimeline, chooseCurrentStage, focusGuideStages, validateEndpoint,
     buildProviderRequest, extractProviderText, extractProviderCitations, parseJsonResponse, normalizeReport,
     buildFarmContext, buildLivestockContext, weatherContext, hash,
-    render, onDomainChange, onContextChange, onCropChange, onLivestockClassChange, onContextInput, onProviderChange, onResearchModeChange,
+    render, renderProviderSettings, openProviderSettings, onDomainChange, onContextChange, onCropChange, onLivestockClassChange, onContextInput, onProviderChange, onResearchModeChange,
     saveConfig, forgetSettings, reviewRequest, reviewFollowUp, sendRequest, onKeyInput, getKey,
     onPageChange, onAutoRefreshChange, setAutoRefreshEnabled, autoRefreshEnabled, renderDashboard: renderDashboardInsight,
     saveCurrentToNotebook, loadNotebookReport, removeNotebookReport, createFarmTask

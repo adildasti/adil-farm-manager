@@ -34,6 +34,7 @@ test('Gemini sends its key only in the auth header and limits the response size'
   assert.equal(JSON.stringify(request.body).includes('secret-key'), false);
   assert.equal(request.body.generationConfig.maxOutputTokens, 1850);
   assert.equal(request.body.generationConfig.responseMimeType, 'application/json');
+  assert.match(request.body.systemInstruction.parts[0].text, /Gemini protocol.*candidate text/i);
   assert.match(request.url, /models\/gemini-test:generateContent$/);
 });
 
@@ -42,8 +43,14 @@ test('OpenAI-compatible providers use chat completions with bounded output', () 
   assert.equal(request.headers.Authorization, 'Bearer secret-key');
   assert.equal(JSON.stringify(request.body).includes('secret-key'), false);
   assert.equal(request.body.max_completion_tokens, 1850);
+  assert.deepEqual(request.body.response_format, { type: 'json_object' });
+  assert.match(request.body.messages[0].content, /Groq protocol.*final Chat Completions message content/i);
   assert.equal(request.body.model, 'test-model');
   assert.equal(AI.extractProviderText('groq', { choices: [{ message: { content: 'answer' } }] }), 'answer');
+  const openrouter = AI.buildProviderRequest('openrouter', AI.PROVIDERS.openrouter.endpoint, 'test-model', 'secret-key', { crop: { name: 'Wheat' } });
+  assert.deepEqual(openrouter.body.response_format, { type: 'json_object' });
+  assert.deepEqual(openrouter.body.provider, { require_parameters: true });
+  assert.match(openrouter.body.messages[0].content, /OpenRouter protocol.*choices\[0\]\.message\.content/i);
 });
 
 test('manual scientific research enables provider search while automatic requests stay compact and search-free', () => {
@@ -55,6 +62,12 @@ test('manual scientific research enables provider search while automatic request
   assert.equal(automatic.body.tools, undefined);
   assert.equal(automatic.body.generationConfig.maxOutputTokens, 900);
   assert.equal(automatic.body.generationConfig.responseMimeType, 'application/json');
+  const groqResearch = AI.buildProviderRequest('groq', AI.PROVIDERS.groq.endpoint, 'openai/gpt-oss-20b', 'key', { research_mode: true });
+  assert.equal(groqResearch.body.response_format, undefined);
+  assert.match(groqResearch.body.messages[0].content, /browser search.*final message content/i);
+  const openrouterResearch = AI.buildProviderRequest('openrouter', AI.PROVIDERS.openrouter.endpoint, 'test-model', 'key', { research_mode: true });
+  assert.equal(openrouterResearch.body.response_format, undefined);
+  assert.match(openrouterResearch.body.messages[0].content, /web search enabled.*JSON object/i);
 });
 
 test('OpenRouter and Groq research tools are bounded and unsupported Groq models are rejected', () => {
@@ -140,6 +153,12 @@ test('JSON responses are normalized and unknown evidence citations are rejected'
   assert.deepEqual(report.evidence_refs, ['field-guide:wheat']);
   assert.deepEqual(report.unverified_refs, ['invented']);
   assert.equal(report.current_stage.risk, 'unknown');
+});
+
+test('JSON parser extracts one complete object from provider wrappers and rejects truncation clearly', () => {
+  assert.deepEqual(AI.parseJsonResponse('Result follows: ```json\n{"overview":"A brace } in text is safe"}\n```\nDone.'), { overview: 'A brace } in text is safe' });
+  assert.throws(() => AI.parseJsonResponse('{"overview":"unfinished"'), /incomplete JSON report/i);
+  assert.throws(() => AI.parseJsonResponse('No JSON returned'), /did not contain a JSON report/i);
 });
 
 test('decision, alternatives and forecast impacts keep only evidence and dates supplied to the model', () => {
