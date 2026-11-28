@@ -32,7 +32,7 @@ test('Gemini sends its key only in the auth header and limits the response size'
   const request = AI.buildProviderRequest('gemini', AI.PROVIDERS.gemini.endpoint, 'gemini-test', 'secret-key', { crop: { name: 'Wheat' } });
   assert.equal(request.headers['x-goog-api-key'], 'secret-key');
   assert.equal(JSON.stringify(request.body).includes('secret-key'), false);
-  assert.equal(request.body.generationConfig.maxOutputTokens, 1050);
+  assert.equal(request.body.generationConfig.maxOutputTokens, 1850);
   assert.equal(request.body.generationConfig.responseMimeType, 'application/json');
   assert.match(request.url, /models\/gemini-test:generateContent$/);
 });
@@ -41,9 +41,46 @@ test('OpenAI-compatible providers use chat completions with bounded output', () 
   const request = AI.buildProviderRequest('groq', AI.PROVIDERS.groq.endpoint, 'test-model', 'secret-key', { crop: { name: 'Wheat' } });
   assert.equal(request.headers.Authorization, 'Bearer secret-key');
   assert.equal(JSON.stringify(request.body).includes('secret-key'), false);
-  assert.equal(request.body.max_tokens, 1050);
+  assert.equal(request.body.max_completion_tokens, 1850);
   assert.equal(request.body.model, 'test-model');
   assert.equal(AI.extractProviderText('groq', { choices: [{ message: { content: 'answer' } }] }), 'answer');
+});
+
+test('manual scientific research enables provider search while automatic requests stay compact and search-free', () => {
+  const research = AI.buildProviderRequest('gemini', AI.PROVIDERS.gemini.endpoint, 'gemini-test', 'key', { research_mode: true, crop: { name: 'Wheat' } });
+  assert.deepEqual(research.body.tools, [{ google_search: {} }]);
+  assert.equal(research.body.generationConfig.maxOutputTokens, 2400);
+  assert.equal(research.body.generationConfig.responseMimeType, undefined);
+  const automatic = AI.buildProviderRequest('gemini', AI.PROVIDERS.gemini.endpoint, 'gemini-test', 'key', { research_mode: true, automatic: true });
+  assert.equal(automatic.body.tools, undefined);
+  assert.equal(automatic.body.generationConfig.maxOutputTokens, 900);
+  assert.equal(automatic.body.generationConfig.responseMimeType, 'application/json');
+});
+
+test('OpenRouter and Groq research tools are bounded and unsupported Groq models are rejected', () => {
+  const openrouter = AI.buildProviderRequest('openrouter', AI.PROVIDERS.openrouter.endpoint, 'test-model', 'key', { research_mode: true });
+  assert.equal(openrouter.body.tools[0].type, 'openrouter:web_search');
+  assert.equal(openrouter.body.tools[0].parameters.max_uses, 3);
+  assert.equal(openrouter.body.max_tokens, 2400);
+  assert.throws(() => AI.buildProviderRequest('groq', AI.PROVIDERS.groq.endpoint, 'llama-test', 'key', { research_mode: true }), /requires a supported GPT-OSS/i);
+  const groq = AI.buildProviderRequest('groq', AI.PROVIDERS.groq.endpoint, 'openai/gpt-oss-20b', 'key', { research_mode: true });
+  assert.equal(groq.body.tools[0].type, 'browser_search');
+  assert.equal(groq.body.tool_choice, 'required');
+  assert.equal(groq.body.max_completion_tokens, 2400);
+});
+
+test('provider research citations accept only safe HTTPS sources', () => {
+  const gemini = AI.extractProviderCitations('gemini', { candidates: [{ groundingMetadata: { groundingChunks: [
+    { web: { uri: 'https://www.fao.org/guide', title: 'FAO guide' } },
+    { web: { uri: 'http://unsafe.example', title: 'Unsafe' } }
+  ] } }] });
+  assert.deepEqual(gemini.map(item => item.title), ['FAO guide']);
+  const router = AI.extractProviderCitations('openrouter', { choices: [{ message: { content: 'See [trial](https://example.org/trial).', annotations: [
+    { type: 'url_citation', url_citation: { url: 'https://example.org/trial', title: 'Trial result', content: 'Controlled field trial.' } }
+  ] } }] });
+  assert.equal(router.length, 1);
+  assert.equal(router[0].url, 'https://example.org/trial');
+  assert.equal(router[0].supports, 'Controlled field trial.');
 });
 
 test('livestock context uses only an explicit, anonymized record allowlist', () => {
@@ -103,6 +140,30 @@ test('JSON responses are normalized and unknown evidence citations are rejected'
   assert.deepEqual(report.evidence_refs, ['field-guide:wheat']);
   assert.deepEqual(report.unverified_refs, ['invented']);
   assert.equal(report.current_stage.risk, 'unknown');
+});
+
+test('decision, alternatives and forecast impacts keep only evidence and dates supplied to the model', () => {
+  const context = {
+    stage: { name: 'Booting', basis: 'calendar estimate' },
+    weather: { daily: [{ date: '2026-12-01' }] },
+    weather_stage_alignment: [{ stage: 'Booting', forecast_days: [{ date: '2026-12-01' }] }]
+  };
+  const report = AI.normalizeReport({
+    decision_logic: { decision: 'Delay the rate decision until the lab result is checked.', mechanism: 'Avoids applying a blanket rate to an unknown soil supply.', evidence_used: ['practice:soil-test', 'invented-ref'], limiting_factors: ['No calibrated nutrient result'] },
+    confidence_basis: ['Two measured soil values are available.'],
+    options: [{ name: 'Split application', type: 'alternative', condition: 'If irrigation is reliable', reason: 'Allows an in-season adjustment.', tradeoff: 'Requires another pass.', measurement: 'Crop response at fixed transects', evidence_refs: ['practice:soil-test', 'fake'] }],
+    field_trial: { question: 'Does the split schedule improve crop response?', control: 'Current locally accepted practice', treatment: 'Split schedule on paired strips', measurements: ['Stand count', 'Yield at harvest'], stop_or_scale_rule: 'Scale only after a measured advantage without a quality loss.' },
+    weather_review: { stage_impacts: [
+      { stage: 'Booting', date: '2026-12-01', signal: 'Cool night overlaps forecast stage.', risk: 'moderate', basis: 'Supplied daily forecast' },
+      { stage: 'Flowering', date: '2027-01-01', signal: 'Invented date', risk: 'high' }
+    ] }
+  }, ['practice:soil-test'], context, [{ title: 'Valid source', url: 'https://example.org/research', supports: 'Relevant study' }, { title: 'Unsafe source', url: 'http://bad.example' }]);
+  assert.deepEqual(report.decision_logic.evidence_used, ['practice:soil-test']);
+  assert.deepEqual(report.options[0].evidence_refs, ['practice:soil-test']);
+  assert.equal(report.field_trial.measurements.length, 2);
+  assert.equal(report.weather_review.stage_impacts.length, 1);
+  assert.equal(report.weather_review.stage_impacts[0].date, '2026-12-01');
+  assert.equal(report.web_sources.length, 1);
 });
 
 test('AI cannot replace the app stage or invent dates for an undated sub-stage', () => {

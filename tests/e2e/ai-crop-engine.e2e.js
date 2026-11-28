@@ -62,12 +62,13 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
 
     check('crop planning exposes the full in-house catalog with per-crop coverage labels', evaluate(`__aiCatalogCount===FARM_KB.cropCatalog().length && __aiCatalogCount>30 && document.getElementById('ai-plan-crop').options[0].text.includes('limited local guidance')`), `catalogued ${evaluate('__aiCatalogCount')} crops`);
 
-    const reviewed = window.AI_CROP_ENGINE.reviewRequest();
+    const reviewed = await window.AI_CROP_ENGINE.reviewRequest();
     check('AI request preview is built on device before sending', reviewed && !document.getElementById('ai-request-preview').hidden);
     const previewText = document.getElementById('ai-preview-json').textContent;
     const context = JSON.parse(previewText);
     check('preview uses selected wheat crop cycle and observed stage', context.crop.id === 'wheat' && context.sowing_date === '2026-11-10' && context.stage.basis === 'observed');
     check('preview contains field soil profile, numeric soil tests and short forecast', context.soil.profiles[0]?.texture === 'clay_loam' && context.soil.profiles[0]?.tests.ece === 2.1 && context.weather.daily.length === 2);
+    check('crop request adds decision evidence beyond the short crop guide', context.decision_evidence?.length > 0 && context.decision_evidence.some(item => /fertilizer|operation schedule|playbook/i.test(item.type)));
     check('preview excludes farmer and field names, free text, financial data and livestock', !/PRIVATE|987654321/.test(previewText));
     check('provider key is held for this session and excluded from farm records and config', evaluate(`!!sessionStorage.getItem('villicus_ai_session_keys_v1') && !JSON.stringify(JSON.parse(localStorage.getItem('afm2')||'{}')).includes('test-secret-key') && !JSON.stringify(JSON.parse(localStorage.getItem('villicus_ai_provider_settings_v1')||'{}')).includes('test-secret-key')`));
 
@@ -78,8 +79,12 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
         overview: '<img src=x onerror=alert(1)> Outlook', confidence: 'moderate',
         current_stage: { name: 'Sowing and emergence', basis: 'observed', risk: 'unknown', actions: [{ action: 'Inspect the marked emergence rows.' }] },
         upcoming_stages: [{ name: 'Early growth and weeds', date_window: '2026-11-20 to 2026-12-01', date_basis: 'in-house guide estimate', risk: 'low', watch_for: 'Emergence gaps', prepare: 'Mark a repeatable transect.' }],
-        soil_review: { fit: 'Use the recorded texture and lab values; confirm the sample method.', checks: ['Check drainage after irrigation.'] },
+        decision_logic: { decision: 'Use the recorded soil profile and confirm establishment before choosing an input.', mechanism: 'Stand observations can distinguish emergence failure from a nutrient limitation.', evidence_used: ['field-guide:wheat'], limiting_factors: ['Only two forecast days are available.'] },
+        confidence_basis: ['The crop and observed stage are recorded.', 'Soil methods need confirmation.'],
+        soil_review: { fit: 'Use the recorded texture and lab values; confirm the sample method.', mechanism: 'The measured soil values need method-aware interpretation.', nutrient_strategy: 'Wait for calibrated results before setting a rate.', data_needed: ['Sample depth and laboratory method'], checks: ['Check drainage after irrigation.'] },
         weather_review: { forecast_signal: 'No rain is shown in the supplied days.', beyond_forecast: 'Later weather is unknown.' },
+        options: [{ name: 'Repeatable emergence transect', type: 'baseline', condition: 'Before any corrective input', reason: 'Tests whether establishment is uniform.', tradeoff: 'Requires returning to marked rows.', measurement: 'Plants per fixed row length', evidence_refs: ['field-guide:wheat'] }],
+        field_trial: { question: 'Does a targeted correction improve stand?', control: 'Unaffected matched rows', treatment: 'Only a confirmed and locally approved correction', measurements: ['Plant count', 'Crop injury'], stop_or_scale_rule: 'Stop if injury increases or the diagnosis is unconfirmed.' },
         today_checks: ['Check the same rows for emergence.'], open_questions: [],
         evidence_refs: ['field-guide:wheat', 'invented-source-id']
       }) } }] }) };
@@ -88,16 +93,31 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     check('one explicit send action makes exactly one provider call', sent && calls === 1);
     const sentBody = JSON.parse(captured.options.body);
     const userMessage = sentBody.messages.find(message => message.role === 'user').content;
-    check('provider receives reviewed context and bounded output request', JSON.parse(userMessage).crop.id === 'wheat' && sentBody.max_tokens <= 1050);
+    check('provider receives reviewed context and bounded output request', JSON.parse(userMessage).crop.id === 'wheat' && sentBody.max_completion_tokens <= 1850);
     check('provider key is in Authorization header only', captured.options.headers.Authorization === 'Bearer test-secret-key' && !captured.options.body.includes('test-secret-key'));
     check('AI output is escaped and unknown evidence references are marked unverified', !document.querySelector('#ai-engine-result img') && /&lt;img/.test(document.getElementById('ai-engine-result').innerHTML) && /not in the supplied farm knowledge/i.test(document.getElementById('ai-engine-result').textContent));
+    check('AI report displays decision reasoning, soil mechanics, alternatives and a measured trial', /Why this decision fits the records/.test(document.getElementById('ai-engine-result').textContent) && /Soil mechanism/.test(document.getElementById('ai-engine-result').textContent) && /Compare management options/.test(document.getElementById('ai-engine-result').textContent) && /Small local comparison/.test(document.getElementById('ai-engine-result').textContent));
     check('AI outlook is stored separately from the farm-state mirror', !!window.localStorage.getItem('villicus_ai_crop_outlook_v1') && !JSON.stringify(JSON.parse(window.localStorage.getItem('afm2') || '{}')).includes('test-secret-key'));
     check('AI outlook appears in the dashboard field brief', !!document.querySelector('#ai-dash-insight .ai-dash-card') && /Sowing and emergence/.test(document.getElementById('ai-dash-insight').textContent));
     check('AI notebook keeps a bounded report separate from trusted farm knowledge', window.AI_CROP_ENGINE.saveCurrentToNotebook() && JSON.parse(window.localStorage.getItem('villicus_ai_notebook_v1')).length === 1 && /AI notebook/.test(document.getElementById('ai-engine-result').textContent));
     const aiTaskCreated = window.AI_CROP_ENGINE.createFarmTask(0), aiTask = evaluate('S.tasks[0]');
     check('AI recommendations can be added as reviewable farm tasks without guessed dates', aiTaskCreated && aiTask.cycleId === 'wheat-test' && aiTask.sourceAiActionKey && !aiTask.dueDate && /AI-generated/.test(aiTask.note));
+    document.getElementById('ai-provider').value = 'openrouter';
+    window.AI_CROP_ENGINE.onProviderChange();
+    document.getElementById('ai-model').value = 'test-research-model';
+    document.getElementById('ai-deep-research').checked = true;
+    window.AI_CROP_ENGINE.onResearchModeChange();
+    const researchReviewed = await window.AI_CROP_ENGINE.reviewRequest();
+    const researchContext = JSON.parse(document.getElementById('ai-preview-json').textContent);
+    check('manual research preview adds local source retrieval and records explicit opt-in', researchReviewed && researchContext.research_mode === true && Array.isArray(researchContext.retrieved_inhouse_evidence), JSON.stringify({ reviewed: researchReviewed, research: researchContext.research_mode, retrieved: Array.isArray(researchContext.retrieved_inhouse_evidence), status: document.getElementById('ai-engine-status').textContent }));
+    document.getElementById('ai-deep-research').checked = false;
+    window.AI_CROP_ENGINE.onResearchModeChange();
+    check('changing research mode invalidates the reviewed payload', document.getElementById('ai-request-preview').hidden && document.getElementById('ai-send-request').disabled);
+    document.getElementById('ai-provider').value = 'groq';
+    window.AI_CROP_ENGINE.onProviderChange();
+
     document.getElementById('ai-follow-up-question').value = 'Which field observation would best confirm this stage?';
-    const followUpReviewed = window.AI_CROP_ENGINE.reviewFollowUp();
+    const followUpReviewed = await window.AI_CROP_ENGINE.reviewFollowUp();
     const followUpPayload = JSON.parse(document.getElementById('ai-preview-json').textContent);
     check('AI follow-up preview includes the question and prior outlook with current context', followUpReviewed && followUpPayload.follow_up?.farmer_question === 'Which field observation would best confirm this stage?' && followUpPayload.follow_up?.previous_ai_outlook.current_stage === 'Sowing and emergence');
     const followUpSent = await window.AI_CROP_ENGINE.sendRequest();
@@ -108,7 +128,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
       AI_CROP_ENGINE.onDomainChange();
       document.getElementById('ai-plan-crop').value='Rice';
       AI_CROP_ENGINE.onCropChange();`);
-    const otherCropReviewed = window.AI_CROP_ENGINE.reviewRequest();
+    const otherCropReviewed = await window.AI_CROP_ENGINE.reviewRequest();
     const otherCropContext = JSON.parse(document.getElementById('ai-preview-json').textContent);
     check('crop engine builds non-wheat plans from crop-specific local evidence', otherCropReviewed && otherCropContext.crop.id === 'rice' && otherCropContext.crop.name === 'Rice' && Array.isArray(otherCropContext.crop_calendar_and_guidance));
 
@@ -127,7 +147,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
       document.getElementById('ai-livestock-animal').value=window.__aiTestAnimalId;
       AI_CROP_ENGINE.onContextInput();`);
     check('livestock mode supports active groups and an individual animal focus', document.getElementById('ai-context-mode').value.startsWith('group:') && document.getElementById('ai-livestock-animal').value !== '');
-    const livestockReviewed = window.AI_CROP_ENGINE.reviewRequest();
+    const livestockReviewed = await window.AI_CROP_ENGINE.reviewRequest();
     const livestockPreviewText = document.getElementById('ai-preview-json').textContent;
     const livestockContext = JSON.parse(livestockPreviewText);
     check('livestock preview includes species, record-derived stage, local guide and weather', livestockReviewed && livestockContext.domain === 'livestock' && livestockContext.enterprise.species === 'Buffalo' && livestockContext.stage.name !== 'Pre-stocking enterprise plan' && livestockContext.weather.daily.length === 2 && livestockContext.inhouse_evidence.some(item => item.id === 'livestock-guide:dairy-farming'));
@@ -165,7 +185,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
       document.getElementById('ai-livestock-species').value='layer';
       document.getElementById('ai-livestock-goal').value='eggs';
       AI_CROP_ENGINE.onContextInput();`);
-    const livestockPlanReviewed = window.AI_CROP_ENGINE.reviewRequest();
+    const livestockPlanReviewed = await window.AI_CROP_ENGINE.reviewRequest();
     const livestockPlan = JSON.parse(document.getElementById('ai-preview-json').textContent);
     check('initial livestock planning supports a second class, bird type and enterprise goal', livestockPlanReviewed && livestockPlan.enterprise.class_id === 'poultry' && livestockPlan.enterprise.species === 'Layer' && livestockPlan.enterprise.production_goal === 'eggs', JSON.stringify(livestockPlan.enterprise));
     check('unrecorded livestock events keep lifecycle dates unknown during initial planning', livestockPlan.lifecycle_tasks.length === 0 && livestockPlan.stage.basis === 'planned enterprise' && livestockPlan.inhouse_evidence.some(item => item.id.includes('poultry')) && livestockPlan.inhouse_evidence.every(item => !item.due_date || item.due_date === 'not scheduled'));
