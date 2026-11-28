@@ -175,7 +175,7 @@ const FARM_SETTINGS = (() => {
   function notifySettingsChanged(keys) {
     const relevant = ['farmName','farmSubtitle','ownerName','locationName','latitude','longitude','currency','season','agronomyRegion','knowledgeRegionId','marketCountry','marketRegion'];
     if(!keys.some(k => relevant.includes(k))) return;
-    if(typeof AFM_CLOUD !== 'undefined' && typeof S !== 'undefined') AFM_CLOUD.scheduleSync(S);
+    if(typeof AFM_CLOUD !== 'undefined' && typeof S !== 'undefined') AFM_CLOUD.scheduleSync();
     if(keys.some(k => ['currency','marketCountry','marketRegion','agronomyRegion','knowledgeRegionId','locationName'].includes(k))) {
       if(typeof MARKET_INTEL !== 'undefined') {
         MARKET_INTEL.invalidateCache();

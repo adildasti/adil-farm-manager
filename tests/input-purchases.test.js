@@ -38,7 +38,8 @@ function makeEnv(initialDate = '2026-11-26') {
     closeGenericModal() {}, closeModalAct() {}, renderInventory() {}, renderLedger() {}, renderDash() {},
     showPage() {}, afmCurrencyLabel: () => 'PKR', esc: value => String(value ?? ''),
     FARM_SETTINGS: { get: () => ({ currency: 'PKR' }) }, syncCycleFromActivity() {},
-    khSyncInputPurchase: () => [], selFields: {}, actType: 'Fertilizer', actPaidBy: 'owner'
+    khSyncInputPurchase: () => [], selFields: {}, actType: 'Fertilizer', actPaidBy: 'owner',
+    afmClampPct: require('./helpers').load('app.js', ['afmClampPct']).afmClampPct
   });
   const src = fs.readFileSync(path.join(__dirname, '..', 'input-purchases.js'), 'utf8') + '\nglobalThis.__inputTest = INPUT_PURCHASES;';
   vm.runInContext(src, ctx);
@@ -160,4 +161,27 @@ test('weekly Price Round has a fixed weekday reminder and two missed rounds mark
   assert.equal(api.marketRoundStatus().missed, 2);
   assert.equal(api.marketRoundStatus().stale, true);
   assert.equal(S.reminders.find(r => r.priceRoundReminder).dueDate, '2026-12-14');
+});
+
+test('a 0% share is kept as 0, not turned into 50 (Owner 100 / Partner 0)', () => {
+  const { api, controls } = makeEnv();
+  const el = value => ({ value });
+  Object.assign(controls, { 'act-owner-pct': el('100'), 'act-partner-pct': el('0') });
+  let ctxDraft = api.collectContext('apf', 'Fertilizer');
+  assert.equal(ctxDraft.ownerPct, 100);
+  assert.equal(ctxDraft.partnerPct, 0);
+  Object.assign(controls, { 'act-owner-pct': el('0'), 'act-partner-pct': el('100') });
+  ctxDraft = api.collectContext('apf', 'Fertilizer');
+  assert.equal(ctxDraft.ownerPct, 0);
+  assert.equal(ctxDraft.partnerPct, 100);
+});
+
+test('blank share fields fall back to 50/50, and a lone owner % implies the partner remainder', () => {
+  const { api, controls } = makeEnv();
+  Object.assign(controls, { 'act-owner-pct': { value: '' }, 'act-partner-pct': { value: '' } });
+  let d = api.collectContext('apf', 'Fertilizer');
+  assert.equal(d.ownerPct, 50); assert.equal(d.partnerPct, 50);
+  Object.assign(controls, { 'act-owner-pct': { value: '70' }, 'act-partner-pct': { value: '' } });
+  d = api.collectContext('apf', 'Fertilizer');
+  assert.equal(d.ownerPct, 70); assert.equal(d.partnerPct, 30);
 });

@@ -551,8 +551,8 @@ const INPUT_PURCHASES = (() => {
       draft.activityType=type;
       draft.cropId=typeof afmCropIdFor==='function'?afmCropIdFor({crop:draft.crop}):'';
       draft.cycleId=document.getElementById('act-cycle-select')?.value||'';
-      draft.ownerPct=Number(document.getElementById('act-owner-pct')?.value)||50;
-      draft.partnerPct=Number(document.getElementById('act-partner-pct')?.value)||50;
+      draft.ownerPct=afmClampPct(document.getElementById('act-owner-pct')?.value, 50);
+      draft.partnerPct=afmClampPct(document.getElementById('act-partner-pct')?.value, 100-draft.ownerPct);
       draft.paidBy=actPaidBy;
       draft.paidByPartnerId=document.getElementById('act-paid-partner')?.value||'';
       draft.note=document.getElementById('act-note')?.value||'';

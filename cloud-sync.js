@@ -5,6 +5,7 @@ const AFM_CLOUD = (() => {
   let session = readSession();
   let syncTimer = null;
   let syncing = false;
+  let resyncRequested = false; // an auto-sync was asked for while another sync was in flight
   let applyingRemote = false;
   let conflictText = '';
 
@@ -87,7 +88,14 @@ const AFM_CLOUD = (() => {
     writeSession(null); conflictText = ''; renderControls();
     if(typeof toast === 'function') toast('Signed out of cloud account');
   }
-  function snapshotEnvelope() {
+  // Photos are stored as references to local storage keys (attachment.storeKey), which mean nothing on
+  // another device. Inline them into the uploaded copy so photos actually reach the cloud snapshot.
+  async function farmForUpload(farm) {
+    const hasExternalPhotos = (farm?.activities || []).some(a => (a?.attachments || []).some(x => x && x.storeKey && !x.dataUrl));
+    if(hasExternalPhotos && typeof afmStateWithInlineAttachments === 'function') return afmStateWithInlineAttachments(farm);
+    return farm;
+  }
+  function snapshotEnvelope(farm = S) {
     const s = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
     let cropTracker = null;
     try {
@@ -97,7 +105,7 @@ const AFM_CLOUD = (() => {
     } catch(_) {}
     return {
       schema:'fasorix-farm-v1',
-      farm:JSON.parse(JSON.stringify(S)),
+      farm:JSON.parse(JSON.stringify(farm)),
       cropTracker,
       settings:syncableSettings(s)
     };
@@ -143,7 +151,8 @@ const AFM_CLOUD = (() => {
     if(typeof toast === 'function') toast('Cloud farm copied to this device');
   }
   async function upload(local, expectedRevision) {
-    const result = await api('/rest/v1/rpc/save_farm_snapshot', {method:'POST',body:JSON.stringify({p_state:snapshotEnvelope(),p_expected_revision:expectedRevision})});
+    const farm = await farmForUpload(local);
+    const result = await api('/rest/v1/rpc/save_farm_snapshot', {method:'POST',body:JSON.stringify({p_state:snapshotEnvelope(farm),p_expected_revision:expectedRevision})});
     const row = Array.isArray(result) ? result[0] : result;
     if(row?.status === 'conflict') {
       conflictText = `The cloud copy changed since this device last synced (cloud revision ${row.revision}). Choose which copy to keep.`;
@@ -157,7 +166,7 @@ const AFM_CLOUD = (() => {
     return true;
   }
   async function syncNow(mode) {
-    if(syncing) return;
+    if(syncing) { if(!mode) resyncRequested = true; return; } // don't lose an edit made mid-sync
     syncing = true; setStatus('Checking cloud account and farm revision…');
     try {
       if(!session?.access_token) throw new Error('Sign in to your cloud account first.');
@@ -180,9 +189,12 @@ const AFM_CLOUD = (() => {
         if(await upload(S, Number(remote?.revision || 0))) setStatus('This device is synced to the cloud.');
       }
     } catch(e) { setStatus(e.message, true); }
-    finally { syncing = false; }
+    finally {
+      syncing = false;
+      if(resyncRequested) { resyncRequested = false; scheduleSync(); }
+    }
   }
-  function scheduleSync(state) {
+  function scheduleSync() {
     if(applyingRemote || !session?.access_token) return;
     const settings = FARM_SETTINGS.get();
     if(settings.cloudUserId !== session.user.id || !Number(settings.cloudLastRevision)) return;
