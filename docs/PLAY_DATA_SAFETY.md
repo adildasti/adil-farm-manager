@@ -12,7 +12,8 @@ Prepared from the current Villicus app source. Re-check it whenever a feature, S
 | Weather requests send the configured farm latitude and longitude to Open-Meteo when weather is loaded. | `app.js` (`fetchWeather`) |
 | GeoMeasure requests map tiles for the viewed map area. Place search and reverse geocoding send search text or coordinates to OpenStreetMap's Nominatim service. | `geomeasure.html`, `settings.js` |
 | Optional cloud sync uses the Supabase URL and publishable key configured by the user. It sends the whole farm state, crop tracker state, and an allowlist of profile settings, including farm coordinates. Farm state can include ledger details, the manual price book, activities, and attached photos. | `cloud-sync.js` (`snapshotEnvelope`, `syncableSettings`), `supabase/migrations/` |
-| Cloud auth tokens remain in device localStorage and are not included in farm backups or snapshots. Legacy AI-key fields from older versions are not used or synced; backups omit them. | `cloud-sync.js`, `app.js` (`buildBackupBlob`) |
+| Cloud auth tokens and optional AI provider keys/settings remain in device storage and are not included in farm backups or snapshots. AI reports and the optional notebook stay in local browser storage, separate from trusted Farm Knowledge and cloud sync. An AI action explicitly added to Farm Tasks becomes ordinary farm data and can be backed up/synced. | `cloud-sync.js`, `app.js` (`buildBackupBlob`), `ai-crop-engine.js` |
+| Optional AI Farm Guide sends the bounded context for a selected crop cycle or livestock group directly to the configured Gemini, Groq or OpenRouter endpoint when the user sends a reviewed request or enables automatic updates. Automatic requests run only while the app is open, at most once per local day per selected context, with one additional request if its crop/livestock stage changes. Context may include approximate location (rounded coordinates), soil measurements, crop/herd stage, structured field/herd records, weather forecast and related in-house evidence. Names, tags, farm notes, partner details, financial data and medicine/treatment details are excluded. The user's follow-up question is sent if they choose to submit one. | `ai-crop-engine.js` (`buildProviderRequest`, `currentCropSelection`, `currentLivestockSelection`) |
 | User-created backups are plain, unencrypted files. | `app.js` (`buildBackupBlob`, `exportData`) |
 | Android permissions include internet, camera, location, and legacy storage permissions capped by Android version. | `android/app/src/main/AndroidManifest.xml` |
 
@@ -22,7 +23,7 @@ Prepared from the current Villicus app source. Re-check it whenever a feature, S
 
 | Question | Suggested answer |
 |---|---|
-| Does the app collect or share required user data types? | **Yes** if users enable cloud sync or use external location services; explain these are optional and user-initiated. |
+| Does the app collect or share required user data types? | **Yes** if users enable cloud sync, use external location services, or request/enable AI guidance. Explain that these features are optional, identify the configured recipient, and describe the data each receives. |
 | Is data encrypted in transit? | **Yes** for app requests, which use HTTPS. Local backups are not encrypted. |
 | Can users request deletion? | **Yes only after you publish and operate a contact/deletion process for the configured cloud project.** Fill in the policy contact details first. Local-only records can be removed by deleting them or clearing/uninstalling app data; exported backup files must be deleted separately. |
 
@@ -30,17 +31,17 @@ Prepared from the current Villicus app source. Re-check it whenever a feature, S
 
 | Play data type | Declare? | Why / purpose |
 |---|---|---|
-| Location – precise and approximate | Yes if declaring external services | Coordinates are sent to Open-Meteo for weather. GeoMeasure map and place-search requests reveal the map area or place query to the selected map/geocoding service. App functionality. |
+| Location – precise and approximate | Yes if declaring external services | Coordinates are sent to Open-Meteo for weather. AI receives rounded coordinates when available. GeoMeasure map and place-search requests reveal the map area or place query to the selected map/geocoding service. App functionality. |
 | Personal info – name | Yes if cloud sync is available | Farm, partner, party, and owner names can be in the farm snapshot. App functionality. |
 | Personal info – email address | Yes if cloud sign-in is available | Supabase Auth account. Account management. |
 | Financial info – other financial info | Yes if cloud sync is available | Khata/ledger, settlement, and other financial records may be in the farm snapshot. App functionality. |
-| App activity / user-generated content | Yes if cloud sync is available | Farm, field, cycle, harvest, activity, and price-book records may be in the farm snapshot. App functionality. |
+| App activity / user-generated content | Yes if cloud sync is available or AI guidance is used | The cloud snapshot may include farm, field, cycle, harvest, activity, and price-book records. AI requests include structured crop/livestock context and any follow-up question the farmer enters. The AI context excludes names, tags, notes, finances and medical treatment details. App functionality. |
 | Photos and videos | Yes if cloud sync is available and users attach photos | Photos included in farm records may be uploaded as part of the snapshot. App functionality. |
 | Device IDs, browsing history, contacts, health, messages | No | Not collected by the app. |
 
 ### Sharing
 
-Supabase receives the farm snapshot only when a user configures a project, signs in, and starts sync. Open-Meteo receives weather coordinates. Nominatim receives place-search text or reverse-geocoding coordinates; map tile providers receive tile requests for the viewed area. These are feature providers, not advertising or analytics. The app has no AI-provider request in its current runtime.
+Supabase receives the farm snapshot only when a user configures a project, signs in, and starts sync. Open-Meteo receives weather coordinates. Nominatim receives place-search text or reverse-geocoding coordinates; map tile providers receive tile requests for the viewed area. The configured Gemini, Groq or OpenRouter provider receives the bounded AI context only after the user sends a reviewed request or enables automatic updates. AI API keys are sent in HTTPS authorization headers and remain outside farm backups/snapshots. These are feature providers, not advertising or analytics. Check each provider's current privacy, retention, model and quota terms before recommending it to users.
 
 ## 3. Other Play Console items to verify
 

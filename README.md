@@ -33,6 +33,8 @@ Farm → Fields → Crop Cycles → Operations → Costs → Yield → Settlemen
 
 🧠 Farm Advisor Daily guidance from a built-in knowledge base of 34 crops and 7 production areas, based on your own records, field soil, weather and the prices you enter.
 
+**Optional AI Farm Guide:** Configure Gemini, Groq or OpenRouter with your own provider API key for data-bounded crop-cycle and livestock outlooks. Manual requests show an exact preview first. Automatic refresh is off by default; when enabled it updates the selected active context on Dashboard/Farm Intelligence at most once per day, with one additional update if that context's stage changes. The latest outlook appears on the dashboard. Save reports to the on-device AI notebook, ask a reviewed follow-up, or explicitly add an action to Farm Tasks. AI reports stay outside verified Farm Knowledge, backups and cloud sync; any action you add as a farm task is regular farm data.
+
 🐐 Livestock Goats, sheep, calves, dairy and poultry, tracked by group with feed, health, sales and profit per group.
 
 💧 Tubewells and inventory Register tubewells, log sessions and keep track of your stock.

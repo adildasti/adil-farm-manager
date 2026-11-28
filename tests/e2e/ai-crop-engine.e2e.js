@@ -35,6 +35,11 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     while (!ready() && Date.now() - startedAt < 15000) await new Promise(resolve => setTimeout(resolve, 100));
     if (!ready()) throw new Error('App or AI crop engine did not finish loading.');
 
+    let automaticProbeCalls = 0;
+    window.fetch = async () => { automaticProbeCalls++; throw new Error('unexpected automatic provider call'); };
+    window.AI_CROP_ENGINE.onPageChange('dash');
+    check('AI automatic provider updates are opt-in and off by default', !window.AI_CROP_ENGINE.autoRefreshEnabled() && automaticProbeCalls === 0);
+
     evaluate(`S.farmName='PRIVATE FARM NAME';
       S.ownerName='PRIVATE OWNER';
       S.fields=[{id:'w1',name:'PRIVATE FIELD NAME',soil:'clay_loam',salinityClass:'concern_ungraded',sodicityClass:'unknown',soilTests:{ece:2.1,ph:8.2,sar:7.4,waterEcw:1.2,testDate:'2026-10-30',methodNote:'PRIVATE FREE TEXT'}}];
@@ -87,6 +92,17 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     check('provider key is in Authorization header only', captured.options.headers.Authorization === 'Bearer test-secret-key' && !captured.options.body.includes('test-secret-key'));
     check('AI output is escaped and unknown evidence references are marked unverified', !document.querySelector('#ai-engine-result img') && /&lt;img/.test(document.getElementById('ai-engine-result').innerHTML) && /not in the supplied farm knowledge/i.test(document.getElementById('ai-engine-result').textContent));
     check('AI outlook is stored separately from the farm-state mirror', !!window.localStorage.getItem('villicus_ai_crop_outlook_v1') && !JSON.stringify(JSON.parse(window.localStorage.getItem('afm2') || '{}')).includes('test-secret-key'));
+    check('AI outlook appears in the dashboard field brief', !!document.querySelector('#ai-dash-insight .ai-dash-card') && /Sowing and emergence/.test(document.getElementById('ai-dash-insight').textContent));
+    check('AI notebook keeps a bounded report separate from trusted farm knowledge', window.AI_CROP_ENGINE.saveCurrentToNotebook() && JSON.parse(window.localStorage.getItem('villicus_ai_notebook_v1')).length === 1 && /AI notebook/.test(document.getElementById('ai-engine-result').textContent));
+    const aiTaskCreated = window.AI_CROP_ENGINE.createFarmTask(0), aiTask = evaluate('S.tasks[0]');
+    check('AI recommendations can be added as reviewable farm tasks without guessed dates', aiTaskCreated && aiTask.cycleId === 'wheat-test' && aiTask.sourceAiActionKey && !aiTask.dueDate && /AI-generated/.test(aiTask.note));
+    document.getElementById('ai-follow-up-question').value = 'Which field observation would best confirm this stage?';
+    const followUpReviewed = window.AI_CROP_ENGINE.reviewFollowUp();
+    const followUpPayload = JSON.parse(document.getElementById('ai-preview-json').textContent);
+    check('AI follow-up preview includes the question and prior outlook with current context', followUpReviewed && followUpPayload.follow_up?.farmer_question === 'Which field observation would best confirm this stage?' && followUpPayload.follow_up?.previous_ai_outlook.current_stage === 'Sowing and emergence');
+    const followUpSent = await window.AI_CROP_ENGINE.sendRequest();
+    const followUpUserMessage = JSON.parse(captured.options.body).messages.find(message => message.role === 'user').content;
+    check('AI follow-up is sent only after preview and remains a separate provider request', followUpSent && calls === 2 && JSON.parse(followUpUserMessage).follow_up?.farmer_question === 'Which field observation would best confirm this stage?');
 
     evaluate(`document.getElementById('ai-domain').value='crops';
       AI_CROP_ENGINE.onDomainChange();
@@ -118,9 +134,12 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     check('livestock preview carries species-aware weather flags without applying cow THI to buffalo', livestockContext.existing_app_weather_signals.some(item => item.type === 'high-heat-forecast') && !livestockContext.existing_app_weather_signals.some(item => item.type === 'dairy-thi'));
     check('livestock preview strips group names, animal tags, notes and all financial details', !/PRIVATE|987654321|partnerShares|financialPlan|"amount"|"revenue"/i.test(livestockPreviewText));
     let livestockCalls = 0, livestockRequest = null;
+    const livestockCallLog = [];
     window.fetch = async (url, options) => {
+      if (!String(url).includes('api.groq.com')) return { ok:false, status:503, json:async()=>({ message:'offline test stub' }) };
       livestockCalls++; livestockRequest = { url, options };
       const body = JSON.parse(options.body), user = JSON.parse(body.messages.find(message => message.role === 'user').content);
+      livestockCallLog.push({ url:String(url), domain:user.domain, stage:user.stage?.name, basis:user.stage?.basis, followup:!!user.follow_up });
       return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify({
         overview: 'Review body condition, water access and the next recorded management check.', confidence: 'moderate',
         current_stage: { name: 'Adult', basis: 'record-derived estimate', risk: 'unknown', actions: [{ action: 'Review the latest measured weight with a qualified advisor.' }] },
@@ -150,6 +169,23 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     const livestockPlan = JSON.parse(document.getElementById('ai-preview-json').textContent);
     check('initial livestock planning supports a second class, bird type and enterprise goal', livestockPlanReviewed && livestockPlan.enterprise.class_id === 'poultry' && livestockPlan.enterprise.species === 'Layer' && livestockPlan.enterprise.production_goal === 'eggs', JSON.stringify(livestockPlan.enterprise));
     check('unrecorded livestock events keep lifecycle dates unknown during initial planning', livestockPlan.lifecycle_tasks.length === 0 && livestockPlan.stage.basis === 'planned enterprise' && livestockPlan.inhouse_evidence.some(item => item.id.includes('poultry')) && livestockPlan.inhouse_evidence.every(item => !item.due_date || item.due_date === 'not scheduled'));
+
+    evaluate(`document.getElementById('ai-domain').value='livestock'; AI_CROP_ENGINE.onDomainChange();
+      document.getElementById('ai-context-mode').value='group:'+window.__aiTestGroupId; AI_CROP_ENGINE.onContextChange();
+      window._wxCache.daily.temperature_2m_max[0]=41; showPage('dash');
+      document.getElementById('ai-auto-refresh').checked=true;`);
+    const automaticSent = await window.AI_CROP_ENGINE.onAutoRefreshChange();
+    check('opted-in auto refresh sends one data-specific update for an active stage and avoids repeats', automaticSent === true && window.AI_CROP_ENGINE.autoRefreshEnabled() && livestockCalls === 2);
+    const repeatAutomatic = await window.AI_CROP_ENGINE.onPageChange('engine');
+    check('dashboard and guide visits do not duplicate an automatic update for the same stage and day', repeatAutomatic === false && livestockCalls === 2);
+    evaluate(`showPage('engine')`);
+    const livestockStage = document.getElementById('ai-livestock-stage');
+    const nextStage = [...livestockStage.options].find(option => option.value && option.value !== livestockStage.value);
+    if (nextStage) { livestockStage.value = nextStage.value; window.AI_CROP_ENGINE.onContextInput(); }
+    await new Promise(resolve => setTimeout(resolve, 800));
+    check('automatic AI permits one additional refresh when the selected stage changes', !!nextStage && livestockCalls === 3);
+    const thirdAutomatic = await window.AI_CROP_ENGINE.onPageChange('engine');
+    check('automatic AI caps stage-change refreshes at two per selected context per day', thirdAutomatic === false && livestockCalls === 3);
     check('no browser errors occurred', errors.length === 0, errors.slice(0, 3).join(' | '));
 
     console.log(results.join('\n'));

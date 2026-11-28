@@ -130,6 +130,9 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   refuseDocs = true; abCalls.length = 0;
   const abOk2 = await ev(`autoBackupIfDue(true)`);
   check('auto-backup falls back to app storage when Documents is refused', abOk2 === true && abCalls.join() === 'DOCUMENTS,EXTERNAL' && /app storage/.test(ev(`S.dataMeta.autoBackupWhere`)) && !ev(`S.dataMeta.autoBackupError`));
+  abCalls.length = 0;
+  const abParallel = await Promise.all([ev(`autoBackupIfDue(true)`), ev(`autoBackupIfDue(true)`)]);
+  check('overlapping auto-backups share one fallback write', abParallel.every(Boolean) && abCalls.join() === 'DOCUMENTS,EXTERNAL');
   delete w.Capacitor;
 
   // Expense records are searchable and preserve actual payer amounts separately from cost shares.

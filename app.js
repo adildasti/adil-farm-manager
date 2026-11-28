@@ -81,6 +81,8 @@ let _afmDbPromise = null;
 let _afmStorageReady = false;
 let _afmStorageProblem = '';
 let _afmSaveTimer = null;
+let _afmAutoBackupPromise = null;
+let _afmAutoBackupForced = false;
 
 function normalizeStateShape(data) {
   const defaults = defaultState();
@@ -1175,8 +1177,16 @@ function renderBackupSettings() {
 }
 
 // Writes Documents/AdilFarm/AFM_AutoBackup_1.json or _2.json (alternating, so only the last two stay)
-async function autoBackupIfDue(force) {
-  try {
+function autoBackupIfDue(force) {
+  if(_afmAutoBackupPromise) {
+    const pending = _afmAutoBackupPromise;
+    // A forced settings/manual run must still happen after an in-flight non-forced visibility check.
+    if(force && !_afmAutoBackupForced) return pending.then(() => autoBackupIfDue(true), () => autoBackupIfDue(true));
+    return pending;
+  }
+  _afmAutoBackupForced = !!force;
+  const run = (async () => {
+   try {
     if(!isNativeApp() || !autoBackupEnabled()) return false;
     const FS = window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem;
     if(!FS) return false;
@@ -1201,11 +1211,15 @@ async function autoBackupIfDue(force) {
     S.dataMeta.autoBackupError = '';
     save(); renderBackupSettings();
     return true;
-  } catch(e) {
+   } catch(e) {
     S.dataMeta.autoBackupError = (e && e.message) || String(e);
     save(); renderBackupSettings();
     return false;
-  }
+   }
+  })();
+  const tracked = run.finally(() => { if(_afmAutoBackupPromise === tracked) { _afmAutoBackupPromise = null; _afmAutoBackupForced = false; } });
+  _afmAutoBackupPromise = tracked;
+  return tracked;
 }
 document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') { try { renderBackupBanner(); autoBackupIfDue(); } catch(_) {} } });
 
@@ -2021,6 +2035,7 @@ function showPageNow(p) {
   }
   if(p==='wx-action-log') renderWxActionLog();
   if(p==='crop-calendar') renderCropCalendar();
+  if((p==='dash' || p==='engine') && typeof AI_CROP_ENGINE !== 'undefined') AI_CROP_ENGINE.onPageChange(p);
 }
 
 // ================================================================
@@ -2777,6 +2792,7 @@ function renderDash() {
   if(el('dash-owner-share')) el('dash-owner-share').textContent = fmtRs(fin.ownerNet);
   if(el('dash-partner-share')) el('dash-partner-share').textContent = fmtRs(fin.partnerNet);
   renderDashboardOps();
+  if(typeof AI_CROP_ENGINE !== 'undefined') AI_CROP_ENGINE.renderDashboard();
 
   renderBackupBanner();
   if(typeof renderKhataDashCard === 'function') renderKhataDashCard();
@@ -9912,6 +9928,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const de=document.getElementById('act-date'); if(de) de.value=todayStr();
   rebuildFieldChips();
   fetchWeather(false);
+  if(typeof AI_CROP_ENGINE !== 'undefined') AI_CROP_ENGINE.render();
+  if(typeof AI_CROP_ENGINE !== 'undefined') AI_CROP_ENGINE.onPageChange('dash');
 });
 // Weather is context only. Show source-bound threshold examples without scoring
 // live pest risk or treating a research threshold as a spray trigger.

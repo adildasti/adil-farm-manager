@@ -53,12 +53,12 @@
 <p>The app does not require an account or sign-in.</p>
 
 <h2>2. Optional features that contact other services</h2>
-<p>These run when you use them or enable them. Farm records leave your phone only through cloud sync or a file/export you choose to share.</p>
+<p>These run when you use them or enable them. Farm records leave your phone through optional cloud sync, a file/export you choose to share, or the bounded AI context described below when you request an outlook or explicitly enable automatic updates.</p>
 <div class="table-wrap">
 <table>
   <thead><tr><th>Feature</th><th>What is sent</th><th>To whom</th></tr></thead>
   <tbody>
-    <tr><td><strong>Farm Intelligence</strong></td><td>The current version uses the in-house crop knowledge bundled with the app. It does not send farm records or prompts to an AI provider. Legacy AI-key fields from older versions are not used.</td><td>No AI provider</td></tr>
+    <tr><td><strong>Optional AI farm guide</strong></td><td>If you manually send a reviewed request, or enable automatic updates, the app sends the selected crop-cycle or livestock context, region and rounded coordinates when available, soil measurements, structured field/herd checks, available forecast and related in-house guidance. A follow-up question is also sent when you choose to send it. Names, animal tags, free-text farm notes, partner details, costs, finances and medical treatment details are excluded. Requests are limited to the selected crop cycle or livestock group. Automatic updates run only while the app is open and only on Dashboard/Farm Intelligence or when the selected active context changes. For a selected context, automatic sending is limited to once per local day, with one additional request if the crop/livestock stage changes. The API key is sent in the HTTPS authorization header; it is stored in the current session or on this device only if you choose “Remember this key.” The latest outlook and optional AI notebook are stored locally, separate from verified Farm Knowledge, farm backups and cloud sync.</td><td>The provider you select and configure: Google Gemini, Groq or OpenRouter. Each provider's own privacy, retention, model and quota terms apply.</td></tr>
     <tr><td><strong>Weather</strong></td><td>The configured farm latitude and longitude are sent when weather is loaded.</td><td>Open-Meteo (api.open-meteo.com)</td></tr>
     <tr><td><strong>Market Prices</strong></td><td>Prices are entered by you and kept in farm data. Villicus does not fetch mandi, fuel or exchange-rate quotes. If cloud sync is enabled, the price book is included in the farm snapshot.</td><td>No price-data service. The Supabase project receives the price book only as part of optional cloud sync.</td></tr>
     <tr><td><strong>GeoMeasure</strong> (field measuring map)</td><td>Map services receive requests for tiles covering the area you view. Nominatim receives place-search text or coordinates for reverse geocoding. If you save farm coordinates and enable cloud sync, those coordinates are included in the farm snapshot.</td><td>Esri/ArcGIS, OpenStreetMap, OpenTopoMap and Nominatim (OpenStreetMap)</td></tr>
@@ -81,7 +81,8 @@
 <ul>
   <li>Connections to other services use HTTPS.</li>
   <li>The app currently has no PIN or biometric lock of its own. Please protect your phone with a screen lock, because anyone who can open your phone can open your records.</li>
-  <li>Legacy AI-key fields saved by older app versions are not used or sent by the current version. They are excluded from backups and cloud snapshots.</li>
+  <li>AI provider keys and setup are kept outside farm records, backups and cloud snapshots. A key is stored for the current session unless you choose to remember it on this device. Forget AI settings to remove stored keys and AI reports.</li>
+  <li>AI reports and the optional AI notebook are stored in this device's local browser storage. They are not part of verified Farm Knowledge, farm backups or cloud sync. Any AI action you explicitly add to Farm Tasks becomes a normal farm task and may be included in a backup or cloud snapshot.</li>
   <li>Backup files are plain, unencrypted files. Keep them somewhere safe and do not share them with people you do not trust. Automatic backups are saved to <code>Documents/AdilFarm</code> (or app storage if the phone does not allow that folder).</li>
 </ul>
 
@@ -89,7 +90,7 @@
 <ul>
   <li>On-device data stays until you delete records, clear the app’s data, or uninstall the app. Backup files you exported or that the app saved in <code>Documents</code> are not removed by uninstalling; delete them yourself.</li>
   <li>If you use cloud sync, email <span class="todo">[YOUR EMAIL]</span> to request deletion of your account and stored snapshot.</li>
-  <li>Requests already sent to Open-Meteo, map providers, Nominatim, or your configured Supabase project are subject to those services’ policies.</li>
+  <li>Requests already sent to Open-Meteo, map providers, Nominatim, your selected AI provider, or your configured Supabase project are subject to those services’ policies.</li>
 </ul>
 
 <h2>6. Sharing</h2>
