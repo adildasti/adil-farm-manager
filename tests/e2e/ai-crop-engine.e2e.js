@@ -40,6 +40,14 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     window.AI_CROP_ENGINE.onPageChange('dash');
     check('AI automatic provider updates are opt-in and off by default', !window.AI_CROP_ENGINE.autoRefreshEnabled() && automaticProbeCalls === 0);
 
+    window.AI_CROP_ENGINE.render();
+    window.FARM_ADVISOR.renderIntelligencePage();
+    check('AI guide keeps provider setup in Settings', !document.querySelector('#ai-crop-engine #ai-provider') && /managed in Settings/i.test(document.getElementById('ai-crop-engine').textContent));
+    check('Farm Intelligence page has no knowledge update or import controls', !document.querySelector('#engine-page-content #farm-kb-import') && !/Import updated database JSON|Check for data update/.test(document.getElementById('engine-page-content').textContent));
+    window.showPage('settings');
+    check('Settings owns the provider form and knowledge database update/import tools', document.getElementById('ai-provider-settings')?.contains(document.getElementById('ai-provider')) && document.getElementById('farm-knowledge-update-settings')?.contains(document.getElementById('farm-kb-import')));
+    window.showPage('engine');
+
     evaluate(`S.farmName='PRIVATE FARM NAME';
       S.ownerName='PRIVATE OWNER';
       S.fields=[{id:'w1',name:'PRIVATE FIELD NAME',soil:'clay_loam',salinityClass:'concern_ungraded',sodicityClass:'unknown',soilTests:{ece:2.1,ph:8.2,sar:7.4,waterEcw:1.2,testDate:'2026-10-30',methodNote:'PRIVATE FREE TEXT'}}];
