@@ -102,6 +102,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     const sentBody = JSON.parse(captured.options.body);
     const userMessage = sentBody.messages.find(message => message.role === 'user').content;
     check('provider receives reviewed context and bounded output request', JSON.parse(userMessage).crop.id === 'wheat' && sentBody.max_completion_tokens <= 1850);
+    check('provider payload omits internal source-ID arrays and local source-title index', !/"(?:source_ids|source_id|source_url|matching_local_source_titles)"\s*:/i.test(userMessage));
     check('provider key is in Authorization header only', captured.options.headers.Authorization === 'Bearer test-secret-key' && !captured.options.body.includes('test-secret-key'));
     check('AI output is escaped and unknown evidence references are marked unverified', !document.querySelector('#ai-engine-result img') && /&lt;img/.test(document.getElementById('ai-engine-result').innerHTML) && /not in the supplied farm knowledge/i.test(document.getElementById('ai-engine-result').textContent));
     check('AI report displays decision reasoning, soil mechanics, alternatives and a measured trial', /Why this decision fits the records/.test(document.getElementById('ai-engine-result').textContent) && /Soil mechanism/.test(document.getElementById('ai-engine-result').textContent) && /Compare management options/.test(document.getElementById('ai-engine-result').textContent) && /Small local comparison/.test(document.getElementById('ai-engine-result').textContent));

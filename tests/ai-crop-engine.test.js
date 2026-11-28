@@ -119,7 +119,7 @@ test('provider request compaction retains farm facts and removes duplicate or un
       { id: 'operation-template:wheat', type: 'crop operation schedule; check status before action', title: 'Wheat operation schedule', tasks: Array.from({ length: 7 }, (_, i) => ({ title: `Task ${i}`, planning_detail: 'A'.repeat(300) })) }
     ],
     matching_local_source_titles: [{ id: 'src-wheat', title: 'Local wheat guide', source_url: 'https://example.org/wheat' }],
-    retrieved_inhouse_evidence: [{ id: 'knowledge:wheat-1', excerpt: 'B'.repeat(3000), source_ids: ['src-wheat'] }],
+    retrieved_inhouse_evidence: [{ id: 'knowledge:wheat-1', source_id: 'src-wheat', source_url: 'https://example.org/wheat', excerpt: 'B'.repeat(3000), source_ids: ['src-wheat'] }],
     recent_structured_field_checks: [{ date: '2026-11-27', type: 'stand count' }], recent_crop_operations: [{ date: '2026-11-26', type: 'planting' }]
   };
   for (const provider of ['gemini', 'groq', 'openrouter']) {
@@ -138,6 +138,11 @@ test('provider request compaction retains farm facts and removes duplicate or un
     assert.equal(fit.context.decision_evidence.some(item => item.id === 'practice:wheat-salinity'), false);
     assert.equal(fit.context.decision_evidence.some(item => item.id === 'fertilizer-baseline:wheat'), true);
     assert.equal(fit.context.decision_evidence.some(item => item.id === 'playbook:wheat-water'), true);
+    assert.doesNotMatch(JSON.stringify(fit.context), /"(?:source_ids|source_id|source_url|matching_local_source_titles)"\s*:/);
+    assert.ok(fit.allowedEvidence.includes('practice:wheat-establishment'));
+    assert.equal(fit.allowedEvidence.includes('src-wheat'), false);
+    assert.equal(fit.localEvidence.find(item => item.id === 'src-wheat')?.url, 'https://example.org/wheat');
+    assert.equal(fit.localEvidence.find(item => item.id === 'practice:wheat-establishment')?.url, 'https://example.org/wheat');
     assert.ok(request.body);
   }
 });

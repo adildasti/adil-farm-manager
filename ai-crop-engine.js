@@ -32,6 +32,7 @@
     groq: { normal: 20500, automatic: 18500, research: 19500 },
     openrouter: { normal: 22500, automatic: 18500, research: 20500 }
   };
+  const INTERNAL_PROVENANCE_KEYS = new Set(['source_ids', 'source_id', 'sourceIds', 'sources', 'source_url', 'matching_local_source_titles']);
   const PROVIDERS = {
     gemini: {
       label: 'Google Gemini', host: 'generativelanguage.googleapis.com',
@@ -203,7 +204,7 @@
     const checked = validateEndpoint(provider, endpoint, model);
     if (!checked.ok) throw new Error(checked.error);
     const selectedModel = cleanText(model, 160);
-    const userPrompt = JSON.stringify(context);
+    const userPrompt = JSON.stringify(stripInternalSourceMetadata(context));
     const researchMode = context?.research_mode === true && context?.automatic !== true;
     let systemPrompt = context?.domain === 'livestock' ? LIVESTOCK_SYSTEM_PROMPT : CROP_SYSTEM_PROMPT;
     systemPrompt += context?.domain === 'livestock'
@@ -444,6 +445,74 @@
     return output;
   }
 
+  function stripInternalSourceMetadata(value) {
+    if (Array.isArray(value)) return value.map(stripInternalSourceMetadata);
+    if (!value || typeof value !== 'object') return value;
+    const result = {};
+    Object.entries(value).forEach(([key, nested]) => {
+      if (!INTERNAL_PROVENANCE_KEYS.has(key)) result[key] = stripInternalSourceMetadata(nested);
+    });
+    return result;
+  }
+
+  function localEvidenceRegistry(providerContext, originalContext) {
+    const sourceRows = Array.isArray(originalContext?.matching_local_source_titles) ? originalContext.matching_local_source_titles : [];
+    const sourceById = new Map(sourceRows.map(item => [cleanText(item.id, 120), item]).filter(([id]) => id));
+    const entries = new Map();
+    const citeable = new Set();
+    const sourceIdsUsed = new Set();
+    const originalCollections = ['crop_calendar_and_guidance', 'decision_evidence', 'inhouse_evidence', 'retrieved_inhouse_evidence']
+      .flatMap(key => Array.isArray(originalContext?.[key]) ? originalContext[key] : []);
+    const sourceIdsFor = item => {
+      const original = originalCollections.find(candidate => candidate?.id && candidate.id === item?.id) || {};
+      return [...new Set([
+        ...ids(item?.source_ids), ...ids(item?.source_id),
+        ...ids(original.source_ids), ...ids(original.source_id)
+      ])];
+    };
+    const safeUrl = rawUrl => {
+      try {
+        const parsed = new URL(String(rawUrl || ''));
+        return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.href : '';
+      } catch (_) { return ''; }
+    };
+    const add = (rawId, title, rawUrl, relatedSourceIds) => {
+      const id = cleanText(rawId, 120);
+      if (!id) return;
+      const url = safeUrl(rawUrl);
+      const existing = entries.get(id);
+      if (existing) {
+        if (!existing.url && url) existing.url = url;
+        if ((!existing.title || existing.title === id) && title) existing.title = cleanText(title, 160);
+        if (Array.isArray(relatedSourceIds)) existing.source_ids = [...new Set([...(existing.source_ids || []), ...relatedSourceIds])];
+        return;
+      }
+      entries.set(id, {
+        id, title: cleanText(title || id, 160),
+        ...(url ? { url } : {}),
+        ...(Array.isArray(relatedSourceIds) && relatedSourceIds.length ? { source_ids: [...new Set(relatedSourceIds)] } : {})
+      });
+    };
+    const collections = ['crop_calendar_and_guidance', 'decision_evidence', 'inhouse_evidence', 'retrieved_inhouse_evidence'];
+    collections.forEach(key => (providerContext?.[key] || []).forEach(item => {
+      if (!item?.id) return;
+      citeable.add(cleanText(item.id, 120));
+      const associatedIds = sourceIdsFor(item);
+      associatedIds.forEach(id => sourceIdsUsed.add(id));
+      const linkedSource = associatedIds.map(id => sourceById.get(id)).find(source => source?.source_url);
+      add(item.id, item.title || item.name || item.status || item.id, linkedSource?.source_url || item.source_url || '', associatedIds);
+      associatedIds.forEach(id => {
+        const source = sourceById.get(id);
+        add(id, source?.title || (item.source_id === id ? item.title : id), source?.source_url || item.source_url || '', [id]);
+      });
+    }));
+    sourceIdsUsed.forEach(id => {
+      const source = sourceById.get(id);
+      add(id, source?.title || id, source?.source_url || '', [id]);
+    });
+    return { evidence: [...entries.values()], allowedEvidence: [...citeable] };
+  }
+
   function fitProviderContext(provider, endpoint, model, context) {
     const limits = PROVIDER_PROMPT_CHAR_LIMITS[provider] || PROVIDER_PROMPT_CHAR_LIMITS.gemini;
     const mode = context?.research_mode === true && context?.automatic !== true ? 'research' : context?.automatic === true ? 'automatic' : 'normal';
@@ -451,10 +520,14 @@
     let result;
     for (let level = 0; level <= 4; level++) {
       const compact = contextForProvider(context, level);
-      const request = buildProviderRequest(provider, endpoint, model, '', compact);
+      const localEvidence = localEvidenceRegistry(compact, context);
+      const requestContext = stripInternalSourceMetadata(compact);
+      const request = buildProviderRequest(provider, endpoint, model, '', requestContext);
       const parts = promptParts(request, provider);
       const promptCharacters = parts.system.length + parts.user.length;
-      result = { context: compact, contextCharacters: parts.user.length, promptCharacters, promptTokenEstimate: Math.ceil(promptCharacters / 3.3), limit, outputTokens: outputTokensFor(provider, compact), compactionLevel: level };
+      result = { context: requestContext, localEvidence: localEvidence.evidence, allowedEvidence: localEvidence.allowedEvidence,
+        contextCharacters: parts.user.length, promptCharacters, promptTokenEstimate: Math.ceil(promptCharacters / 3.3),
+        limit, outputTokens: outputTokensFor(provider, requestContext), compactionLevel: level };
       if (promptCharacters <= limit) return result;
     }
     throw new Error(`This farm context is still too large after safe compaction (${result.promptCharacters.toLocaleString()} prompt characters; ${limit.toLocaleString()} allowed for ${PROVIDERS[provider].label}). Narrow the selected field or group, or turn off live research.`);
@@ -938,7 +1011,7 @@
 
   function sourceTitles(knowledge, sourceIds) {
     try {
-      return knowledge.getSources(sourceIds).slice(0, 6).map(source => ({
+      return knowledge.getSources(sourceIds).map(source => ({
         id: cleanText(source.id || source.source_id || source.code, 100),
         title: cleanText(source.title || source.name || source.short_title, 150),
         status: cleanText(source.status || source.verification_status, 80),
@@ -1898,7 +1971,7 @@
       <div class="ai-form-grid"><div class="ai-field"><label id="ai-date-label" for="ai-sowing-date">Planned sowing date</label><input id="ai-sowing-date" type="date" onchange="AI_CROP_ENGINE.onContextInput()"></div></div>
       <div id="ai-selection-summary" class="ai-payload-note" aria-live="polite"></div>
       <div class="ai-research-control"><label class="ai-checkline"><input id="ai-deep-research" type="checkbox" ${previous.research ? 'checked' : ''} onchange="AI_CROP_ENGINE.onResearchModeChange()"><strong>Use scientific web research for this manual request</strong></label><p>Matches local source excerpts first, then lets the selected provider search for primary studies and official guidance. Search may use paid quota. This is manual only; automatic dashboard updates never run live search. Groq requires a supported GPT-OSS model. Review the exact context before sending.</p></div>
-      <div class="ai-consent-note"><strong>Data sent:</strong> manual requests require reviewing the exact preview before sending. If automatic updates are enabled, a concise farm-specific context is sent on the schedule above without a new preview. Crop context can include region, rounded coordinates, soil tests, stages, field checks, forecast and matched knowledge excerpts. Livestock context can include species, stage, measured weight gain, milk/egg recording trends, forecast and local care tasks. Names, tags, free-text farm notes, partner details, costs, finances and medical treatment details are excluded. No calls run while the app is closed. Livestock responses never prescribe medicines or doses.</div>
+      <div class="ai-consent-note"><strong>Data sent:</strong> manual requests require reviewing the exact preview before sending. If automatic updates are enabled, a concise farm-specific context is sent on the schedule above without a new preview. Crop context can include region, rounded coordinates, soil tests, stages, field checks, forecast and matched knowledge excerpts. Livestock context can include species, stage, measured weight gain, milk/egg recording trends, forecast and local care tasks. Internal source-ID arrays and the local source-title index stay on this device; only the compact evidence items used for reasoning are sent. Names, tags, free-text farm notes, partner details, costs, finances and medical treatment details are excluded. No calls run while the app is closed. Livestock responses never prescribe medicines or doses.</div>
       <div class="ai-action-row"><button type="button" id="ai-review-request" class="ai-primary-button" onclick="AI_CROP_ENGINE.reviewRequest()">Review request on this device</button><button type="button" id="ai-send-request" class="ai-send-button" onclick="AI_CROP_ENGINE.sendRequest()" disabled>Send to provider</button></div>
       <div id="ai-engine-status" class="ai-status" role="status" aria-live="polite">Choose a crop cycle, livestock group or initial plan, then review the request.</div>
       <details id="ai-request-preview" class="ai-request-preview" hidden><summary>Exact request context · <span id="ai-preview-size">—</span></summary><pre id="ai-preview-json"></pre><p id="ai-preview-destination"></p></details>
@@ -2188,7 +2261,7 @@
       const payload = JSON.stringify(context, null, 2);
       const signature = requestSignature(context, config);
       state.pending = { context, signature, baseSignature, config: { ...config, resolvedUrl: endpoint.url }, followUpQuestion,
-        automatic: !!opts.automatic, researchMode };
+        automatic: !!opts.automatic, researchMode, localEvidence: fitted.localEvidence, allowedEvidence: fitted.allowedEvidence };
       const preview = root.document.getElementById('ai-request-preview');
       const json = root.document.getElementById('ai-preview-json');
       const size = root.document.getElementById('ai-preview-size');
@@ -2255,35 +2328,8 @@
       }
       const parsed = parseJsonResponse(extractProviderText(config.provider, data));
       const webSources = pending.researchMode ? extractProviderCitations(config.provider, data) : [];
-      const evidence = [];
-      const evidenceSeen = new Set();
-      const addEvidence = (id, title, rawUrl) => {
-        const key = cleanText(id, 120);
-        if (!key) return;
-        let url = '';
-        try {
-          const parsed = new URL(String(rawUrl || ''));
-          if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) url = parsed.href;
-        } catch (_) {}
-        if (evidenceSeen.has(key)) {
-          const existing = evidence.find(item => item.id === key);
-          if (existing && !existing.url && url) existing.url = url;
-          return;
-        }
-        evidenceSeen.add(key); evidence.push({ id: key, title: cleanText(title || key, 160), ...(url ? { url } : {}) });
-      };
-      (context.crop_calendar_and_guidance || []).forEach(item => {
-        addEvidence(item.id, item.title || item.name || item.status || item.id);
-        (item.source_ids || []).forEach(id => addEvidence(id));
-      });
-      (context.matching_local_source_titles || []).forEach(item => addEvidence(item.id, item.title || item.id, item.source_url));
-      ['inhouse_evidence', 'decision_evidence', 'retrieved_inhouse_evidence'].forEach(key => (context[key] || []).forEach(item => {
-        addEvidence(item.id, item.title || item.name || item.id, item.source_url);
-        if (item.source_id) addEvidence(item.source_id, item.title || item.source_id, item.source_url);
-        (item.source_ids || []).forEach(id => addEvidence(id));
-      }));
-      const allowedEvidence = evidence.map(item => item.id);
-      const report = normalizeReport(parsed, allowedEvidence, context, webSources);
+      const evidence = pending.localEvidence || [];
+      const report = normalizeReport(parsed, pending.allowedEvidence || [], context, webSources);
       const saved = {
         id: `ai-${Date.now()}-${hash(pending.signature)}`,
         generatedAt: new Date().toISOString(), provider: config.provider, model: config.model,
