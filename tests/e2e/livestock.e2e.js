@@ -148,6 +148,34 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     ev(`LIVESTOCK_UI.removeEvent('${milkId}')`);
     check('deleting a record writes an audit trail entry', ev(`S.auditTrail.some(a=>a.entity==='livestock-record' && a.recordId==='${milkId}')`) && ev(`S.livestock.events.some(e=>e.id==='${milkId}')`) === false);
 
+    // A debounce timer can start an async IndexedDB commit and clear its pending flag
+    // before the localStorage mirror is written. Explicit flushes must await that commit.
+    ev(`(function(){
+      window.__e2eOriginalDbSet=afmDbSet;
+      window.__e2eWriteStarted=new Promise(resolve=>window.__e2eResolveWriteStarted=resolve);
+      window.__e2eHoldDbWrite=true;
+      window.__e2eFlushDone=false;
+      afmDbSet=async function(id,value){
+        if(window.__e2eHoldDbWrite&&id==='farm'){
+          window.__e2eHoldDbWrite=false;
+          window.__e2eResolveWriteStarted();
+          await new Promise(resolve=>window.__e2eReleaseDbWrite=resolve);
+        }
+        return window.__e2eOriginalDbSet(id,value);
+      };
+      S.__e2eMirrorProbe='pending';
+      save();
+    })()`);
+    await ev(`window.__e2eWriteStarted`);
+    const heldFlush=ev(`window.__e2eFlushPromise=_afmFlushPendingSave().then(()=>{window.__e2eFlushDone=true})`);
+    await new Promise(r=>setTimeout(r,15));
+    check('flush waits for an IndexedDB write already in flight', !ev(`window.__e2eFlushDone`));
+    ev(`window.__e2eReleaseDbWrite()`);
+    await ev(`window.__e2eFlushPromise`);
+    check('flush completes after the localStorage mirror catches up', ev(`JSON.parse(localStorage.getItem('afm2')||'{}').__e2eMirrorProbe==='pending'`));
+    ev(`afmDbSet=window.__e2eOriginalDbSet;delete S.__e2eMirrorProbe;save()`);
+    await ev(`_afmFlushPendingSave()`);
+
     // --- data safety: saves are debounced, so wait for the write, then read both stores
     await new Promise(r => setTimeout(r, 500));
     await ev(`_afmFlushPendingSave()`);

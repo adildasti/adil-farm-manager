@@ -18,7 +18,7 @@ function makeEnv({ mirrorJson } = {}) {
   const code = [
     stmt(/const AFM_STORAGE_KEY = /), stmt(/const AFM_DB_NAME = /), stmt(/const AFM_DB_VERSION = /), stmt(/const AFM_STATE_STORE = /), stmt(/const AFM_ATTACHMENT_STORE = /), stmt(/const AFM_STATE_ID = /),
     stmt(/const AFM_ARRAY_KEYS = \[/), 'let _uidSeq = 0;', stmt(/let _afmDbPromise = null;/), stmt(/let _afmStorageReady = false;/), stmt(/let _afmStorageProblem = '';/),
-    stmt(/const AFM_MIRROR_MAX_CHARS = /), 'let _afmSavePending = false; let _afmSaveTimer = null;',
+    stmt(/const AFM_MIRROR_MAX_CHARS = /), 'let _afmWriteQueue = Promise.resolve(); let _afmSavePending = false; let _afmSaveTimer = null;',
     ...['afmDefaultSeason','defaultState','normalizeStateShape','uid','afmRefKey','afmCloneState','afmMigrateFieldSoilProfiles','afmRepairDuplicateIds','afmAddMigrationWarning','afmRepairReferencesToDuplicateIds',
       'afmEnsureFieldPlaceholder','afmEnsureCropPlaceholder','afmNormalizeRecordReferences','afmNormalizeReferences','afmNormalizePartnerFieldAssignments','afmCurrencyLabel','afmCurrencyFractionDigits','afmRoundMoney',
       'afmRepairLinkedCycleIds','afmRepairInventedFieldDefaults','afmIsMoneyActivity','afmClampPct','afmHasAmbiguousPartnerAssignmentForActivity','afmPartnerShareRows','afmNormalizePartnerShares',

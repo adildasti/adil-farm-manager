@@ -943,33 +943,39 @@ async function initStateStorage() {
   if(_afmStorageProblem) setTimeout(() => toast('Warning: '+_afmStorageProblem), 400);
 }
 
-async function _afmWriteNow() {
-  try {
-    if(_afmStorageReady) {
-      await afmSeparateInlineAttachments(S);
-      await afmDbSet(AFM_STATE_ID, S);
-      // Write-through mirror: keeps the fallback copy current (never stale) while the state fits in localStorage.
-      try {
-        const json = JSON.stringify(S);
-        if(json.length <= AFM_MIRROR_MAX_CHARS) localStorage.setItem(AFM_STORAGE_KEY, json);
-        else localStorage.removeItem(AFM_STORAGE_KEY); // too big to mirror: remove rather than leave a stale copy
-      } catch(_) { try { localStorage.removeItem(AFM_STORAGE_KEY); } catch(__) {} }
-      await afmPruneStoredAttachments();
-    } else {
-      localStorage.setItem(AFM_STORAGE_KEY, JSON.stringify(S));
-    }
-    updateStorageStatusUI();
-  } catch(e) {
+let _afmWriteQueue = Promise.resolve();
+function _afmWriteNow() {
+  const commit = async () => {
     try {
-      localStorage.setItem(AFM_STORAGE_KEY, JSON.stringify(S));
-    } catch(_) {
-      if(e.name==='QuotaExceededError'||e.name==='NS_ERROR_DOM_QUOTA_REACHED') {
-        toast('Storage full - data not saved. Export your data to avoid loss.');
+      if(_afmStorageReady) {
+        await afmSeparateInlineAttachments(S);
+        await afmDbSet(AFM_STATE_ID, S);
+        // Write-through mirror: keeps the fallback copy current (never stale) while the state fits in localStorage.
+        try {
+          const json = JSON.stringify(S);
+          if(json.length <= AFM_MIRROR_MAX_CHARS) localStorage.setItem(AFM_STORAGE_KEY, json);
+          else localStorage.removeItem(AFM_STORAGE_KEY); // too big to mirror: remove rather than leave a stale copy
+        } catch(_) { try { localStorage.removeItem(AFM_STORAGE_KEY); } catch(__) {} }
+        await afmPruneStoredAttachments();
       } else {
-        toast('Save failed: '+e.message);
+        localStorage.setItem(AFM_STORAGE_KEY, JSON.stringify(S));
+      }
+      updateStorageStatusUI();
+    } catch(e) {
+      try {
+        localStorage.setItem(AFM_STORAGE_KEY, JSON.stringify(S));
+      } catch(_) {
+        if(e.name==='QuotaExceededError'||e.name==='NS_ERROR_DOM_QUOTA_REACHED') {
+          toast('Storage full - data not saved. Export your data to avoid loss.');
+        } else {
+          toast('Save failed: '+e.message);
+        }
       }
     }
-  }
+  };
+  const write = _afmWriteQueue.then(commit, commit);
+  _afmWriteQueue = write.catch(() => {});
+  return write;
 }
 
 let _afmSavePending = false;
@@ -990,10 +996,14 @@ save = saveIndexedDbBackedState;
 
 // Flush a pending debounced save the moment the app is hidden or closed, so the last entry is never lost
 function _afmFlushPendingSave() {
-  if(!_afmSavePending) return Promise.resolve();
-  clearTimeout(_afmSaveTimer);
-  _afmSavePending = false;
-  return _afmWriteNow();
+  if(_afmSavePending) {
+    clearTimeout(_afmSaveTimer);
+    _afmSavePending = false;
+    return _afmWriteNow();
+  }
+  // The debounce timer clears its flag before the async IndexedDB write finishes.
+  // Flush callers (backup, page hide, and tests) must still await that in-flight commit.
+  return _afmWriteQueue;
 }
 document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') _afmFlushPendingSave(); });
 window.addEventListener('pagehide', _afmFlushPendingSave);
