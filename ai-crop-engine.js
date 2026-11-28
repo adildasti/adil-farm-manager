@@ -21,16 +21,20 @@
   const MAX_OUTPUT_TOKENS = 1400;
   const REQUEST_TIMEOUT_MS = 35000;
   const PROVIDER_OUTPUT_LIMITS = {
-    gemini: { normal: 1400, automatic: 700, research: 1700 },
-    groq: { normal: 1100, automatic: 550, research: 1000 },
-    openrouter: { normal: 950, automatic: 600, research: 1200 }
+    gemini: { normal: 1100, automatic: 600, research: 1300 },
+    groq: { normal: 850, automatic: 450, research: 700 },
+    openrouter: { normal: 700, automatic: 400, research: 700 }
   };
-  // Prompt limits include the system instructions and minified farm context.
-  // Groq keeps headroom under its reported 8k combined TPM ceiling.
+  // Limits cover system plus user text. The request budget also reserves output tokens.
   const PROVIDER_PROMPT_CHAR_LIMITS = {
-    gemini: { normal: 26000, automatic: 18500, research: 22000 },
-    groq: { normal: 20500, automatic: 18500, research: 19500 },
-    openrouter: { normal: 22500, automatic: 18500, research: 20500 }
+    gemini: { normal: 13000, automatic: 9000, research: 12000 },
+    groq: { normal: 10000, automatic: 9000, research: 9800 },
+    openrouter: { normal: 8500, automatic: 6400, research: 7200 }
+  };
+  const PROVIDER_REQUEST_TOKEN_BUDGETS = {
+    gemini: { normal: 9000, automatic: 6000, research: 8500 },
+    groq: { normal: 7000, automatic: 6000, research: 6800 },
+    openrouter: { normal: 5700, automatic: 4200, research: 5000 }
   };
   const INTERNAL_PROVENANCE_KEYS = new Set(['source_ids', 'source_id', 'sourceIds', 'sources', 'source_url', 'matching_local_source_titles']);
   const PROVIDERS = {
@@ -61,7 +65,7 @@
     'The listed daily forecast is the full weather forecast available. Never invent weather beyond its last date. Join forecast dates to the supplied crop-stage windows; only call a weather event stage-relevant when dates overlap. For later stages, say weather is unknown and give a conditional monitoring trigger only when a supplied source supports it. Never present seasonal climate as a live forecast.',
     'Use crop-critical stages from the field guide and local calendar. Mark reference-only dates approximate. Never create unprovided crop stages/durations. For sub-stages such as flowering, anthesis, pollination or grain filling, date them only when supplied evidence supports timing; otherwise ask for field confirmation.',
     'Do not invent dates, thresholds, fertilizer or pesticide doses, diagnoses, yield gains, prices, or certainty. Never recommend chemical crop protection without confirmed diagnosis, locally valid threshold, current registration/label and safety constraints. Prefer observation, reversible checks, and local extension/lab confirmation.',
-    'Return one JSON object: {"overview":"farm-specific decision in one or two sentences","confidence":"low|moderate|high","confidence_basis":["..."],"decision_logic":{"decision":"...","evidence_used":["..."],"mechanism":"...","limiting_factors":["..."]},"current_stage":{"name":"...","basis":"observed|calendar estimate|unknown","risk":"low|moderate|high|unknown","risk_reason":"...","actions":[{"action":"...","trigger":"...","reason":"..."}]},"upcoming_stages":[{"name":"...","date_window":"... or unknown","date_basis":"...","risk":"low|moderate|high|unknown","watch_for":"...","prepare":"..."}],"soil_review":{"fit":"...","mechanism":"...","nutrient_strategy":"...","data_needed":["..."],"checks":["..."]},"weather_review":{"forecast_signal":"...","stage_impacts":[{"stage":"...","date":"...","signal":"...","risk":"low|moderate|high|unknown","basis":"..."}],"beyond_forecast":"..."},"options":[{"name":"...","type":"baseline|alternative|trial","condition":"when this option fits","reason":"...","tradeoff":"...","measurement":"...","evidence_refs":["exact supplied evidence ID"]}],"field_trial":{"question":"...","control":"...","treatment":"...","measurements":["..."],"stop_or_scale_rule":"..."},"today_checks":["..."],"open_questions":["..."],"evidence_refs":["exact supplied evidence ID"]}. Use [] or null when no supported item. At most 3 current actions, 4 upcoming stages, 3 options, 4 confidence/data gaps, 4 stage-weather impacts, 4 checks/questions and 10 evidence IDs. Keep each item specific and decision-relevant.'
+      'Return one JSON object: {"overview":"farm-specific decision","confidence":"low|moderate|high","confidence_basis":["..."],"decision_logic":{"decision":"...","evidence_used":["..."],"mechanism":"...","limiting_factors":["..."]},"current_stage":{"name":"...","basis":"observed|calendar estimate|unknown","risk":"low|moderate|high|unknown","risk_reason":"...","actions":[{"action":"...","trigger":"...","reason":"..."}]},"upcoming_stages":[{"name":"...","date_window":"... or unknown","date_basis":"...","risk":"low|moderate|high|unknown","watch_for":"...","prepare":"..."}],"soil_review":{"fit":"...","mechanism":"...","nutrient_strategy":"...","data_needed":["..."],"checks":["..."]},"weather_review":{"forecast_signal":"...","stage_impacts":[{"stage":"...","date":"...","signal":"...","risk":"low|moderate|high|unknown","basis":"..."}],"beyond_forecast":"..."},"options":[{"name":"...","type":"baseline|alternative|trial","condition":"...","reason":"...","tradeoff":"...","measurement":"...","evidence_refs":["exact evidence ID"]}],"field_trial":{"question":"...","control":"...","treatment":"...","measurements":["..."],"stop_or_scale_rule":"..."},"today_checks":["..."],"open_questions":["..."],"evidence_refs":["exact evidence ID"]}. Use [] or null when unsupported. Keep at most 2 actions, 3 upcoming stages, 2 options, 3 weather impacts and 3 checks/questions; each text field should be a short, distinct finding. Do not repeat the same fact across sections.'
   ].join(' ');
   const LIVESTOCK_SYSTEM_PROMPT = [
     'You are the livestock planning assistant inside Villicus, an offline-first farm manager. Give concise, practical guidance for the selected livestock class and species using only the supplied records and in-house evidence for farm-specific claims.',
@@ -71,7 +75,7 @@
     'Use only supplied forecast dates. Beyond the last forecast date, weather is unknown. Do not invent weather, disease prevalence, growth, production, costs, prices, age, pregnancy or event dates. Upcoming task dates are valid only when the app supplied a scheduled task anchored to a recorded event; otherwise leave dates unknown.',
     'Never diagnose disease or prescribe, name, dose, schedule or change medicines, vaccines, hormones, dewormers, withdrawal periods or feed rations. For illness, injury, difficult birth, sudden deaths, suspected contagious disease or food-safety concerns, advise prompt contact with a qualified local veterinarian or livestock authority. Offer observable welfare checks and recordkeeping steps while awaiting them.',
     'Respect species differences (including cattle versus buffalo and bird type), local climate, housing and the animal’s life stage. Do not transfer a threshold or protocol between species or regions without supplied evidence. Prefer low-risk observation, clean water, shade/ventilation or shelter checks, careful records and local professional advice.',
-    'Return one JSON object: {"overview":"farm-specific decision","confidence":"low|moderate|high","confidence_basis":["..."],"decision_logic":{"decision":"...","evidence_used":["..."],"mechanism":"...","limiting_factors":["..."]},"current_stage":{"name":"...","basis":"record-derived estimate|farmer-confirmed|planned enterprise|unknown","risk":"low|moderate|high|unknown","risk_reason":"...","actions":[{"action":"...","trigger":"...","reason":"..."}]},"upcoming_stages":[{"name":"...","date_window":"... or unknown","date_basis":"...","risk":"low|moderate|high|unknown","watch_for":"...","prepare":"..."}],"livestock_review":{"fit":"...","trend_analysis":["..."],"checks":["..."],"veterinary_review":"..."},"weather_review":{"forecast_signal":"...","stage_impacts":[{"stage":"...","date":"...","signal":"...","risk":"low|moderate|high|unknown","basis":"..."}],"beyond_forecast":"..."},"options":[{"name":"...","type":"baseline|alternative|trial","condition":"...","reason":"...","tradeoff":"...","measurement":"...","evidence_refs":["exact supplied evidence ID"]}],"field_trial":{"question":"...","control":"...","treatment":"...","measurements":["..."],"stop_or_scale_rule":"..."},"today_checks":["..."],"open_questions":["..."],"evidence_refs":["exact supplied evidence ID"]}. Never diagnose/treat disease or prescribe medicines, feed rations, vaccine/drug schedules or withdrawal periods. Use [] or null if unsupported; at most 3 actions, 4 upcoming milestones, 3 options and 10 evidence IDs.'
+      'Return one JSON object: {"overview":"farm-specific decision","confidence":"low|moderate|high","confidence_basis":["..."],"decision_logic":{"decision":"...","evidence_used":["..."],"mechanism":"...","limiting_factors":["..."]},"current_stage":{"name":"...","basis":"record-derived estimate|farmer-confirmed|planned enterprise|unknown","risk":"low|moderate|high|unknown","risk_reason":"...","actions":[{"action":"...","trigger":"...","reason":"..."}]},"upcoming_stages":[{"name":"...","date_window":"... or unknown","date_basis":"...","risk":"low|moderate|high|unknown","watch_for":"...","prepare":"..."}],"livestock_review":{"fit":"...","trend_analysis":["..."],"checks":["..."],"veterinary_review":"..."},"weather_review":{"forecast_signal":"...","stage_impacts":[{"stage":"...","date":"...","signal":"...","risk":"low|moderate|high|unknown","basis":"..."}],"beyond_forecast":"..."},"options":[{"name":"...","type":"baseline|alternative|trial","condition":"...","reason":"...","tradeoff":"...","measurement":"...","evidence_refs":["exact evidence ID"]}],"field_trial":{"question":"...","control":"...","treatment":"...","measurements":["..."],"stop_or_scale_rule":"..."},"today_checks":["..."],"open_questions":["..."],"evidence_refs":["exact evidence ID"]}. Never diagnose/treat disease or prescribe medicines, feed rations, vaccine/drug schedules or withdrawal periods. Use [] or null if unsupported. Keep at most 2 actions, 3 upcoming milestones, 2 options, 3 weather impacts and 3 checks/questions; make each field concise and avoid repeating facts.'
   ].join(' ');
   const SYSTEM_PROMPT = CROP_SYSTEM_PROMPT;
   const PROVIDER_OUTPUT_RULES = {
@@ -310,7 +314,13 @@
           }))
         };
         if (id.startsWith('calendar:')) {
-          const stages = (item.stage_timeline || []).slice(0, 12);
+          let stages = (item.stage_timeline || []).slice(0, 12);
+          if (compactLevel > 4 && stages.length > 4) {
+            let currentIndex = stages.findIndex(stage => stage.id === output.stage?.id);
+            if (currentIndex < 0 && validDate(output.today)) currentIndex = stages.findIndex(stage =>
+              validDate(stage.date_from) && stage.date_from <= output.today && (!validDate(stage.date_to) || stage.date_to >= output.today));
+            stages = stages.slice(Math.max(0, currentIndex), Math.max(0, currentIndex) + 4);
+          }
           return {
             id, status: cleanText(item.status, 60), region: cleanText(item.region, 60), locally_applicable: !!item.locally_applicable,
             review_note: cleanText(item.review_note, 150), source_ids: (item.source_ids || []).slice(0, 4),
@@ -321,7 +331,7 @@
               ...(compactLevel < 4 ? { trigger: cleanText(stage.trigger, 100) } : {}), basis: cleanText(stage.basis, 110)
             })),
             // Keep the reference copy only when there is no dated crop-cycle timeline.
-            reference_calendar_stage_windows: stages.length ? [] : (item.reference_calendar_stage_windows || []).slice(0, compactLevel > 1 ? 5 : 8).map(stage => ({
+            reference_calendar_stage_windows: stages.length ? [] : (item.reference_calendar_stage_windows || []).slice(0, compactLevel > 4 ? 3 : compactLevel > 1 ? 5 : 8).map(stage => ({
               name: cleanText(stage.name, 90), start_day: stage.start_day, end_day: stage.end_day, basis: cleanText(stage.basis, 70)
             }))
           };
@@ -351,7 +361,7 @@
           return true;
         }
         return true;
-      }).slice(0, compactLevel > 1 ? 6 : 8);
+      }).slice(0, compactLevel > 4 ? 4 : compactLevel > 1 ? 6 : 8);
 
       const evidence = Array.isArray(output.decision_evidence) ? output.decision_evidence : [];
       const pick = (type, max) => {
@@ -413,15 +423,15 @@
       });
       output.decision_evidence = [
         ...pickedPractices,
-        ...pick('decision playbook', compactLevel > 1 ? 2 : 3),
+        ...pick('decision playbook', compactLevel > 4 ? 1 : compactLevel > 1 ? 2 : 3),
         ...pick('threshold reference; verify scope before use', compactLevel > 1 ? 1 : 2),
         ...pick('dated local advisory', compactLevel > 1 ? 1 : 2),
         ...pick('crop operation schedule; check status before action', 1),
         ...pick('locally active fertilizer baseline', 1),
         ...pick('fertilizer reference status; not a rate recommendation', 1)
-      ].slice(0, compactLevel > 1 ? 9 : 12);
-      output.retrieved_inhouse_evidence = (output.retrieved_inhouse_evidence || []).slice(0, compactLevel > 1 ? 1 : 3).map(item => ({
-        ...item, excerpt: cleanText(item.excerpt, compactLevel > 1 ? 180 : 280),
+      ].slice(0, compactLevel > 4 ? 6 : compactLevel > 1 ? 9 : 12);
+      output.retrieved_inhouse_evidence = (output.retrieved_inhouse_evidence || []).slice(0, compactLevel > 4 ? 1 : compactLevel > 1 ? 1 : 3).map(item => ({
+        ...item, excerpt: cleanText(item.excerpt, compactLevel > 4 ? 100 : compactLevel > 1 ? 180 : 280),
         transfer_limit: cleanText(item.transfer_limit, 130), source_url: cleanText(item.source_url, 400)
       }));
       output.recent_structured_field_checks = (output.recent_structured_field_checks || []).slice(0, compactLevel > 3 ? 1 : compactLevel > 1 ? 2 : 3);
@@ -430,18 +440,18 @@
         ...item, source_url: cleanText(item.source_url, 500)
       }));
     } else if (output.domain === 'livestock') {
-      output.recent_structured_records = (output.recent_structured_records || []).slice(0, compactLevel > 3 ? 4 : compactLevel > 1 ? 5 : 7);
-      output.lifecycle_tasks = (output.lifecycle_tasks || []).slice(0, compactLevel > 3 ? 3 : compactLevel > 1 ? 4 : 6).map(item => ({
+      output.recent_structured_records = (output.recent_structured_records || []).slice(0, compactLevel > 4 ? 3 : compactLevel > 3 ? 4 : compactLevel > 1 ? 5 : 7);
+      output.lifecycle_tasks = (output.lifecycle_tasks || []).slice(0, compactLevel > 4 ? 2 : compactLevel > 3 ? 3 : compactLevel > 1 ? 4 : 6).map(item => ({
         ...item, action: cleanText(item.action, 150), check: cleanText(item.check, 130), avoid: cleanText(item.avoid, 120)
       }));
-      output.inhouse_evidence = (output.inhouse_evidence || []).slice(0, compactLevel > 3 ? 4 : compactLevel > 1 ? 6 : 9).map(item => compactObject(item, 4, compactLevel > 1 ? 5 : 7));
-      output.existing_app_weather_signals = (output.existing_app_weather_signals || []).slice(0, compactLevel > 3 ? 2 : 3);
+      output.inhouse_evidence = (output.inhouse_evidence || []).slice(0, compactLevel > 4 ? 3 : compactLevel > 3 ? 4 : compactLevel > 1 ? 6 : 9).map(item => compactObject(item, 4, compactLevel > 1 ? 5 : 7));
+      output.existing_app_weather_signals = (output.existing_app_weather_signals || []).slice(0, compactLevel > 4 ? 1 : compactLevel > 3 ? 2 : 3);
       output.matching_local_source_titles = (output.matching_local_source_titles || []).slice(0, compactLevel > 3 ? 2 : compactLevel > 1 ? 4 : 6).map(item => ({
         ...item, source_url: cleanText(item.source_url, 500)
       }));
     }
-    if (Array.isArray(output.weather?.daily)) output.weather.daily = output.weather.daily.slice(0, 7);
-    if (Array.isArray(output.weather_stage_alignment)) output.weather_stage_alignment = output.weather_stage_alignment.slice(0, 3);
+    if (Array.isArray(output.weather?.daily)) output.weather.daily = output.weather.daily.slice(0, compactLevel > 4 ? 4 : 7);
+    if (Array.isArray(output.weather_stage_alignment)) output.weather_stage_alignment = output.weather_stage_alignment.slice(0, compactLevel > 4 ? 2 : 3);
     return output;
   }
 
@@ -513,24 +523,34 @@
     return { evidence: [...entries.values()], allowedEvidence: [...citeable] };
   }
 
+  function estimatePromptTokens(characters) {
+    // JSON and IDs tokenize more densely than ordinary prose; keep a conservative margin.
+    return Math.ceil(Math.max(0, Number(characters) || 0) / 1.7);
+  }
+
   function fitProviderContext(provider, endpoint, model, context) {
     const limits = PROVIDER_PROMPT_CHAR_LIMITS[provider] || PROVIDER_PROMPT_CHAR_LIMITS.gemini;
+    const tokenBudgets = PROVIDER_REQUEST_TOKEN_BUDGETS[provider] || PROVIDER_REQUEST_TOKEN_BUDGETS.gemini;
     const mode = context?.research_mode === true && context?.automatic !== true ? 'research' : context?.automatic === true ? 'automatic' : 'normal';
     const limit = limits[mode];
+    const tokenBudget = tokenBudgets[mode];
     let result;
-    for (let level = 0; level <= 4; level++) {
+    for (let level = 0; level <= 5; level++) {
       const compact = contextForProvider(context, level);
       const localEvidence = localEvidenceRegistry(compact, context);
       const requestContext = stripInternalSourceMetadata(compact);
       const request = buildProviderRequest(provider, endpoint, model, '', requestContext);
       const parts = promptParts(request, provider);
       const promptCharacters = parts.system.length + parts.user.length;
+      const promptTokenEstimate = estimatePromptTokens(promptCharacters);
+      const outputTokens = outputTokensFor(provider, requestContext);
+      const estimatedRequestTokens = promptTokenEstimate + outputTokens;
       result = { context: requestContext, localEvidence: localEvidence.evidence, allowedEvidence: localEvidence.allowedEvidence,
-        contextCharacters: parts.user.length, promptCharacters, promptTokenEstimate: Math.ceil(promptCharacters / 3.3),
-        limit, outputTokens: outputTokensFor(provider, requestContext), compactionLevel: level };
-      if (promptCharacters <= limit) return result;
+        contextCharacters: parts.user.length, promptCharacters, promptTokenEstimate, outputTokens,
+        estimatedRequestTokens, tokenBudget, limit, compactionLevel: level };
+      if (promptCharacters <= limit && estimatedRequestTokens <= tokenBudget) return result;
     }
-    throw new Error(`This farm context is still too large after safe compaction (${result.promptCharacters.toLocaleString()} prompt characters; ${limit.toLocaleString()} allowed for ${PROVIDERS[provider].label}). Narrow the selected field or group, or turn off live research.`);
+    throw new Error(`This request is still too large after safe compaction (about ${result.promptTokenEstimate.toLocaleString()} input + ${result.outputTokens.toLocaleString()} output tokens; ${result.tokenBudget.toLocaleString()} estimated request-token budget for ${PROVIDERS[provider].label}). Select fewer fields or turn off live research.`);
   }
 
   function waitForRetry(milliseconds, signal) {
@@ -2268,7 +2288,7 @@
       const destination = root.document.getElementById('ai-preview-destination');
       const send = root.document.getElementById('ai-send-request');
       if (json) json.textContent = payload;
-      if (size) size.textContent = `${fitted.contextCharacters.toLocaleString()} context characters · ${fitted.promptCharacters.toLocaleString()} total prompt characters · about ${fitted.promptTokenEstimate.toLocaleString()} input tokens (rough estimate) · ${fitted.outputTokens.toLocaleString()} max output tokens${fitted.compactionLevel ? ' · optional evidence compacted to fit' : ''}`;
+      if (size) size.textContent = `${fitted.contextCharacters.toLocaleString()} context characters · ${fitted.promptCharacters.toLocaleString()} total prompt characters · conservative estimate ${fitted.promptTokenEstimate.toLocaleString()} input + ${fitted.outputTokens.toLocaleString()} max output ≈ ${fitted.estimatedRequestTokens.toLocaleString()}/${fitted.tokenBudget.toLocaleString()} request tokens${fitted.compactionLevel ? ' · optional evidence compacted to fit' : ''}`;
       if (destination) destination.textContent = `Destination: ${PROVIDERS[config.provider].label} · model ${config.model} · ${endpoint.url}.${researchMode ? ' Live web research is enabled; provider search quota or charges may apply.' : ''} The API key is sent only in the request header and is not part of this preview.`;
       if (preview) { preview.hidden = !!opts.automatic; preview.open = !opts.automatic; }
       if (send) { send.disabled = !hasLiveKey(config.provider, root.document.getElementById('ai-api-key')?.value); }

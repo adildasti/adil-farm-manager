@@ -71,7 +71,9 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     check('crop planning exposes the full in-house catalog with per-crop coverage labels', evaluate(`__aiCatalogCount===FARM_KB.cropCatalog().length && __aiCatalogCount>30 && document.getElementById('ai-plan-crop').options[0].text.includes('limited local guidance')`), `catalogued ${evaluate('__aiCatalogCount')} crops`);
 
     const reviewed = await window.AI_CROP_ENGINE.reviewRequest();
-    check('AI request preview is built on device before sending', reviewed && !document.getElementById('ai-request-preview').hidden);
+    const previewStatus = document.getElementById('ai-engine-status').textContent;
+    check('AI request preview is built on device before sending', reviewed && !document.getElementById('ai-request-preview').hidden, previewStatus);
+    if (!reviewed) throw new Error(`AI request preview was not ready: ${previewStatus}`);
     const previewText = document.getElementById('ai-preview-json').textContent;
     const context = JSON.parse(previewText);
     check('preview uses selected wheat crop cycle and observed stage', context.crop.id === 'wheat' && context.sowing_date === '2026-11-10' && context.stage.basis === 'observed');
@@ -101,7 +103,8 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     check('one explicit send action makes exactly one provider call', sent && calls === 1);
     const sentBody = JSON.parse(captured.options.body);
     const userMessage = sentBody.messages.find(message => message.role === 'user').content;
-    check('provider receives reviewed context and bounded output request', JSON.parse(userMessage).crop.id === 'wheat' && sentBody.max_completion_tokens <= 1850);
+    check('provider preview reports a conservative combined token estimate', /conservative estimate .* request tokens/.test(document.getElementById('ai-preview-size').textContent));
+    check('provider receives reviewed context within the Groq output cap', JSON.parse(userMessage).crop.id === 'wheat' && sentBody.max_completion_tokens <= 850);
     check('provider payload omits internal source-ID arrays and local source-title index', !/"(?:source_ids|source_id|source_url|matching_local_source_titles)"\s*:/i.test(userMessage));
     check('provider key is in Authorization header only', captured.options.headers.Authorization === 'Bearer test-secret-key' && !captured.options.body.includes('test-secret-key'));
     check('AI output is escaped and unknown evidence references are marked unverified', !document.querySelector('#ai-engine-result img') && /&lt;img/.test(document.getElementById('ai-engine-result').innerHTML) && /not in the supplied farm knowledge/i.test(document.getElementById('ai-engine-result').textContent));
