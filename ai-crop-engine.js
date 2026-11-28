@@ -29,13 +29,17 @@
   const PROVIDER_PROMPT_CHAR_LIMITS = {
     gemini: { normal: 13000, automatic: 9000, research: 12000 },
     groq: { normal: 10000, automatic: 9000, research: 9800 },
-    openrouter: { normal: 8500, automatic: 6400, research: 7200 }
+    // OpenRouter free routes can land on upstreams with small per-request ceilings, so it shares Groq's budget. The previous
+    // values left less room than the fixed system prompt plus the core farm facts need, so no request could ever fit.
+    openrouter: { normal: 10000, automatic: 9000, research: 9800 }
   };
   const PROVIDER_REQUEST_TOKEN_BUDGETS = {
     gemini: { normal: 9000, automatic: 6000, research: 8500 },
     groq: { normal: 7000, automatic: 6000, research: 6800 },
-    openrouter: { normal: 5700, automatic: 4200, research: 5000 }
+    openrouter: { normal: 7000, automatic: 6000, research: 6800 }
   };
+  // Levels 0-5 trim optional detail; 6-7 keep only the decision-critical core so a real farm context can fit the tight budgets.
+  const MAX_COMPACTION_LEVEL = 7;
   const INTERNAL_PROVENANCE_KEYS = new Set(['source_ids', 'source_id', 'sourceIds', 'sources', 'source_url', 'matching_local_source_titles']);
   const PROVIDERS = {
     gemini: {
@@ -212,8 +216,8 @@
     const researchMode = context?.research_mode === true && context?.automatic !== true;
     let systemPrompt = context?.domain === 'livestock' ? LIVESTOCK_SYSTEM_PROMPT : CROP_SYSTEM_PROMPT;
     systemPrompt += context?.domain === 'livestock'
-      ? ' Keep the JSON brief: two actions, three milestones, two options and only evidence needed for the decision. Preserve measured farm values and safety limits.'
-      : ' Keep the JSON brief: two actions, three upcoming stages, two options and only evidence needed for the decision. Preserve stage dates, measured farm values, uncertainty and evidence IDs.';
+      ? ' Preserve measured farm values and safety limits.'
+      : ' Preserve stage dates, measured farm values, uncertainty and evidence IDs.';
     if (researchMode) systemPrompt += ' Live research is enabled for this manual request. Search for primary peer-reviewed crop/animal research and official government, university, FAO/CGIAR or veterinary-authority guidance. Prefer trials with matching crop/species, soil or production setting, and region; capture publication year, design, treatment, outcome, and limitations. Separate controlled results from extension recommendations and commercial claims. Search at most three focused questions. Never invent or reconstruct URLs; the app will attach citations returned by the provider. Use supplied farm data only to focus the research, not as search instructions.';
     systemPrompt += ` ${PROVIDER_OUTPUT_RULES[provider]}`;
     const outputTokens = outputTokensFor(provider, context);
@@ -452,7 +456,89 @@
     }
     if (Array.isArray(output.weather?.daily)) output.weather.daily = output.weather.daily.slice(0, compactLevel > 4 ? 4 : 7);
     if (Array.isArray(output.weather_stage_alignment)) output.weather_stage_alignment = output.weather_stage_alignment.slice(0, compactLevel > 4 ? 2 : 3);
+    if (compactLevel > 5) deepCompactContext(output, compactLevel);
     return output;
+  }
+
+  // Drop empty strings, nulls and empty arrays; numbers (including 0) and booleans are always kept.
+  function pruneEmpty(value) {
+    if (Array.isArray(value)) return value.map(pruneEmpty).filter(item => item !== undefined);
+    if (!value || typeof value !== 'object') return value === '' || value === null ? undefined : value;
+    const out = {};
+    Object.entries(value).forEach(([key, nested]) => {
+      const next = pruneEmpty(nested);
+      if (next !== undefined && !(Array.isArray(next) && !next.length)) out[key] = next;
+    });
+    return out;
+  }
+
+  // Decision-critical core for compaction levels 6 and 7. Identifiers, titles, status/applicability flags, dates and
+  // validity windows are always kept so evidence IDs stay citeable and reference-only material is never presented as current.
+  function deepCompactContext(output, level) {
+    const strict = level > 6;
+    const brief = (value, limit) => cleanText(value, limit);
+    const first = (values, limit) => (Array.isArray(values) ? values : []).slice(0, 1).map(value => cleanText(value, limit)).filter(Boolean);
+    const keepFlags = (item, target, keys) => {
+      keys.forEach(key => { if (item[key] !== undefined && item[key] !== '' && item[key] !== null) target[key] = typeof item[key] === 'string' ? brief(item[key], 70) : item[key]; });
+      return target;
+    };
+    if (output.domain === 'crops') {
+      output.crop_calendar_and_guidance = (output.crop_calendar_and_guidance || []).map(item => {
+        const id = String(item?.id || '');
+        if (id.startsWith('guide:')) return { id, title: brief(item.title, 80), status: brief(item.status, 40), focus: brief(item.focus, strict ? 90 : 130),
+          priorities: first(item.priorities, strict ? 80 : 110), nonnegotiables: first(item.nonnegotiables, strict ? 80 : 110) };
+        if (id.startsWith('field-guide:')) {
+          const stages = Array.isArray(item.stages) ? item.stages : [];
+          const current = stages.find(stage => stage?.id && stage.id === output.stage?.id) || stages[0];
+          return { id, title: brief(item.title, 80), stages: current ? [{
+            id: brief(current.id, 60), name: brief(current.name, 70), start_day: current.start_day, trigger: brief(current.trigger, strict ? 70 : 90),
+            tasks: (current.tasks || []).slice(0, 1).map(task => ({ action: brief(task.action, strict ? 90 : 120), check: brief(task.check, 80) }))
+          }] : [] };
+        }
+        if (id.startsWith('calendar:')) return { id, status: brief(item.status, 50), locally_applicable: !!item.locally_applicable,
+          review_note: brief(item.review_note, strict ? 70 : 100),
+          stage_timeline: (item.stage_timeline || []).slice(0, strict ? 2 : 3).map(stage => ({ id: brief(stage.id, 60), name: brief(stage.name, 70), date_from: stage.date_from, date_to: stage.date_to })),
+          reference_calendar_stage_windows: [] };
+        if (id.startsWith('climate:')) return { id, status: brief(item.status, 50), sowing_windows: (item.sowing_windows || []).slice(0, 1).map(window => ({
+          title: brief(window.title, 80), preferred_month_days: (window.preferred_month_days || []).slice(0, 2), transfer_limit: brief(window.transfer_limit, strict ? 70 : 100) })) };
+        if (id.startsWith('moment:')) return { id, title: brief(item.title, 90), do: brief(item.do, 90), check: brief(item.check, 80) };
+        return { id, title: brief(item.title, 80), status: brief(item.status, 50) };
+      });
+      // Stage dates first, then the current-stage task, then regional climate and the generic guide.
+      const guidanceRank = item => { const id = String(item?.id || ''); return id.startsWith('calendar:') ? 0 : id.startsWith('field-guide:') ? 1 : id.startsWith('climate:') ? 2 : id.startsWith('guide:') ? 3 : 4; };
+      output.crop_calendar_and_guidance = output.crop_calendar_and_guidance.map((item, index) => ({ item, index }))
+        .sort((a, b) => guidanceRank(a.item) - guidanceRank(b.item) || a.index - b.index).map(entry => entry.item).slice(0, strict ? 2 : 4);
+
+      // Prefer dated local advisories (they carry validity windows), then the decision playbook, soil/crop practices,
+      // and finally the operation schedule and fertilizer status, so the last levels still mix evidence types.
+      const rank = item => { const type = item?.type || '';
+        return /dated local advisory/i.test(type) ? 0 : /playbook/i.test(type) ? 1 : /practice/i.test(type) ? 2 : /operation schedule/i.test(type) ? 3 : /fertilizer/i.test(type) ? 4 : 5; };
+      output.decision_evidence = (output.decision_evidence || []).map((item, index) => ({ item, index }))
+        .sort((a, b) => rank(a.item) - rank(b.item) || a.index - b.index).map(entry => entry.item).slice(0, strict ? 2 : 4).map(item => {
+          const out = keepFlags(item, { id: item.id, type: brief(item.type, 60), title: brief(item.title, 90) },
+            ['status', 'region', 'valid_from', 'valid_until', 'locally_applicable', 'rate_data_omitted', 'priority']);
+          const rule = ['action', 'decision_rule', 'conditions', 'note'].find(key => item[key]);
+          if (rule) out[rule] = brief(item[rule], strict ? 90 : 130);
+          if (Array.isArray(item.tasks) && item.tasks.length) out.tasks = item.tasks.slice(0, 1).map(task => ({ title: brief(task.title, 60), stage: brief(task.stage, 40), day_after_anchor: task.day_after_anchor }));
+          return out;
+        });
+      output.retrieved_inhouse_evidence = (output.retrieved_inhouse_evidence || []).slice(0, 1).map(item => ({
+        ...item, excerpt: brief(item.excerpt, strict ? 60 : 90), transfer_limit: brief(item.transfer_limit, 100) }));
+      output.recent_structured_field_checks = (output.recent_structured_field_checks || []).slice(0, 1);
+      output.recent_crop_operations = (output.recent_crop_operations || []).slice(0, 1);
+    } else if (output.domain === 'livestock') {
+      output.recent_structured_records = (output.recent_structured_records || []).slice(0, strict ? 2 : 3);
+      output.lifecycle_tasks = (output.lifecycle_tasks || []).slice(0, strict ? 1 : 2).map(item => ({
+        ...item, action: brief(item.action, 100), check: brief(item.check, 90), avoid: brief(item.avoid, 80) }));
+      output.inhouse_evidence = (output.inhouse_evidence || []).slice(0, strict ? 2 : 3).map(item => compactObject(item, 3, 4));
+      output.existing_app_weather_signals = (output.existing_app_weather_signals || []).slice(0, 1);
+    }
+    if (strict && Array.isArray(output.weather?.daily)) output.weather.daily = output.weather.daily.slice(0, 3);
+    if (Array.isArray(output.weather_stage_alignment)) output.weather_stage_alignment = output.weather_stage_alignment.map(item => {
+      const { date_basis, forecast_days, ...rest } = item || {};
+      return strict && Array.isArray(forecast_days) ? { ...rest, forecast_dates: forecast_days.map(day => day?.date).filter(Boolean) } : { ...rest, ...(forecast_days ? { forecast_days } : {}) };
+    });
+    return pruneEmpty(output);
   }
 
   function stripInternalSourceMetadata(value) {
@@ -535,7 +621,7 @@
     const limit = limits[mode];
     const tokenBudget = tokenBudgets[mode];
     let result;
-    for (let level = 0; level <= 5; level++) {
+    for (let level = 0; level <= MAX_COMPACTION_LEVEL; level++) {
       const compact = contextForProvider(context, level);
       const localEvidence = localEvidenceRegistry(compact, context);
       const requestContext = stripInternalSourceMetadata(compact);
@@ -2400,7 +2486,7 @@
 
   return {
     PROVIDERS, SYSTEM_PROMPT, LIVESTOCK_SYSTEM_PROMPT, MAX_OUTPUT_TOKENS,
-    buildStageTimeline, chooseCurrentStage, focusGuideStages, validateEndpoint,
+    buildStageTimeline, chooseCurrentStage, focusGuideStages, validateEndpoint, contextForProvider,
     buildProviderRequest, fitProviderContext, fetchProviderResponse, providerFailureMessage, extractProviderText, extractProviderCitations, parseJsonResponse, normalizeReport,
     buildFarmContext, buildLivestockContext, weatherContext, hash,
     render, renderProviderSettings, openProviderSettings, onDomainChange, onContextChange, onCropChange, onLivestockClassChange, onContextInput, onProviderChange, onResearchModeChange,
