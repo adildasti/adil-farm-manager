@@ -360,3 +360,63 @@ test('compaction levels never grow the request as detail is removed', () => {
   const sizes = [0, 1, 2, 3, 4, 5, 6, 7].map(level => JSON.stringify(AI.contextForProvider(heavyCropContext({}), level)).length);
   for (let index = 1; index < sizes.length; index++) assert.ok(sizes[index] <= sizes[index - 1], `level ${index} (${sizes[index]}) must not exceed level ${index - 1} (${sizes[index - 1]})`);
 });
+
+test('wire slimming removes duplicated and boilerplate fields without touching the stored context', () => {
+  const context = {
+    domain: 'crops', cycle_start_date: '2026-11-10', sowing_date: '2026-11-10',
+    stage: { name: 'Sowing', expected_day_after_cycle_start: 19, expected_day_after_sowing: 19 },
+    soil: { missing: false, profiles: [{ texture: 'clay_loam', texture_group: 'unknown', sodicity_class: 'unknown', constraints: [], tests: { ece: 2.1 } }] },
+    weather: { source: 'Open-Meteo', fetched_at: 'x', status: 'available', beyond_forecast: 'unknown',
+      current: { temperature_c: 19, weather_code: 1, condition: 'Mainly clear' },
+      daily: [{ date: '2026-11-29', max_c: 24, weather_code: 1, condition: 'Mainly clear' }] },
+    weather_stage_alignment: [{ stage: 'Sowing', forecast_days: [{ date: '2026-11-29', max_c: 24 }, { date: '2026-11-30', max_c: 25, weather_code: 2, condition: 'Partly cloudy' }] }],
+    crop_calendar_and_guidance: [
+      { id: 'calendar:wheat', stage_timeline: [{ id: 'sowing', name: 'Sowing', window: 'Days 0-21', trigger: 'Seed in soil', start_day: 0 }] },
+      { id: 'field-guide:wheat', stages: [{ id: 'sowing', name: 'Sowing', window: 'Days 0-21', trigger: 'Seed in soil', start_day: 0, objective: 'Establish stand' }] }
+    ]
+  };
+  const before = JSON.stringify(context);
+  const slim = AI.slimForWire(context);
+  assert.equal(JSON.stringify(context), before, 'input must not be mutated');
+  assert.equal(slim.cycle_start_date, undefined);
+  assert.equal(slim.sowing_date, '2026-11-10');
+  assert.equal(slim.stage.expected_day_after_cycle_start, undefined);
+  assert.equal(slim.stage.expected_day_after_sowing, 19);
+  assert.deepEqual(slim.soil.profiles[0], { texture: 'clay_loam', tests: { ece: 2.1 } });
+  assert.equal(slim.weather.source, undefined);
+  assert.equal(slim.weather.beyond_forecast, undefined);
+  assert.equal(slim.weather.daily[0].weather_code, undefined);
+  assert.equal(slim.weather.current.weather_code, undefined);
+  const alignment = slim.weather_stage_alignment[0];
+  assert.deepEqual(alignment.forecast_dates, ['2026-11-29', '2026-11-30']);
+  assert.deepEqual(alignment.forecast_days_not_listed_above, [{ date: '2026-11-30', max_c: 25, condition: 'Partly cloudy' }], 'days missing from weather.daily keep their values');
+  const guideStage = slim.crop_calendar_and_guidance[1].stages[0];
+  assert.deepEqual(guideStage, { id: 'sowing', name: 'Sowing', objective: 'Establish stand' });
+  assert.equal(slim.crop_calendar_and_guidance[0].stage_timeline[0].window, 'Days 0-21', 'the timeline keeps the dates and windows');
+});
+
+test('wire slimming keeps the forecast-limit sentence when there is no forecast and dedupes livestock tasks', () => {
+  assert.match(JSON.stringify(AI.slimForWire({ weather: { status: 'not available', daily: [], beyond_forecast: 'No forecast is available' } })), /No forecast is available/);
+  const slim = AI.slimForWire({ domain: 'livestock', privacy: 'excludes names',
+    lifecycle_tasks: [{ id: 'task:a', title: 'Weekly review', due_date: '2026-12-01', action: 'Record milk' }],
+    inhouse_evidence: [{ id: 'task:a', title: 'Weekly review' }, { id: 'livestock-guide:dairy', title: 'Dairy guide' }] });
+  assert.equal(slim.privacy, undefined);
+  assert.deepEqual(slim.inhouse_evidence.map(item => item.id), ['livestock-guide:dairy']);
+  assert.equal(slim.lifecycle_tasks[0].id, 'task:a');
+});
+
+test('in-house retrieval runs one focused query unless soil constraints make the second one relevant', () => {
+  assert.equal(AI.inhouseSearchPlan({ domain: 'livestock', enterprise: { species: 'Buffalo' } }).length, 1);
+  assert.equal(AI.inhouseSearchPlan({ crop: { name: 'Wheat' }, soil: { profiles: [] }, stage: { name: 'Tillering' } }).length, 1);
+  assert.equal(AI.inhouseSearchPlan({ crop: { name: 'Wheat' }, soil: { profiles: [{ salinity_class: 'salinity' }] }, stage: { name: 'Tillering' } }).length, 2);
+});
+
+test('climate sowing windows are dropped once a cycle is past its first weeks', () => {
+  const base = { cropName: 'Wheat', cropId: 'wheat', knowledge: { getSources: () => [] }, weather: { daily: [] },
+    climateProfiles: [{ id: 'wheat-sp', status: 'single_site_reference', sowing_windows: [{ title: 'Window' }] }] };
+  const ids = ctx => ctx.crop_calendar_and_guidance.map(item => item.id);
+  assert.ok(ids(AI.buildFarmContext({ ...base, sowingDate: '2026-11-20', today: '2026-11-29' })).includes('climate:wheat-sp'));
+  assert.ok(ids(AI.buildFarmContext({ ...base, sowingDate: '2026-11-20', today: '2026-11-29' })).includes('climate:wheat-sp'));
+  assert.ok(!ids(AI.buildFarmContext({ ...base, sowingDate: '2026-09-01', today: '2026-11-29' })).includes('climate:wheat-sp'));
+  assert.ok(ids(AI.buildFarmContext({ ...base, sowingDate: '2026-12-20', today: '2026-11-29', isPlanning: true })).includes('climate:wheat-sp'));
+});
