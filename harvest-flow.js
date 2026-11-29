@@ -132,16 +132,20 @@ upsertHarvestActivityForCotton = function(log) { hfUpsertActivity(log, 'cotton')
 
 // ---------------------------------------------------------------- entitlement + positions
 // Share of one harvest row owed to each party, in % (sums to 100)
-function hfEntitle(a) {
+function hfEntitleInfo(a) {
   const cyc = findCycleForActivity(a);
-  const op = pctVal(a.ownerPct, 50);
+  const op = afmClampPct(a.ownerPct, 50);   // not pctVal: Number(null)/Number('') is 0, which would give the partner 100%
   const rows = afmPartnerShareRows({partnerPct: 100 - op, ownerPct: op, fieldIds: (cyc && cyc.fieldIds) || a.fieldIds, fields: (cyc && cyc.fields) || a.fields}, S);
   const out = {owner: op};
   rows.forEach(r => { const k = String(r.partnerId); out[k] = (out[k] || 0) + (Number(r.pct) || 0); });
+  // The owner has a partner arrangement (op < 100) but no partner row could be resolved (ambiguous field assignment).
+  // Normalising below would hand the partner's share to the owner, so flag it and let the caller refuse to value it.
+  const unresolved = op < 100 && (S.partners || []).length > 0 && rows.length === 0;
   const sum = Object.keys(out).reduce((n, k) => n + out[k], 0) || 100;
   Object.keys(out).forEach(k => { out[k] = out[k] * 100 / sum; });
-  return out;
+  return {ent: out, unresolved};
 }
+function hfEntitle(a) { return hfEntitleInfo(a).ent; }
 
 // Physical grain handed to You / partners versus what each is entitled to.
 //   pool = distributed, unsold grain of one crop cycle, entitled by the cycle arrangement
@@ -166,12 +170,13 @@ function hfPositions() {
     const p = pools[key] || (pools[key] = {
       kind: 'pool', key, cycle: cyc || null, crop: cyc ? cyc.crop : (a.crop || 'Unknown'), cropId:cyc?afmCropIdFor(cyc):cropId, fieldIds:[],
       label: cyc ? `${cyc.emoji || ''} ${cyc.crop} - ${(cyc.fields || []).join('+')}`.trim() : (a.crop || 'Unknown'),
-      totalKg: 0, held: {}, ent: {},
+      totalKg: 0, held: {}, ent: {}, unresolved: false,
     });
     p.fieldIds.push(...afmFieldIdsFor(a));
     p.totalKg += kg;
     p.held[h] = (p.held[h] || 0) + kg;
-    const e = hfEntitle(a);
+    const info = hfEntitleInfo(a), e = info.ent;
+    if(info.unresolved) p.unresolved = true;
     Object.keys(e).forEach(k => { p.ent[k] = (p.ent[k] || 0) + kg * e[k] / 100; });
   });
   Object.keys(pools).forEach(key => {
@@ -179,14 +184,8 @@ function hfPositions() {
     const rr = grainRateFor({key, cycle: p.cycle, sold: (stock[key] && stock[key].sold) || 0});
     p.rate = rr.rate; p.rateSrc = rr.src;
     const targetFieldIds=[...new Set(p.cycle?afmFieldIdsFor(p.cycle):p.fieldIds)];
-    p.covered = dists.some(d => {
-      if(!p.cropId||afmCropIdFor(d)!==p.cropId) return false;
-      const hasFieldScope=!!((d.fieldIds||[]).length||(d.fields||[]).length||d.fieldId||d.field);
-      if(!hasFieldScope) return !d.fieldReferenceUnresolved&&!(d.unresolvedFieldRefs||[]).length;
-      const distFieldIds=afmFieldIdsFor(d);
-      return targetFieldIds.length>0&&distFieldIds.length>0&&targetFieldIds.every(id=>distFieldIds.includes(id));
-    });
-    p.parties = hfPartyValues(p.held, p.ent, p.covered ? 0 : p.rate);
+    p.covered = dists.some(d => afmPartnerSplitCovers(d, p.cropId, targetFieldIds, p.cycle));
+    p.parties = hfPartyValues(p.held, p.ent, (p.covered || p.unresolved) ? 0 : p.rate);
     items.push(p);
   });
   (S.harvestLots || []).forEach(l => {
@@ -926,8 +925,9 @@ function hlOpenSale(saleId) {
     </div>
     <div class="frow">
       <div class="fg"><label class="fl">Rate Rs / maund (40 kg)</label><input class="fi" type="number" inputmode="decimal" id="hsale-rate" value="${e.rate || ''}" placeholder="0" oninput="hsaleCalc()"></div>
-      <div class="fg"><label class="fl">Other deductions Rs</label><input class="fi" type="number" inputmode="decimal" id="hsale-ded" value="${e.deductions || ''}" placeholder="commission, labour" oninput="hsaleCalc()"></div>
+      <div class="fg"><label class="fl">Kept by buyer Rs (commission)</label><input class="fi" type="number" inputmode="decimal" id="hsale-ded" value="${e.deductions || ''}" placeholder="arhti commission" oninput="hsaleCalc()"></div>
     </div>
+    <div style="font-size:11px;color:var(--g4);margin:-4px 0 6px">Only money the buyer or arhti keeps out of the payment. Labour, transport or any cost you paid yourself belongs in Expenses, so the buyer still owes the full amount.</div>
     <div id="hsale-calc" class="hf-calc"></div>
     <div class="frow">
       <div class="fg"><label class="fl">Received now Rs</label><input class="fi" type="number" inputmode="decimal" id="hsale-recv" value="${e.received || ''}" placeholder="0"></div>
@@ -960,7 +960,12 @@ function hsaleShares(c) {
     let sum = 0;
     ps.forEach((p, i) => { const v = Math.max(0, parseFloat(_v('hsale-s-' + i)) || 0); sum += v; rows.push({partyId: p.id, pct: v}); });
     if(Math.abs(sum - 100) > 0.05) return {error: `Shares add up to ${round1(sum)}%, they must make 100%`, sum, rows};
-    return {rows: rows.filter(r => r.pct > 0), sum};
+    const out = rows.filter(r => r.pct > 0);
+    if(out.length && sum !== 100) {   // absorb the (<= 0.05%) slack so the shares add to exactly 100
+      const big = out.reduce((m, r) => r.pct > m.pct ? r : m, out[0]);
+      big.pct = Math.round((big.pct + 100 - sum) * 10000) / 10000;
+    }
+    return {rows: out, sum};
   }
   const restId = _v('hsale-rest') || _hsale.rest;
   let used = 0;
@@ -988,7 +993,7 @@ function hsaleRender() {
 function hsaleCalc() {
   if(!_hsale) return;
   const c = hsaleRead(), box = document.getElementById('hsale-calc');
-  if(box) box.innerHTML = `Gross <b>${round1(c.g)}</b> kg - cut <b>${round1(c.cutKg)}</b> kg = net <b>${round1(c.netKg)} kg</b> (${round1(c.netKg / HF_KG_PER_MND)} mnd)<br>${round1(c.netKg / HF_KG_PER_MND)} mnd x ${fmtRs(c.rate)} = ${fmtRs(c.goods)}${c.ded ? ` - ${fmtRs(c.ded)} deductions` : ''} = <b>${fmtRs(c.amount)}</b>`;
+  if(box) box.innerHTML = `Gross <b>${round1(c.g)}</b> kg - cut <b>${round1(c.cutKg)}</b> kg = net <b>${round1(c.netKg)} kg</b> (${round1(c.netKg / HF_KG_PER_MND)} mnd)<br>${round1(c.netKg / HF_KG_PER_MND)} mnd x ${fmtRs(c.rate)} = ${fmtRs(c.goods)}${c.ded ? ` - ${fmtRs(c.ded)} kept by buyer` : ''} = <b>${fmtRs(c.amount)}</b>`;
   const sh = hsaleShares(c);
   const ps = _hsale.parties;
   ps.forEach((p, i) => {
@@ -1024,7 +1029,7 @@ function hfSaleKhata(sale) {
   const now = new Date().toISOString(), ids = [];
   const r2 = typeof khR2 === 'function' ? khR2 : (x => Math.round(x * 100) / 100);
   const e1 = {id: uid(), partyId: p.id, date: sale.date, sign: 1, mode: 'goods', amount: sale.amount, item: `${sale.crop || 'Harvest'} sale`, qty: round1(sale.netKg / HF_KG_PER_MND), unit: 'Mnd', rate: sale.rate,
-    dueDate: sale.dueDate || '', method: '', ref: '', note: `Net ${round1(sale.netKg)} kg${sale.cutKg > 0 ? ' after ' + round1(sale.cutKg) + ' kg cut' : ''}`, attachments: [], createdAt: now, farm: null, harvestSaleId: sale.id};
+    dueDate: sale.dueDate || '', method: '', ref: '', note: `Net ${round1(sale.netKg)} kg${sale.cutKg > 0 ? ' after ' + round1(sale.cutKg) + ' kg cut' : ''}${sale.deductions > 0 ? ' - ' + fmtRs(sale.deductions) + ' kept by buyer' : ''}`, attachments: [], createdAt: now, farm: null, harvestSaleId: sale.id};
   S.khataEntries.push(e1); ids.push(e1.id);
   if(sale.received > 0) {
     const e2 = {id: uid(), partyId: p.id, date: sale.date, sign: -1, mode: 'money', amount: r2(Math.min(sale.received, sale.amount)), method: '', ref: '', dueDate: '', note: 'Received at sale', attachments: [], createdAt: now, harvestSaleId: sale.id};
@@ -1044,8 +1049,8 @@ function hfSaleApply(sale) {
   const ownerPct = own ? Math.round(own.pct * 10000) / 10000 : 0;
   const partnerShares = sale.shares.filter(s => s.partyId !== 'owner' && hfIsPartner(s.partyId)).map(s => ({partnerId: String(s.partyId), pct: Math.round(s.pct * 10000) / 10000}));
   const act = {
-    id: uid(), type: 'Sale', fieldIds, fields, crop: sale.crop, cropId:afmCropIdFor(sale), cycleId, amount: sale.amount, unit: 'money', isMoney: true, date: sale.date,
-    note: `${round1(sale.netKg)} kg net${sale.cutKg > 0 ? ' (after ' + round1(sale.cutKg) + ' kg buyer cut)' : ''} @ ${fmtRs(sale.rate)}/Mnd${sale.buyer ? ' to ' + sale.buyer : ''}`,
+    id: sale.saleActivityId || uid(), type: 'Sale', fieldIds, fields, crop: sale.crop, cropId:afmCropIdFor(sale), cycleId, amount: sale.amount, unit: 'money', isMoney: true, date: sale.date,
+    note: `${round1(sale.netKg)} kg net${sale.cutKg > 0 ? ' (after ' + round1(sale.cutKg) + ' kg buyer cut)' : ''} @ ${fmtRs(sale.rate)}/Mnd${sale.deductions > 0 ? ' less ' + fmtRs(sale.deductions) + ' kept by buyer' : ''}${sale.buyer ? ' to ' + sale.buyer : ''}`,
     ownerPct, partnerPct: Math.round((100 - ownerPct) * 10000) / 10000, partnerShares, partnerSharesAuto: false,
     laborPartnerOnly: false, laborOwnerOnly: false,
     paidBy: sale.receivedBy === 'owner' ? 'owner' : 'partner', paidByPartnerId: sale.receivedBy === 'owner' ? '' : String(sale.receivedBy),
@@ -1069,6 +1074,7 @@ function hsaleSave() {
   const c = hsaleRead();
   if(c.rate <= 0) { toast('Enter the rate per maund'); return; }
   if(c.netKg <= 0) { toast('Net weight is zero. Check the buyer cut'); return; }
+  if(c.ded > c.goods) { toast('Buyer deduction is more than the sale value. Check the amount'); return; }
   if(c.amount <= 0) { toast('Sale amount is zero'); return; }
   const sh = hsaleShares(c);
   if(sh.error) { toast(sh.error); return; }
@@ -1084,6 +1090,7 @@ function hsaleSave() {
     grossKg: c.g, cutMode: c.cutMode, cutValue: c.cutValue, cutKg: c.cutKg, netKg: c.netKg, rate: c.rate, deductions: c.ded, amount: c.amount,
     received, dueDate: _v('hsale-due'), receivedBy: by,
     shares: sh.rows.map(r => ({partyId: r.partyId, pct: Math.round(r.pct * 10000) / 10000})),
+    saleActivityId: old ? old.saleActivityId : '',   // reuse the id: settlement payments are allocated to it
     createdAt: old ? old.createdAt : new Date().toISOString(),
   };
   hfSaleApply(sale);
@@ -1096,7 +1103,8 @@ function hsaleSave() {
 function hlDeleteSale(id) {
   const s = (S.harvestSales || []).find(x => x.id === id);
   if(!s) return;
-  if(!confirm('Delete this sale? The sacs go back to Unassigned and the revenue and buyer entries are removed.')) return;
+  const paid = (S.settlements || []).some(x => (x.allocations || []).some(al => String(al.activityId) === String(s.saleActivityId)));
+  if(!confirm((paid ? 'Settlement payments are already recorded against this sale. Deleting it leaves those payments unmatched and changes the partner balance.\n\n' : '') + 'Delete this sale? The sacs go back to Unassigned and the revenue and buyer entries are removed.')) return;
   if(typeof recordAuditTrail === 'function') { try { recordAuditTrail('harvestSale', id, 'delete', s, null); } catch(e) {} }
   hfSaleRevert(s);
   refreshCycleHarvestState(); save(); hfRefreshViews(); toast('Sale deleted');
@@ -1214,7 +1222,7 @@ function hlRenderExtra(crop) {
     html += '<div class="hf-sect">Sales</div>' + sales.map(s => {
       const split = (s.shares || []).map(sh => `${esc(hfPartyName(sh.partyId))} ${round1(sh.pct)}% = ${fmtRs((s.amount || 0) * sh.pct / 100)}`).join(' - ');
       return `<div class="hf-card"><h4>${fmtDate(s.date)} - ${esc(s.crop || '')} - ${fmtRs(s.amount)}</h4>
-        <div class="sub">${s.buyer ? 'Buyer: ' + esc(s.buyer) : 'Cash sale'} - ${(s.actIds || []).length} entries<br>Gross ${round1(s.grossKg)} kg, buyer cut ${round1(s.cutKg)} kg, net ${round1(s.netKg)} kg @ ${fmtRs(s.rate)}/mnd${s.deductions ? ', deductions ' + fmtRs(s.deductions) : ''}<br>Collected by ${esc(hfPartyName(s.receivedBy))}${s.buyer ? ` - received ${fmtRs(s.received)}${s.amount - s.received > 0.5 ? ', balance ' + fmtRs(s.amount - s.received) + ' in Khata' : ''}` : ''}<br>Proceeds: ${split}</div>
+        <div class="sub">${s.buyer ? 'Buyer: ' + esc(s.buyer) : 'Cash sale'} - ${(s.actIds || []).length} entries<br>Gross ${round1(s.grossKg)} kg, buyer cut ${round1(s.cutKg)} kg, net ${round1(s.netKg)} kg @ ${fmtRs(s.rate)}/mnd${s.deductions ? ', kept by buyer ' + fmtRs(s.deductions) : ''}<br>Collected by ${esc(hfPartyName(s.receivedBy))}${s.buyer ? ` - received ${fmtRs(s.received)}${s.amount - s.received > 0.5 ? ', balance ' + fmtRs(s.amount - s.received) + ' in Khata' : ''}` : ''}<br>Proceeds: ${split}</div>
         <div class="btns"><button class="edit-btn" onclick="hlOpenSale('${s.id}')">Edit</button><button class="del-btn" onclick="hlDeleteSale('${s.id}')">Delete</button></div></div>`;
     }).join('');
   }
@@ -1256,9 +1264,10 @@ renderSettlementGrain = function() {
   html += '<div class="hf-sect">Grain taken</div>';
   html += items.map(it => {
     const rows = Object.keys(it.parties).map(id => { const p = it.parties[id]; return `<tr><td>${esc(hfPartyName(id))}</td><td>${round1(p.heldKg)}</td><td>${round1(p.entKg)}</td><td style="color:${p.excessKg > 0.05 ? 'var(--bl)' : p.excessKg < -0.05 ? 'var(--rd)' : 'inherit'}">${p.excessKg > 0 ? '+' : ''}${round1(p.excessKg)}</td></tr>`; }).join('');
-    const note = it.covered ? '<div style="font-size:12px;color:#856404;margin-top:4px">A Partner Split already covers this crop, so it is not counted a second time.</div>'
+    const note = it.unresolved ? '<div style="font-size:12px;color:#856404;margin-top:4px">The partner share for these fields could not be resolved (check Partners and their assigned fields). This grain is not valued until that is fixed.</div>'
+      : it.covered ? '<div style="font-size:12px;color:#856404;margin-top:4px">A Partner Split already covers this crop, so it is not counted a second time.</div>'
       : (!it.rate ? '<div style="font-size:12px;color:#856404;margin-top:4px">Enter a rate per maund to count this in the balance.</div>' : '');
-    const rateInput = it.kind === 'pool' ? `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:12px;color:var(--g4)">Rate Rs/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${it.rate || ''}" placeholder="0" onchange="setGrainRate('${encodeURIComponent(it.key)}', this.value)"></div>` : `<div style="font-size:12px;color:var(--g4);margin-top:4px">Lot rate ${it.rate ? fmtRs(it.rate) + '/mnd' : 'not set'}. Change it from the Harvest Ledger.</div>`;
+    const rateInput = it.kind === 'pool' ? `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:12px;color:var(--g4)">Rate Rs/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${it.rate || ''}" placeholder="0" onchange="setGrainRate('${encodeURIComponent(it.key)}', this.value)">${it.rate && it.rateSrc && it.rateSrc !== 'set by you' ? `<span style="font-size:11px;color:var(--g4)">from ${esc(it.rateSrc)} - type a rate to override</span>` : ''}</div>` : `<div style="font-size:12px;color:var(--g4);margin-top:4px">Lot rate ${it.rate ? fmtRs(it.rate) + '/mnd' : 'not set'}. Change it from the Harvest Ledger.</div>`;
     return `<div class="hf-card ${it.kind === 'lot' ? 'lot' : ''}"><h4>${it.kind === 'lot' ? '' : '🌾 '}${esc(it.label)}</h4>
       <table class="hf-tbl"><tr><th>Party</th><th>Holds kg</th><th>Entitled kg</th><th>Extra kg</th></tr>${rows}</table>${rateInput}${note}</div>`;
   }).join('') || '<div style="font-size:12px;color:var(--g4)">No grain handed to You or a partner yet.</div>';
