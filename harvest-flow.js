@@ -925,8 +925,9 @@ function hlOpenSale(saleId) {
     </div>
     <div class="frow">
       <div class="fg"><label class="fl">Rate Rs / maund (40 kg)</label><input class="fi" type="number" inputmode="decimal" id="hsale-rate" value="${e.rate || ''}" placeholder="0" oninput="hsaleCalc()"></div>
-      <div class="fg"><label class="fl">Other deductions Rs</label><input class="fi" type="number" inputmode="decimal" id="hsale-ded" value="${e.deductions || ''}" placeholder="commission, labour" oninput="hsaleCalc()"></div>
+      <div class="fg"><label class="fl">Kept by buyer Rs (commission)</label><input class="fi" type="number" inputmode="decimal" id="hsale-ded" value="${e.deductions || ''}" placeholder="arhti commission" oninput="hsaleCalc()"></div>
     </div>
+    <div style="font-size:11px;color:var(--g4);margin:-4px 0 6px">Only money the buyer or arhti keeps out of the payment. Labour, transport or any cost you paid yourself belongs in Expenses, so the buyer still owes the full amount.</div>
     <div id="hsale-calc" class="hf-calc"></div>
     <div class="frow">
       <div class="fg"><label class="fl">Received now Rs</label><input class="fi" type="number" inputmode="decimal" id="hsale-recv" value="${e.received || ''}" placeholder="0"></div>
@@ -992,7 +993,7 @@ function hsaleRender() {
 function hsaleCalc() {
   if(!_hsale) return;
   const c = hsaleRead(), box = document.getElementById('hsale-calc');
-  if(box) box.innerHTML = `Gross <b>${round1(c.g)}</b> kg - cut <b>${round1(c.cutKg)}</b> kg = net <b>${round1(c.netKg)} kg</b> (${round1(c.netKg / HF_KG_PER_MND)} mnd)<br>${round1(c.netKg / HF_KG_PER_MND)} mnd x ${fmtRs(c.rate)} = ${fmtRs(c.goods)}${c.ded ? ` - ${fmtRs(c.ded)} deductions` : ''} = <b>${fmtRs(c.amount)}</b>`;
+  if(box) box.innerHTML = `Gross <b>${round1(c.g)}</b> kg - cut <b>${round1(c.cutKg)}</b> kg = net <b>${round1(c.netKg)} kg</b> (${round1(c.netKg / HF_KG_PER_MND)} mnd)<br>${round1(c.netKg / HF_KG_PER_MND)} mnd x ${fmtRs(c.rate)} = ${fmtRs(c.goods)}${c.ded ? ` - ${fmtRs(c.ded)} kept by buyer` : ''} = <b>${fmtRs(c.amount)}</b>`;
   const sh = hsaleShares(c);
   const ps = _hsale.parties;
   ps.forEach((p, i) => {
@@ -1028,7 +1029,7 @@ function hfSaleKhata(sale) {
   const now = new Date().toISOString(), ids = [];
   const r2 = typeof khR2 === 'function' ? khR2 : (x => Math.round(x * 100) / 100);
   const e1 = {id: uid(), partyId: p.id, date: sale.date, sign: 1, mode: 'goods', amount: sale.amount, item: `${sale.crop || 'Harvest'} sale`, qty: round1(sale.netKg / HF_KG_PER_MND), unit: 'Mnd', rate: sale.rate,
-    dueDate: sale.dueDate || '', method: '', ref: '', note: `Net ${round1(sale.netKg)} kg${sale.cutKg > 0 ? ' after ' + round1(sale.cutKg) + ' kg cut' : ''}`, attachments: [], createdAt: now, farm: null, harvestSaleId: sale.id};
+    dueDate: sale.dueDate || '', method: '', ref: '', note: `Net ${round1(sale.netKg)} kg${sale.cutKg > 0 ? ' after ' + round1(sale.cutKg) + ' kg cut' : ''}${sale.deductions > 0 ? ' - ' + fmtRs(sale.deductions) + ' kept by buyer' : ''}`, attachments: [], createdAt: now, farm: null, harvestSaleId: sale.id};
   S.khataEntries.push(e1); ids.push(e1.id);
   if(sale.received > 0) {
     const e2 = {id: uid(), partyId: p.id, date: sale.date, sign: -1, mode: 'money', amount: r2(Math.min(sale.received, sale.amount)), method: '', ref: '', dueDate: '', note: 'Received at sale', attachments: [], createdAt: now, harvestSaleId: sale.id};
@@ -1049,7 +1050,7 @@ function hfSaleApply(sale) {
   const partnerShares = sale.shares.filter(s => s.partyId !== 'owner' && hfIsPartner(s.partyId)).map(s => ({partnerId: String(s.partyId), pct: Math.round(s.pct * 10000) / 10000}));
   const act = {
     id: sale.saleActivityId || uid(), type: 'Sale', fieldIds, fields, crop: sale.crop, cropId:afmCropIdFor(sale), cycleId, amount: sale.amount, unit: 'money', isMoney: true, date: sale.date,
-    note: `${round1(sale.netKg)} kg net${sale.cutKg > 0 ? ' (after ' + round1(sale.cutKg) + ' kg buyer cut)' : ''} @ ${fmtRs(sale.rate)}/Mnd${sale.buyer ? ' to ' + sale.buyer : ''}`,
+    note: `${round1(sale.netKg)} kg net${sale.cutKg > 0 ? ' (after ' + round1(sale.cutKg) + ' kg buyer cut)' : ''} @ ${fmtRs(sale.rate)}/Mnd${sale.deductions > 0 ? ' less ' + fmtRs(sale.deductions) + ' kept by buyer' : ''}${sale.buyer ? ' to ' + sale.buyer : ''}`,
     ownerPct, partnerPct: Math.round((100 - ownerPct) * 10000) / 10000, partnerShares, partnerSharesAuto: false,
     laborPartnerOnly: false, laborOwnerOnly: false,
     paidBy: sale.receivedBy === 'owner' ? 'owner' : 'partner', paidByPartnerId: sale.receivedBy === 'owner' ? '' : String(sale.receivedBy),
@@ -1073,6 +1074,7 @@ function hsaleSave() {
   const c = hsaleRead();
   if(c.rate <= 0) { toast('Enter the rate per maund'); return; }
   if(c.netKg <= 0) { toast('Net weight is zero. Check the buyer cut'); return; }
+  if(c.ded > c.goods) { toast('Buyer deduction is more than the sale value. Check the amount'); return; }
   if(c.amount <= 0) { toast('Sale amount is zero'); return; }
   const sh = hsaleShares(c);
   if(sh.error) { toast(sh.error); return; }
@@ -1220,7 +1222,7 @@ function hlRenderExtra(crop) {
     html += '<div class="hf-sect">Sales</div>' + sales.map(s => {
       const split = (s.shares || []).map(sh => `${esc(hfPartyName(sh.partyId))} ${round1(sh.pct)}% = ${fmtRs((s.amount || 0) * sh.pct / 100)}`).join(' - ');
       return `<div class="hf-card"><h4>${fmtDate(s.date)} - ${esc(s.crop || '')} - ${fmtRs(s.amount)}</h4>
-        <div class="sub">${s.buyer ? 'Buyer: ' + esc(s.buyer) : 'Cash sale'} - ${(s.actIds || []).length} entries<br>Gross ${round1(s.grossKg)} kg, buyer cut ${round1(s.cutKg)} kg, net ${round1(s.netKg)} kg @ ${fmtRs(s.rate)}/mnd${s.deductions ? ', deductions ' + fmtRs(s.deductions) : ''}<br>Collected by ${esc(hfPartyName(s.receivedBy))}${s.buyer ? ` - received ${fmtRs(s.received)}${s.amount - s.received > 0.5 ? ', balance ' + fmtRs(s.amount - s.received) + ' in Khata' : ''}` : ''}<br>Proceeds: ${split}</div>
+        <div class="sub">${s.buyer ? 'Buyer: ' + esc(s.buyer) : 'Cash sale'} - ${(s.actIds || []).length} entries<br>Gross ${round1(s.grossKg)} kg, buyer cut ${round1(s.cutKg)} kg, net ${round1(s.netKg)} kg @ ${fmtRs(s.rate)}/mnd${s.deductions ? ', kept by buyer ' + fmtRs(s.deductions) : ''}<br>Collected by ${esc(hfPartyName(s.receivedBy))}${s.buyer ? ` - received ${fmtRs(s.received)}${s.amount - s.received > 0.5 ? ', balance ' + fmtRs(s.amount - s.received) + ' in Khata' : ''}` : ''}<br>Proceeds: ${split}</div>
         <div class="btns"><button class="edit-btn" onclick="hlOpenSale('${s.id}')">Edit</button><button class="del-btn" onclick="hlDeleteSale('${s.id}')">Delete</button></div></div>`;
     }).join('');
   }

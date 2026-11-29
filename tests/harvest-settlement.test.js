@@ -84,7 +84,7 @@ function saleEnv() {
     activities: [{ id: 'h1', type: 'Harvest', unit: 'Maund', amount: 25, kg: 1000, crop: 'Wheat', fieldIds: ['f1'], fields: ['F1'], ownerPct: 50, allocation: 'Unassigned' }],
     harvestSales: [], khataEntries: [], settlements: [], harvestSacLogs: [], cottonPickings: [] };
   const g = { S, Map, Set, uid: () => 'id' + (++n), round1: x => x, fmtRs: x => x, HF_KG_PER_MND: 40, afmCropIdFor: () => '', inferCycleId: () => '',
-    syncCycleFromActivity() {}, khFindOrCreateParty: () => null, afmCurrencyFractionDigits: () => 0, _hfAm: null };
+    syncCycleFromActivity() {}, khFindOrCreateParty: () => ({ id: 'k1' }), afmCurrencyFractionDigits: () => 0, _hfAm: null };
   const app = load('app.js', have(SALE_APP), { globals: g });
   Object.assign(g, Object.fromEntries(have(SALE_APP).map(k => [k, app[k]])));
   const hf = load('harvest-flow.js', ['hfSaleApply','hfSaleRevert','hfActMap','hfMirror','hfIsPartner','hfSaleKhata','hfSaleTransfers'], { globals: g });
@@ -120,4 +120,14 @@ test('sale shares that are 0.04% off are absorbed so the balance and "who owes w
   hf.hfSaleApply(sale); S.harvestSales.push(sale);
   const act = S.activities.find(a => a.type === 'Sale');
   assert.equal(-app.afmActivityBalanceContribution(act, 'p1'), hf.hfSaleTransfers()[0].amount);
+});
+
+test('buyer-kept deduction lowers what the buyer owes and is stated on the Khata and ledger entries', () => {
+  const { S, hf } = saleEnv();
+  const sale = mkSale({ buyer: 'Arhti Ali', rate: 2000, deductions: 1500, amount: 48500, received: 0 });   // goods 50,000 - 1,500
+  hf.hfSaleApply(sale);
+  const goods = S.khataEntries.find(e => e.mode === 'goods');
+  assert.equal(goods.amount, 48500);
+  assert.match(goods.note, /kept by buyer/);
+  assert.match(S.activities.find(a => a.type === 'Sale').note, /kept by buyer/);
 });
