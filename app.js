@@ -2973,6 +2973,21 @@ function grainRateFor(row) {
   return {rate: 0, src: 'none'};
 }
 
+// A Partner Split (harvestDist with offsetBalance) only covers grain of the SAME crop cycle. Matching on crop +
+// fields alone let last season's split mark this season's grain as "already counted" and silently zero its settlement.
+function afmPartnerSplitCovers(d, cropId, targetFieldIds, cycle) {
+  if(!cropId || afmCropIdFor(d) !== cropId) return false;
+  if(cycle) {
+    const known = d.cycleId && (S.cycles || []).some(c => String(c.id) === String(d.cycleId));
+    const dCycleId = known ? d.cycleId : (typeof findCycleForActivity === 'function' ? (findCycleForActivity(d) || {}).id : '');
+    if(dCycleId && String(dCycleId) !== String(cycle.id)) return false;
+  }
+  const hasFieldScope = !!((d.fieldIds || []).length || (d.fields || []).length || d.fieldId || d.field);
+  if(!hasFieldScope) return !d.fieldReferenceUnresolved && !(d.unresolvedFieldRefs || []).length;
+  const distFieldIds = afmFieldIdsFor(d);
+  return targetFieldIds.length > 0 && distFieldIds.length > 0 && targetFieldIds.every(id => distFieldIds.includes(id));
+}
+
 // Grain that one side holds beyond its entitlement, valued in rupees (positive = partner holds more than their share)
 function registerCustodyItems() {
   const dists = (S.harvestDist || []).filter(d => d.offsetBalance);
@@ -2983,13 +2998,7 @@ function registerCustodyItems() {
     const rr = grainRateFor(r);
     const rowCropId=r.cropId||afmCropIdFor(r.cycle||r);
     const rowFieldIds=r.cycle?afmFieldIdsFor(r.cycle): (S.activities||[]).filter(a=>a.type==='Harvest'&&a.unit==='Maund'&&Number(a.amount)>0&&afmCropIdFor(a)===rowCropId).flatMap(a=>afmFieldIdsFor(a));
-    const covered = dists.some(d => {
-      if(!rowCropId||afmCropIdFor(d)!==rowCropId) return false;
-      const hasFieldScope=!!((d.fieldIds||[]).length||(d.fields||[]).length||d.fieldId||d.field);
-      if(!hasFieldScope) return !d.fieldReferenceUnresolved&&!(d.unresolvedFieldRefs||[]).length;
-      const distFieldIds=afmFieldIdsFor(d);
-      return rowFieldIds.length>0&&distFieldIds.length>0&&rowFieldIds.every(id=>distFieldIds.includes(id));
-    });
+    const covered = dists.some(d => afmPartnerSplitCovers(d, rowCropId, rowFieldIds, r.cycle));
     const rawValue = Math.round(excess * rr.rate);
     return {...r, distributed, partnerEnt, excess, rate: rr.rate, rateSrc: rr.src, covered, rawValue, value: (covered || !rr.rate) ? 0 : rawValue};
   }).filter(r => r.distributed > 0);
