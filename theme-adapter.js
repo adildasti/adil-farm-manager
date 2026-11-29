@@ -96,12 +96,51 @@
     if(root.querySelectorAll) root.querySelectorAll('*').forEach(tagElement);
   }
   window.AFM_THEME_ADAPTER={refresh};
-  refresh();
+
+  // Perf: the old version ran refresh() synchronously on every class/style change
+  // anywhere (including the .active toggle on every page when switching tabs) and
+  // re-scanned every descendant with getComputedStyle. Now changes are batched,
+  // de-duplicated and processed in small time-sliced chunks while the browser is idle.
+  const idle=window.requestIdleCallback||(cb=>setTimeout(()=>cb({timeRemaining:()=>8}),32));
+  const pendingTree=new Set(), pendingSelf=new Set();
+  let fullRefresh=false, scheduled=false;
+  const visible=el=>el.isConnected&&!(el.closest&&el.closest('.page:not(.active)'));
+  function work(deadline) {
+    scheduled=false;
+    if(fullRefresh) { fullRefresh=false; pendingTree.add(document.body); }
+    const treeJobs=[...pendingTree]; pendingTree.clear();
+    const selfJobs=[...pendingSelf]; pendingSelf.clear();
+    selfJobs.forEach(el=>{ if(visible(el)) tagElement(el); });
+    const queue=[];
+    treeJobs.forEach(root=>{
+      if(!visible(root)) return;
+      queue.push(root);
+      if(root.querySelectorAll) root.querySelectorAll('*').forEach(n=>queue.push(n));
+    });
+    (function slice() {
+      const budget=deadline&&deadline.timeRemaining?Math.max(4,deadline.timeRemaining()):8;
+      const t0=performance.now();
+      while(queue.length&&performance.now()-t0<budget) tagElement(queue.shift());
+      if(queue.length) idle(slice);
+    })();
+  }
+  function schedule() { if(!scheduled) { scheduled=true; idle(work,{timeout:400}); } }
+  window.AFM_THEME_ADAPTER.refresh=(root=document)=>{
+    if(root===document||root===document.documentElement) fullRefresh=true; else pendingTree.add(root);
+    schedule();
+  };
+  fullRefresh=true; schedule();
   if(typeof MutationObserver!=='undefined') {
-    const observer=new MutationObserver(records=>records.forEach(record=>{
-      if(record.type==='attributes') refresh(record.target);
-      else record.addedNodes.forEach(node=>{if(node.nodeType===Node.ELEMENT_NODE)refresh(node);});
-    }));
+    const observer=new MutationObserver(records=>{
+      for(const record of records) {
+        if(record.type==='attributes') {
+          // Theme/accent switches restyle everything; other attribute changes only affect the element itself.
+          if(record.target===document.documentElement) fullRefresh=true;
+          else if(record.target.nodeType===1) pendingSelf.add(record.target);
+        } else record.addedNodes.forEach(node=>{if(node.nodeType===Node.ELEMENT_NODE)pendingTree.add(node);});
+      }
+      schedule();
+    });
     observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['style','class','data-theme','data-accent']});
   }
 })();
