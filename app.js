@@ -1950,17 +1950,7 @@ function renderDashIfActive() {
 
 function showPage(p) {
   afmPushRouteHistory(p);
-  const route = p === 'liab' || p === 'receivables' ? 'khata' : p === 'fields' ? 'mgmt' : p;
-  const active = document.querySelector('.page.active');
-  const target = document.getElementById('page-' + route);
-  const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if(target && active && target !== active && typeof document.startViewTransition === 'function' && !reduced) {
-    try {
-      const transition = document.startViewTransition(() => showPageNow(p));
-      if(transition && transition.finished) transition.finished.catch(() => {});
-      return;
-    } catch(e) {}
-  }
+  // Perf: startViewTransition snapshots the entire page and lags in Android WebView; a plain switch is instant.
   showPageNow(p);
 }
 
