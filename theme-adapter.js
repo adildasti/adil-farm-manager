@@ -97,6 +97,7 @@
   }
   window.AFM_THEME_ADAPTER={refresh};
 
+  // Explicit AFM_THEME_ADAPTER.refresh(root) calls stay synchronous (tests and theme switches rely on that).
   // Perf: the old version ran refresh() synchronously on every class/style change
   // anywhere (including the .active toggle on every page when switching tabs) and
   // re-scanned every descendant with getComputedStyle. Now changes are batched,
@@ -125,10 +126,6 @@
     })();
   }
   function schedule() { if(!scheduled) { scheduled=true; idle(work,{timeout:400}); } }
-  window.AFM_THEME_ADAPTER.refresh=(root=document)=>{
-    if(root===document||root===document.documentElement) fullRefresh=true; else pendingTree.add(root);
-    schedule();
-  };
   fullRefresh=true; schedule();
   if(typeof MutationObserver!=='undefined') {
     const observer=new MutationObserver(records=>{
