@@ -418,7 +418,7 @@ const INPUT_PURCHASES = (() => {
     const seed = type === 'Seed';
     return `<div class="ip-form">
       <section class="ip-section"><div class="ip-section-head"><span>01</span><div><b>Purchase details</b><small>Item, quantity, unit and bill amount</small></div></div>
-      ${prefix==='apf'?`<div class="fg"><label class="fl">Entry</label><select class="fsel" id="${prefix}-mode" onchange="INPUT_PURCHASES.setActivityMode(this.value)"><option value="purchase">New purchase details</option><option value="other">Existing stock or other field cost</option></select></div>`:''}
+      ${prefix==='apf'?`<div class="fg" id="${prefix}-mode-wrap"><label class="fl">Entry</label><select class="fsel" id="${prefix}-mode" onchange="INPUT_PURCHASES.setActivityMode(this.value)"><option value="purchase">New purchase details</option><option value="other">Existing stock or other field cost</option></select></div>`:''}
       <div class="fg"><label class="fl">Destination</label><select class="fsel" id="${prefix}-destination" onchange="INPUT_PURCHASES.setDestination(${jsq(prefix)},this.value)"><option value="field_now" ${destination==='field_now'?'selected':''}>Used on field now</option><option value="store" ${destination==='store'?'selected':''}>Into store</option></select><div style="font-size:12px;color:var(--g4);margin-top:3px">Stock purchases are charged to a crop only when stock is used.</div></div>
       <div class="fg"><label class="fl">Input item</label><select class="fsel" id="${prefix}-item" onchange="INPUT_PURCHASES.onItemChange(${jsq(prefix)})"><option value="">Choose from catalogue…</option>${itemOptions}</select><button class="btn-s" style="margin-top:5px" onclick="INPUT_PURCHASES.openCatalogModal(${jsq(type)},${jsq(prefix)})">＋ Add a catalogue item</button></div>
       <div class="frow"><div class="fg"><label class="fl">Quantity</label><input class="fi" type="number" inputmode="decimal" min="0" step="any" id="${prefix}-qty" oninput="INPUT_PURCHASES.recalculate(${jsq(prefix)})" placeholder="e.g. 2"></div><div class="fg"><label class="fl">Unit</label><select class="fsel" id="${prefix}-unit" onchange="INPUT_PURCHASES.recalculate(${jsq(prefix)})"><option value="">Choose item first</option></select></div></div>
@@ -475,8 +475,12 @@ const INPUT_PURCHASES = (() => {
   function setActivityMode(mode) {
     const isPurchase = mode === 'purchase';
     const host=document.getElementById('activity-input-purchase-fields');
-    const controls=host?.querySelectorAll('.ip-form .fg:not(:first-child)');
-    controls?.forEach(el=>el.classList.toggle('hidden',!isPurchase));
+    // Hide every purchase control except the Entry selector itself, otherwise there is no way back to "New purchase details".
+    const modeWrap=document.getElementById('apf-mode-wrap');
+    host?.querySelectorAll('.ip-form .fg, .ip-form .ip-funding-section, .ip-form .ip-own-seed, .ip-form .ip-entry-status').forEach(el=>{
+      if(el===modeWrap||el.contains(modeWrap)) return;
+      el.classList.toggle('hidden',!isPurchase);
+    });
     const amount=document.getElementById('amount-only-cost-row'); if(amount) amount.style.display=isPurchase?'none':'';
     const stock=document.getElementById('stock-use-section'); if(stock) stock.classList.toggle('hidden',isPurchase);
     const wrap=document.getElementById('apf-destination')?.closest('.fg'); if(wrap) wrap.classList.toggle('hidden',!isPurchase);
@@ -879,7 +883,7 @@ const INPUT_PURCHASES = (() => {
       const whoPaid=isOpening?'Opening-stock valuation; no cash payment recorded':m.fundingModelV1?[m.ownerPaidAmount?`You paid ${currency} ${Number(m.ownerPaidAmount).toLocaleString()}`:'',m.ownerCreditAmount?`Your supplier credit ${currency} ${Number(m.ownerCreditAmount).toLocaleString()}`:'',...partners].filter(Boolean).join(' · '):m.paidBy?`${m.paidBy==='owner'?'You paid':m.paidBy==='partner'?'Partner paid':'Split payer (saved)'}`:'Original payer details retained';
       rows.push({id:`move:${inv.id}:${m.id||m.date}`,invId:inv.id,moveId:m.id||'',source:isOpening?'Opening balance':'Inventory movement',purchaseId:'',date:m.date||'',item:inv.name||'Inventory item',enteredQuantity:m.enteredQuantity??m.qty??'',enteredUnit:m.enteredUnit||inv.unit||'',baseQuantity:Number(m.qty)||0,baseUnit:inv.unit||'',total,currency,unitCost:Number(m.unitCost)||0,supplier:m.supplier||inv.supplier||'',whoPaid:whoPaid||'Original payer details retained',costShare:'',location:isOpening?'Opening balance':'Inventory',fields:'',crop:'',status:isOpening?'opening':'complete',legacy:!m.fundingModelV1});
     }));
-    (S.activities||[]).filter(a=>!a.inputPurchaseId&&!a.inputPurchaseDetails&&afmIsMoneyActivityCompat(a)&&(['Seed','Fertilizer','Spray','Expense','Other input'].includes(a.type)||a.itemId||a.itemName||a.qty||a.itemUnit)).forEach(a=>{
+    (S.activities||[]).filter(a=>!a.inputPurchaseId&&!a.inputPurchaseDetails&&!a.inventoryUse&&afmIsMoneyActivityCompat(a)&&(['Seed','Fertilizer','Spray','Expense','Other input'].includes(a.type)||a.itemId||a.itemName||a.qty||a.itemUnit)).forEach(a=>{
       const details=legacyFundingDetails(a,S), currency=a.currency||afmCurrencyLabel(), payer=details.legacyPayer||a.paidBy||'';
       const legacyPartner=(S.partners||[]).find(x=>String(x.id)===String(details.legacyPartnerId||a.paidByPartnerId||''))?.name||'Partner';
       const savedFunding=details.available?[

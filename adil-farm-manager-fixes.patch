@@ -1,0 +1,511 @@
+diff --git a/FIXES.md b/FIXES.md
+index 710ca90..5c76bd6 100644
+--- a/FIXES.md
++++ b/FIXES.md
+@@ -44,7 +44,7 @@ This file records the audit changes in the current app source. It does not certi
+ - **Branding.** Install name is now "Villicus Agritech Solutions" (matches the logo tagline; change `name` in `manifest.json` to go back). Report fallbacks say "Villicus" instead of "Farm Manager". Old "Adil Farm Manager" code comments updated. Left unchanged on purpose: the farm name shown in the header (it is the user's own setting), the `Documents/AdilFarm` backup folder, the `adil_farm_manager_db` database name and the legacy `agrivanta`/`fasorix` storage keys (renaming would orphan existing users' data), and the package ID.
+ - **Android storage.** Removed the deprecated `requestLegacyExternalStorage` flag. Normal exports already fall back to cache plus the share sheet. Automatic backups now fall back to app storage when Documents is refused (Android 10), and the Backup settings text says where the copy went. Needs a check on a real Android 9/10/11+ device.
+ - **Docs.** `docs/privacy-policy.html` (fill the `[PLACEHOLDERS]`, then host over HTTPS) and `docs/PLAY_DATA_SAFETY.md` (answers plus the code evidence). Not legal advice.
+-- Service-worker cache is now `villicus-shell-v32` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
++- Service-worker cache is now `villicus-shell-v33` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
+ 
+ ## Audit fixes (November 2026)
+ 
+@@ -56,3 +56,11 @@ This file records the audit changes in the current app source. It does not certi
+ - **Service worker.** `livestock-intelligence.js` is in the offline cache list, and a test now compares the list with `index.html`.
+ 
+ - Units & conversions: new `units.js` and a Units tab in Master Data. One farm-wide unit list (weight, volume, count; base units kg, litre, piece). Purchases, restock and "Use from stock" can pick any unit and convert to the item's stock unit on save. Stock, cost per unit and price history stay in base units; the entered unit is kept as a label. Old items and entries are untouched (`unitsModuleV1` migration only registers old single purchase packs as units). Harvest and forecast are not changed yet.
++
++## Units, ledger details and expense form fixes
++
++- **Units can be renamed.** Every unit in Master Data → Units has Edit. Built-in names live in `S.unitRenames`; custom units remember former names. Base units (kg, litre, piece) can be renamed but stay at size 1. A rename also updates the display text in stock, catalogue, purchases, stock use and Khata goods entries. Market quote units (`quoteUnit`, `marketUnit`, price book) are not rewritten, because they are the key that matches a purchase rate to a market quote.
++- **Item and quantity on earlier ledger entries.** Seed, Fertilizer, Spray, Irrigation, Shared Labor and Expense entries can take item, quantity, unit, rate and supplier in the edit form, and amount-only entries show a "＋ Add item & qty" button. Sales, harvest, owner/partner labor, entries paid from stock and entries linked to a purchase record are excluded so the Purchases report never counts the same buy twice. CSV/Excel/PDF ledger exports and ledger search include the new fields.
++- **Purchases report** no longer lists stock-use activities as separate field expenses (the stock purchase already appears).
++- **Add activity → Entry dropdown** stays visible when "Existing stock or other field cost" is chosen, so you can switch back to "New purchase details".
++- **Master Data** keeps the tab you were on (Units, Partners, Crops) after a popup closes instead of jumping back to Fields.
+diff --git a/app.js b/app.js
+index 9311b6f..f310009 100644
+--- a/app.js
++++ b/app.js
+@@ -40,6 +40,7 @@ function defaultState() {
+     inputPurchases: [],
+     customUnits: [],
+     unitOverrides: {},
++    unitRenames: {},
+     priceRounds: [],
+     priceRoundMeta: {enabled:false,startedAt:'',frequencyDays:7},
+     priceItemFreshness: {},
+@@ -1503,6 +1504,9 @@ function _ledgerRows() {
+       'Paid By': a.paidBy || '',
+       Attachments: attachmentList(a).length,
+       Note: a.note || '',
++      Item: a.itemName || a.item || '',
++      Quantity: a.qty ?? '',
++      'Qty Unit': a.qty ? (a.itemUnit || '') : '',
+     };
+   });
+ }
+@@ -1536,7 +1540,7 @@ function exportLedgerExcel() {
+   // Column widths
+   ws['!cols'] = [
+     {wch:12},{wch:16},{wch:28},{wch:14},{wch:12},{wch:8},
+-    {wch:16},{wch:18},{wch:12},{wch:30}
++    {wch:16},{wch:18},{wch:12},{wch:12},{wch:30},{wch:22},{wch:10},{wch:10}
+   ];
+   const wb = XLSX.utils.book_new();
+   XLSX.utils.book_append_sheet(wb, ws, 'Ledger');
+@@ -1602,7 +1606,7 @@ function exportLedgerPDF() {
+       r.Unit,
+       r[`Owner Share (${currency})`] !== '' ? String(r[`Owner Share (${currency})`]) : '',
+       r[`${partnerName} Share (${currency})`] !== '' ? String(r[`${partnerName} Share (${currency})`]) : '',
+-      r['Paid By'], r.Note];
++      r['Paid By'], [[r.Item, r.Quantity !== '' ? `${r.Quantity} ${r['Qty Unit']}`.trim() : ''].filter(Boolean).join(' '), r.Note].filter(Boolean).join(' · ')];
+     // Row bg
+     if(idx%2===0) { doc.setFillColor(248,255,248); doc.rect(10, y-4.5, 277, 6.5, 'F'); }
+     // Colour-code type
+@@ -1615,7 +1619,7 @@ function exportLedgerPDF() {
+         doc.setTextColor(40,40,40);
+       }
+       doc.setFontSize(7);
+-      const cell = String(v||'').substring(0,i===2?28:i===9?22:18);
++      const cell = String(v||'').substring(0,i===2?28:i===9?52:18);
+       doc.text(cell, x+1, y);
+       x += colW[i];
+     });
+@@ -2002,6 +2006,7 @@ function showPageNow(p) {
+   // Legacy field links now open the single field management surface in Master Data.
+   if(p === 'fields') p = 'mgmt';
+   _afmCurrentRoute=String(p||'dash');
++  const wasAlreadyOpen = !!document.getElementById('page-'+p)?.classList.contains('active');   // closing a popup re-enters the same page
+   document.querySelectorAll('.page').forEach(e => e.classList.remove('active'));
+   document.querySelectorAll('.nb').forEach(e => e.classList.remove('active'));
+   const pg = document.getElementById('page-'+p);
+@@ -2030,7 +2035,7 @@ function showPageNow(p) {
+   if(p==='cycles') renderCycles();
+   if(p==='tasks') renderTasksPage();
+   if(p==='analytics') { renderAnalytics(); renderAnalyticsEnhanced(); }
+-  if(p==='mgmt') renderMgmt('fields');
++  if(p==='mgmt') renderMgmt(wasAlreadyOpen ? mgmtSection : 'fields');   // keep the Units / Partners / Crops tab you were on
+   if(p==='crops') renderCropSuggestions('kharif');
+   if(p==='plans') {
+     // Default open to Crop Season Plan tab; switchPlansTab defined in plans-v2.js
+@@ -4793,7 +4798,7 @@ function renderLedger(filter) {
+   const query = (document.getElementById('ledger-search')?.value || '').trim().toLowerCase();
+   if(query) {
+     filtered = filtered.filter(a => [
+-      a.type, a.crop, a.note, a.date, a.unit, String(a.amount || ''),
++      a.type, a.crop, a.note, a.date, a.unit, String(a.amount || ''), a.itemName, a.item, a.supplier,
+       ...(a.fields || []),
+       ...attachmentList(a).map(x => x.name || '')
+     ].join(' ').toLowerCase().includes(query));
+@@ -4829,11 +4834,15 @@ function renderLedger(filter) {
+       const inputDetailsBadge = typeof INPUT_PURCHASES!=='undefined' && ['Seed','Fertilizer','Spray'].includes(a.type)
+         ? `<button onclick="event.stopPropagation();INPUT_PURCHASES.openActivityDetails(${jsq(a.id)})" style="font-size:12px;padding:3px 7px;border-radius:10px;border:0;background:${a.inputPurchaseDetails?.status==='incomplete'?'var(--al)':'var(--bll)'};color:${a.inputPurchaseDetails?.status==='incomplete'?'#856404':'var(--bl)'};cursor:pointer">${a.inputPurchaseDetails?.status==='complete'?'purchase details':a.inputPurchaseDetails?'complete details':'＋ Add details'}</button>`
+         : '';
++      const needsLineDetails = !inputDetailsBadge && !isYield && a.amount>0 && !(a.itemName||a.item||a.qty) && !REGISTER_MANAGED_SOURCES.includes(a.source) && !a.finance && afmActivityTakesLineItem(a.type,a);
++      const lineDetailsBtn = needsLineDetails
++        ? `<button onclick="event.stopPropagation();editAct(${jsq(a.id)},true)" style="font-size:12px;padding:3px 7px;border-radius:10px;border:0;background:var(--bll);color:var(--bl);cursor:pointer">＋ Add item &amp; qty</button>`
++        : '';
+       const distBtn = (a.type==='Harvest' && isYield)
+         ? `<div style="margin-top:6px"><button onclick="event.stopPropagation();openHarvestDistModal()" style="background:var(--gp);color:var(--gm);border:none;border-radius:7px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer">⚖️ Log Distribution</button></div>`
+         : '';
+       const attStrip = activityAttachmentStrip(a);
+-      html += `<div class="card-sm" data-id="${a.id}"><div class="act-header"><span class="act-badge ${badge}">${esc(a.type)}</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop?`<span style="font-size:12px;color:var(--g4)">${esc(a.crop)}</span>`:''}${cycleBadge}${wxBadge}${inputDetailsBadge}</div><div class="act-amounts"><span class="act-total${isYield?' yield':''}">${amt}</span>${paidBadge}<div class="act-shares">${shares}</div></div>${a.note?`<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(a.note)}</div>`:''}${attStrip}${distBtn}</div>`;
++      html += `<div class="card-sm" data-id="${a.id}"><div class="act-header"><span class="act-badge ${badge}">${esc(a.type)}</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop?`<span style="font-size:12px;color:var(--g4)">${esc(a.crop)}</span>`:''}${cycleBadge}${wxBadge}${inputDetailsBadge}${lineDetailsBtn}</div><div class="act-amounts"><span class="act-total${isYield?' yield':''}">${amt}</span>${paidBadge}<div class="act-shares">${shares}</div></div>${a.note?`<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(a.note)}</div>`:''}${attStrip}${distBtn}</div>`;
+     });
+   });
+   feed.innerHTML = html;
+@@ -4858,9 +4867,10 @@ function filterLedger(el, type) {
+   renderLedger(type);
+ }
+ 
+-function editAct(id) {
++function editAct(id, focusItem) {
+   const a = S.activities.find(x => x.id===id);
+   if(!a) return;
++  window._editActId = id;
+   const cropOpts = S.crops.map(c=>`<option value="${esc(c.id)}" ${String(a.cropId||'')===String(c.id)||(!a.cropId&&a.crop===c.name)?'selected':''}>${esc(c.name)}</option>`).join('');
+   const actTypes = LEDGER_ACT_TYPES;
+   const typeOpts = actTypes.map(t=>`<option ${a.type===t?'selected':''}>${t}</option>`).join('');
+@@ -4873,7 +4883,10 @@ function editAct(id) {
+   const expenseCategories=['Fuel / diesel','Electricity','Repairs / maintenance','Transport / freight','Rent / custom hire','Farm supplies','Other'];
+   const expenseCategoryOpts=expenseCategories.map(value=>`<option ${String(a.expenseCategory||'Other')===value?'selected':''}>${value}</option>`).join('');
+   const expenseUnits=[['L','Litre'],['kWh','kWh'],['hour','Hour'],['day','Day'],['acre','Acre'],['trip','Trip'],['load','Load'],['km','Kilometre'],['kg','kg'],['bag','Bag'],['item','Item']];
+-  const expenseUnitOpts=expenseUnits.map(([value,label])=>`<option value="${value}" ${String(a.itemUnit||a.unitLabel||'')===value?'selected':''}>${label}</option>`).join('');
++  const savedLineUnit=String(a.itemUnit||a.unitLabel||'');
++  if(savedLineUnit&&!expenseUnits.some(([value])=>value===savedLineUnit)) expenseUnits.push([savedLineUnit,savedLineUnit]);
++  const expenseUnitOpts=expenseUnits.map(([value,label])=>`<option value="${esc(value)}" ${savedLineUnit===value?'selected':''}>${esc(label)}</option>`).join('');
++  const showLineFields=afmActivityTakesLineItem(a.type,a);
+   const fieldChecks = S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" class="ea-fchk" value="${esc(f.id)}" ${(a.fieldIds||[]).some(id=>String(id)===String(f.id))||(!(a.fieldIds||[]).length&&(a.fields||[]).includes(f.name))?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:14px">${esc(f.name)} <span style="color:var(--g4);font-size:12px">${esc(f.location)} · ${f.acres}ac</span></span></label>`).join('');
+   const isH = a.unit==='Maund';
+   editActivityAttachmentDraft = attachmentList(a).map(att => ({...att}));
+@@ -4886,8 +4899,8 @@ function editAct(id) {
+       <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="ea-cycle">${cycleOpts}</select><div style="font-size:12px;color:var(--g4);margin-top:3px">Leave Auto to link by crop, fields and date.</div></div>
+     </div>
+     <div class="fg ${isExpense?'':'hidden'}" id="ea-expense-scope-wrap"><label class="fl" for="ea-expense-scope">Cost allocation</label><select class="fsel" id="ea-expense-scope" onchange="toggleEditExpenseScope(this.value)"><option value="field" ${!isFarmWide?'selected':''}>For selected field(s)</option><option value="farm" ${isFarmWide?'selected':''}>Farm-wide overhead · keep out of field costs</option></select></div>
+-    <div class="expense-line-fields ${isExpense?'':'hidden'}" id="ea-expense-fields">
+-      <div class="frow"><div class="fg"><label class="fl" for="ea-expense-category">Expense type</label><select class="fsel" id="ea-expense-category">${expenseCategoryOpts}</select></div><div class="fg"><label class="fl" for="ea-expense-item">Item or service</label><input class="fi" id="ea-expense-item" value="${esc(a.itemName||a.item||'')}" placeholder="e.g. Tractor diesel"></div></div>
++    <div class="expense-line-fields ${showLineFields?'':'hidden'}" id="ea-expense-fields">
++      <div class="frow"><div class="fg ${isExpense?'':'hidden'}" id="ea-expense-category-wrap"><label class="fl" for="ea-expense-category">Expense type</label><select class="fsel" id="ea-expense-category">${expenseCategoryOpts}</select></div><div class="fg"><label class="fl" for="ea-expense-item">Item or service</label><input class="fi" id="ea-expense-item" value="${esc(a.itemName||a.item||'')}" placeholder="e.g. Tractor diesel"></div></div>
+       <div class="frow"><div class="fg"><label class="fl" for="ea-expense-qty">Quantity</label><input class="fi" type="number" min="0" step="any" id="ea-expense-qty" value="${esc(a.qty??a.quantity??'')}" oninput="syncEditExpenseLineTotal()"></div><div class="fg"><label class="fl" for="ea-expense-unit">Unit</label><select class="fsel" id="ea-expense-unit" onchange="syncEditExpenseLineTotal()"><option value="">—</option>${expenseUnitOpts}</select></div></div>
+       <div class="frow"><div class="fg"><label class="fl" for="ea-expense-rate">Rate per unit</label><input class="fi" type="number" min="0" step="any" id="ea-expense-rate" value="${esc(a.enteredUnitRate??a.baseUnitRate??'')}" oninput="syncEditExpenseLineTotal()"></div><div class="fg"><label class="fl" for="ea-expense-supplier">Supplier / payee</label><input class="fi" id="ea-expense-supplier" value="${esc(a.supplier||a.supplierName||'')}"></div></div>
+       <div class="sub">Change the bill total directly, or enter quantity and rate to calculate it.</div>
+@@ -4929,6 +4942,7 @@ function editAct(id) {
+     <button onclick="deleteAct(${jsq(id)})" style="width:100%;padding:11px;background:var(--rl);color:var(--rd);border:1.5px solid #f8bbd0;border-radius:var(--rs);font-size:14px;font-weight:600;cursor:pointer;margin-top:6px;font-family:var(--fn)">🗑 Delete Activity</button>`;
+   document.getElementById('generic-modal').classList.remove('hidden');
+   renderEditActivityAttachmentDraft();
++  if(focusItem) { const el=document.getElementById('ea-expense-item'); if(el&&!el.closest('.hidden')) { try{ el.scrollIntoView({block:'center'}); el.focus(); }catch(_){} } }
+ }
+ 
+ function toggleEditExpenseScope(value) {
+@@ -4938,16 +4952,35 @@ function toggleEditExpenseScope(value) {
+   if(farmWide) document.querySelectorAll('#ea-field-context .ea-fchk').forEach(input=>{input.checked=false;});
+ }
+ 
++// Item / quantity / unit / rate can be recorded on any money entry except harvest and weather notes.
++// Seed, fertilizer and spray entries that already have linked purchase details keep using the purchase record.
++// Only real cost entries qualify: sales have their own sold-quantity fields, harvest is a yield, owner/partner labor is a share
++// deduction, and an entry paid from stock or already tied to a purchase record takes its details from that record (otherwise the
++// Purchases report would count the same buy twice).
++const LINE_ITEM_TYPES = ['Seed','Fertilizer','Spray','Irrigation','Labor (Shared)','Expense'];
++function afmActivityTakesLineItem(type, activity) {
++  if(!LINE_ITEM_TYPES.includes(type)) return false;
++  if(!activity) return true;
++  if(type==='Expense') return activity.unit!=='Maund';   // the expense editor has always been available; keep it that way
++  if(activity.unit==='Maund') return false;
++  if(activity.inputPurchaseId||activity.inputPurchaseDetails||activity.inventoryUse) return false;
++  if(activity.finance||activity.realizedSaleRate) return false;
++  return true;
++}
++
+ function toggleEditExpenseEditor() {
+-  const isExpense=document.getElementById('ea-type')?.value==='Expense';
++  const type=document.getElementById('ea-type')?.value;
++  const isExpense=type==='Expense';
++  const prev=S.activities.find(x=>x.id===window._editActId)||null;
+   document.getElementById('ea-expense-scope-wrap')?.classList.toggle('hidden',!isExpense);
+-  document.getElementById('ea-expense-fields')?.classList.toggle('hidden',!isExpense);
++  document.getElementById('ea-expense-category-wrap')?.classList.toggle('hidden',!isExpense);
++  document.getElementById('ea-expense-fields')?.classList.toggle('hidden',!afmActivityTakesLineItem(type,prev));
+   toggleEditExpenseScope(document.getElementById('ea-expense-scope')?.value||'field');
+ }
+ 
+ function markEditExpenseTotalManual() {
+   const rate=document.getElementById('ea-expense-rate');
+-  if(rate&&document.getElementById('ea-type')?.value==='Expense') rate.value='';
++  if(rate&&!document.getElementById('ea-expense-fields')?.classList.contains('hidden')) rate.value='';
+ }
+ 
+ function syncEditExpenseLineTotal() {
+@@ -4996,6 +5029,15 @@ function saveEditAct(id) {
+   const expenseRate=expenseRateRaw===''?null:Number(expenseRateRaw);
+   const expenseUnit=document.getElementById('ea-expense-unit')?.value||'';
+   const expenseItem=(document.getElementById('ea-expense-item')?.value||'').trim();
++  const hasLine=!document.getElementById('ea-expense-fields')?.classList.contains('hidden')&&afmActivityTakesLineItem(type,prev);
++  if(hasLine&&!isExpense) {
++    if(expenseQtyRaw!==''&&(!(expenseQty>0)||!Number.isFinite(expenseQty))) { toast('⚠️ Quantity must be greater than zero.'); return; }
++    if(expenseRate!==null&&(!(expenseRate>=0)||!Number.isFinite(expenseRate))) { toast('⚠️ Enter a valid rate per unit.'); return; }
++    if(expenseRate!==null&&!(expenseQty>0)) { toast('⚠️ Enter a quantity with the rate.'); return; }
++    if(expenseQty>0&&!expenseUnit) { toast('⚠️ Choose a unit for this quantity.'); return; }
++    if(expenseQty>0&&!expenseItem) { toast('⚠️ Name the item for this quantity.'); return; }
++    if(expenseQty>0&&expenseRate!==null) { _eaAmt=afmRoundMoney(expenseQty*expenseRate); document.getElementById('ea-amount').value=String(_eaAmt); }
++  }
+   if(isExpense&&expenseQtyRaw!==''&&(!(expenseQty>0)||!Number.isFinite(expenseQty))) { toast('⚠️ Quantity must be greater than zero.'); return; }
+   if(isExpense&&expenseRate!==null&&(!(expenseRate>=0)||!Number.isFinite(expenseRate))) { toast('⚠️ Enter a valid rate per unit.'); return; }
+   if(isExpense&&expenseRate!==null&&!(expenseQty>0)) { toast('⚠️ Enter a quantity with the rate.'); return; }
+@@ -5064,9 +5106,21 @@ function saveEditAct(id) {
+       enteredUnitRate:expenseRate,
+       supplier:(document.getElementById('ea-expense-supplier')?.value||'').trim(),
+       currency:afmCurrencyLabel(),
++    }:hasLine&&(expenseItem||expenseQty>0)?{
++      itemName:expenseItem,
++      item:expenseItem,
++      qty:expenseQty>0?expenseQty:null,
++      itemUnit:expenseQty>0?expenseUnit:'',
++      baseQuantity:expenseQty>0?expenseQty:null,
++      baseUnit:expenseQty>0?expenseUnit:'',
++      baseUnitRate:expenseQty>0&&_eaAmt>0?afmRoundMoney(_eaAmt/expenseQty):null,
++      enteredUnitRate:expenseRate,
++      supplier:(document.getElementById('ea-expense-supplier')?.value||'').trim(),
+     }:{}),
+   };
+-  if(!isExpense) ['expenseCategory','itemName','item','qty','itemUnit','baseQuantity','baseUnit','baseUnitRate','enteredUnitRate','supplier','currency'].forEach(key=>delete updated[key]);
++  const keepsPurchaseDetails=!!(prev.inputPurchaseId||prev.inputPurchaseDetails||prev.inventoryUse);
++  if(!isExpense&&!keepsPurchaseDetails&&!(hasLine&&(expenseItem||expenseQty>0))) ['expenseCategory','itemName','item','qty','itemUnit','baseQuantity','baseUnit','baseUnitRate','enteredUnitRate','supplier','currency'].forEach(key=>delete updated[key]);
++  else if(!isExpense) delete updated.expenseCategory;
+   if(payerContributions) {
+     updated.payerContributions=payerContributions;
+     updated.payerContributionsSnapshotV1=true;
+diff --git a/input-purchases.js b/input-purchases.js
+index 29f41f3..92c1da9 100644
+--- a/input-purchases.js
++++ b/input-purchases.js
+@@ -418,7 +418,7 @@ const INPUT_PURCHASES = (() => {
+     const seed = type === 'Seed';
+     return `<div class="ip-form">
+       <section class="ip-section"><div class="ip-section-head"><span>01</span><div><b>Purchase details</b><small>Item, quantity, unit and bill amount</small></div></div>
+-      ${prefix==='apf'?`<div class="fg"><label class="fl">Entry</label><select class="fsel" id="${prefix}-mode" onchange="INPUT_PURCHASES.setActivityMode(this.value)"><option value="purchase">New purchase details</option><option value="other">Existing stock or other field cost</option></select></div>`:''}
++      ${prefix==='apf'?`<div class="fg" id="${prefix}-mode-wrap"><label class="fl">Entry</label><select class="fsel" id="${prefix}-mode" onchange="INPUT_PURCHASES.setActivityMode(this.value)"><option value="purchase">New purchase details</option><option value="other">Existing stock or other field cost</option></select></div>`:''}
+       <div class="fg"><label class="fl">Destination</label><select class="fsel" id="${prefix}-destination" onchange="INPUT_PURCHASES.setDestination(${jsq(prefix)},this.value)"><option value="field_now" ${destination==='field_now'?'selected':''}>Used on field now</option><option value="store" ${destination==='store'?'selected':''}>Into store</option></select><div style="font-size:12px;color:var(--g4);margin-top:3px">Stock purchases are charged to a crop only when stock is used.</div></div>
+       <div class="fg"><label class="fl">Input item</label><select class="fsel" id="${prefix}-item" onchange="INPUT_PURCHASES.onItemChange(${jsq(prefix)})"><option value="">Choose from catalogue…</option>${itemOptions}</select><button class="btn-s" style="margin-top:5px" onclick="INPUT_PURCHASES.openCatalogModal(${jsq(type)},${jsq(prefix)})">＋ Add a catalogue item</button></div>
+       <div class="frow"><div class="fg"><label class="fl">Quantity</label><input class="fi" type="number" inputmode="decimal" min="0" step="any" id="${prefix}-qty" oninput="INPUT_PURCHASES.recalculate(${jsq(prefix)})" placeholder="e.g. 2"></div><div class="fg"><label class="fl">Unit</label><select class="fsel" id="${prefix}-unit" onchange="INPUT_PURCHASES.recalculate(${jsq(prefix)})"><option value="">Choose item first</option></select></div></div>
+@@ -475,8 +475,12 @@ const INPUT_PURCHASES = (() => {
+   function setActivityMode(mode) {
+     const isPurchase = mode === 'purchase';
+     const host=document.getElementById('activity-input-purchase-fields');
+-    const controls=host?.querySelectorAll('.ip-form .fg:not(:first-child)');
+-    controls?.forEach(el=>el.classList.toggle('hidden',!isPurchase));
++    // Hide every purchase control except the Entry selector itself, otherwise there is no way back to "New purchase details".
++    const modeWrap=document.getElementById('apf-mode-wrap');
++    host?.querySelectorAll('.ip-form .fg, .ip-form .ip-funding-section, .ip-form .ip-own-seed, .ip-form .ip-entry-status').forEach(el=>{
++      if(el===modeWrap||el.contains(modeWrap)) return;
++      el.classList.toggle('hidden',!isPurchase);
++    });
+     const amount=document.getElementById('amount-only-cost-row'); if(amount) amount.style.display=isPurchase?'none':'';
+     const stock=document.getElementById('stock-use-section'); if(stock) stock.classList.toggle('hidden',isPurchase);
+     const wrap=document.getElementById('apf-destination')?.closest('.fg'); if(wrap) wrap.classList.toggle('hidden',!isPurchase);
+@@ -879,7 +883,7 @@ const INPUT_PURCHASES = (() => {
+       const whoPaid=isOpening?'Opening-stock valuation; no cash payment recorded':m.fundingModelV1?[m.ownerPaidAmount?`You paid ${currency} ${Number(m.ownerPaidAmount).toLocaleString()}`:'',m.ownerCreditAmount?`Your supplier credit ${currency} ${Number(m.ownerCreditAmount).toLocaleString()}`:'',...partners].filter(Boolean).join(' · '):m.paidBy?`${m.paidBy==='owner'?'You paid':m.paidBy==='partner'?'Partner paid':'Split payer (saved)'}`:'Original payer details retained';
+       rows.push({id:`move:${inv.id}:${m.id||m.date}`,invId:inv.id,moveId:m.id||'',source:isOpening?'Opening balance':'Inventory movement',purchaseId:'',date:m.date||'',item:inv.name||'Inventory item',enteredQuantity:m.enteredQuantity??m.qty??'',enteredUnit:m.enteredUnit||inv.unit||'',baseQuantity:Number(m.qty)||0,baseUnit:inv.unit||'',total,currency,unitCost:Number(m.unitCost)||0,supplier:m.supplier||inv.supplier||'',whoPaid:whoPaid||'Original payer details retained',costShare:'',location:isOpening?'Opening balance':'Inventory',fields:'',crop:'',status:isOpening?'opening':'complete',legacy:!m.fundingModelV1});
+     }));
+-    (S.activities||[]).filter(a=>!a.inputPurchaseId&&!a.inputPurchaseDetails&&afmIsMoneyActivityCompat(a)&&(['Seed','Fertilizer','Spray','Expense','Other input'].includes(a.type)||a.itemId||a.itemName||a.qty||a.itemUnit)).forEach(a=>{
++    (S.activities||[]).filter(a=>!a.inputPurchaseId&&!a.inputPurchaseDetails&&!a.inventoryUse&&afmIsMoneyActivityCompat(a)&&(['Seed','Fertilizer','Spray','Expense','Other input'].includes(a.type)||a.itemId||a.itemName||a.qty||a.itemUnit)).forEach(a=>{
+       const details=legacyFundingDetails(a,S), currency=a.currency||afmCurrencyLabel(), payer=details.legacyPayer||a.paidBy||'';
+       const legacyPartner=(S.partners||[]).find(x=>String(x.id)===String(details.legacyPartnerId||a.paidByPartnerId||''))?.name||'Partner';
+       const savedFunding=details.available?[
+diff --git a/sw.js b/sw.js
+index 96ec6f0..f1eab77 100644
+--- a/sw.js
++++ b/sw.js
+@@ -13,7 +13,7 @@
+ //     so a new file cannot be forgotten again. Bump CACHE whenever SHELL or any listed file changes.
+ // ─────────────────────────────────────────────────────────────────────────────
+ 
+-const CACHE = 'villicus-shell-v32';
++const CACHE = 'villicus-shell-v33';
+ 
+ // Inside the Capacitor Android app the page is served from https://localhost
+ // (no port). The APK already contains every file, so a service worker there
+diff --git a/tests/units.test.js b/tests/units.test.js
+index d38f437..ac8195b 100644
+--- a/tests/units.test.js
++++ b/tests/units.test.js
+@@ -268,6 +268,9 @@ test('units survive save, backup and restore: default state has them and old bac
+   const roundTrip = ctx.normalizeStateShape(JSON.parse(JSON.stringify(s)));          // what a backup file or cloud copy does
+   assert.equal(roundTrip.customUnits[0].name, 'trolley');
+   assert.equal(roundTrip.unitOverrides.bag, 40);
++  const renamed = ctx.normalizeStateShape(JSON.parse(JSON.stringify({ fields: [], unitRenames: { bag: 'sack' } })));
++  assert.equal(renamed.unitRenames.bag, 'sack', 'renamed units survive backup and restore');
++  assert.deepEqual({ ...def.unitRenames }, {});
+   const old = ctx.normalizeStateShape({ fields: [], inventory: [{ id: 'a', name: 'X', unit: 'kg', qty: 3 }] });   // backup from before units existed
+   assert.equal(UNITS.toBase(1, 'bag', old), 50);
+   assert.equal(old.inventory[0].qty, 3);
+@@ -291,3 +294,60 @@ test('stock used in bags is deducted in kg, and deleting the activity puts the s
+   ctx.restoreInventory(act);
+   assert.equal(item.qty, 300);
+ });
++
++test('any unit can be renamed: built-ins keep their id, base units keep size 1, old stock text still resolves', () => {
++  const s = fresh(); s.inventory.push({ id: 'i1', name: 'Urea', unit: 'bag', qty: 3 }, { id: 'i2', name: 'Diesel', unit: 'litre', qty: 9 });
++  assert.equal(UNITS.updateUnit('bag', { name: '50 kg sack' }, s).ok, true);
++  assert.equal(UNITS.getUnit('bag', s).name, '50 kg sack');
++  assert.equal(UNITS.getUnit('50 kg sack', s).id, 'bag');
++  assert.equal(UNITS.toBase(2, 'bag', s), 100, 'size is untouched by a rename');
++  assert.equal(s.inventory[0].unit, '50 kg sack', 'stock using the old name follows the rename');
++  assert.equal(UNITS.updateUnit('litre', { name: 'ltr 1' }, s).ok, true);
++  assert.equal(UNITS.getUnit('litre', s).factor, 1);
++  assert.equal(UNITS.updateUnit('litre', { name: 'ltr 1', factor: 3 }, s).ok, false, 'base unit size stays 1');
++  assert.equal(UNITS.updateUnit('maund', { name: 'bag' }, s).ok, false, 'the old name still points at the renamed unit, so it cannot be reused');
++});
++test('rename rejects clashes and can be reverted; custom unit remembers its former name', () => {
++  const s = fresh();
++  assert.equal(UNITS.updateUnit('bag', { name: 'maund' }, s).ok, false);
++  assert.equal(UNITS.updateUnit('bag', { name: '  ' }, s).ok, false);
++  assert.equal(UNITS.updateUnit('bag', { name: 'sack' }, s).ok, true);
++  assert.equal(UNITS.updateUnit('bag', { name: 'bag' }, s).ok, true);
++  assert.deepEqual(s.unitRenames, {});
++  const u = UNITS.addUnit({ name: 'trolley', type: 'weight', factor: 800 }, s).unit;
++  s.inventory.push({ id: 'i3', name: 'Dung', unit: 'trolley', qty: 2 });
++  assert.equal(UNITS.updateUnit(u.id, { name: 'cart' }, s).ok, true);
++  assert.equal(UNITS.getUnit('trolley', s).id, u.id);
++  assert.equal(s.inventory[0].unit, 'cart');
++});
++
++test('ledger entries of cost types can take item and quantity; sales, harvest, stock-use and purchase-linked entries cannot', () => {
++  const ctx = load('app.js', ['afmActivityTakesLineItem'], { statements: [/const LINE_ITEM_TYPES = /] });
++  const f = ctx.afmActivityTakesLineItem;
++  ['Labor (Shared)', 'Expense', 'Irrigation', 'Seed', 'Fertilizer', 'Spray'].forEach(t => assert.equal(f(t, { type: t, amount: 100, unit: 'money' }), true, t));
++  ['Sale', 'Harvest', 'Weather Action', 'Labor (Owner)', 'Labor (Partner)'].forEach(t => assert.equal(f(t, { type: t, amount: 100, unit: 'money' }), false, t));
++  assert.equal(f('Seed', { type: 'Seed', inputPurchaseId: 'p1' }), false, 'purchase record owns the details');
++  assert.equal(f('Fertilizer', { type: 'Fertilizer', inventoryUse: { itemId: 'i1' } }), false, 'stock use is costed from inventory');
++  assert.equal(f('Expense', { type: 'Expense', finance: 'interest' }), true, 'expense editor unchanged');
++});
++
++test('renaming a unit updates live stock, catalogue, purchases, stock use and Khata text, but never the market quote keys', () => {
++  const s = fresh();
++  s.inventory.push({ id: 'i1', name: 'Urea', unit: 'bag', qty: 3, moves: [{ id: 'm1', type: 'purchase', qty: 150, enteredUnit: 'bag' }] });
++  s.inputCatalog.push({ id: 'c1', baseUnit: 'bag', quoteUnit: '', units: [{ id: 'base', label: 'bag', factor: 1 }], allowedUnits: [] },
++    { id: 'c2', baseUnit: 'kg', quoteUnit: 'kg', units: [{ id: 'kg', label: 'kg', factor: 1 }] });
++  s.inputPurchases.push({ id: 'p1', unitLabel: 'bag', baseUnit: 'kg', marketUnit: 'bag' });
++  s.activities.push({ id: 'a1', inventoryUse: { unit: 'bag', enteredUnit: 'bag' } }, { id: 'a2', inputPurchaseId: 'p1', itemUnit: 'bag', inputPurchaseDetails: { unit: 'bag' } }, { id: 'a3', itemUnit: 'bag' });
++  s.khataEntries = [{ id: 'k1', mode: 'goods', unit: 'bag' }, { id: 'k2', mode: 'money', unit: 'bag' }];
++  assert.equal(UNITS.updateUnit('bag', { name: 'sack' }, s).ok, true);
++  assert.equal(s.inventory[0].unit, 'sack'); assert.equal(s.inventory[0].moves[0].enteredUnit, 'sack');
++  assert.equal(s.inputCatalog[0].baseUnit, 'sack'); assert.equal(s.inputCatalog[0].units[0].label, 'sack');
++  assert.equal(s.inputCatalog[0].quoteUnit, 'bag', 'quote key keeps its old text so market quotes still match');
++  assert.equal(s.inputCatalog[1].baseUnit, 'kg', 'other units untouched');
++  assert.equal(s.inputPurchases[0].unitLabel, 'sack'); assert.equal(s.inputPurchases[0].baseUnit, 'kg'); assert.equal(s.inputPurchases[0].marketUnit, 'bag');
++  assert.equal(s.activities[0].inventoryUse.unit, 'sack'); assert.equal(s.activities[0].inventoryUse.enteredUnit, 'sack');
++  assert.equal(s.activities[1].itemUnit, 'sack'); assert.equal(s.activities[1].inputPurchaseDetails.unit, 'sack');
++  assert.equal(s.activities[2].itemUnit, 'bag', 'a free-text expense unit is not a farm unit');
++  assert.equal(s.khataEntries[0].unit, 'sack'); assert.equal(s.khataEntries[1].unit, 'bag');
++  assert.equal(UNITS.usageOf('bag', { ...s, activities: [{ inventoryUse: { unitId: 'bag' } }] }).includes('stock use'), true, 'still referenced by id');
++});
+diff --git a/units.js b/units.js
+index 94a0607..84a3eb0 100644
+--- a/units.js
++++ b/units.js
+@@ -8,7 +8,8 @@
+  * Stock, cost per unit, purchase ledger and price history always stay in the item's own base unit.
+  * A unit chosen while entering a quantity is converted on save and kept only as a display label.
+  * Built-in units keep their name and type, but a farm can change the size of one (a local bag may be 40 kg), stored in
+- * S.unitOverrides. Custom units live in S.customUnits. Records keep the factor they were saved with, so changing a size
++ * S.unitOverrides. Any unit can be renamed: built-in names live in S.unitRenames, custom units keep the name on the unit itself and
++ * remember former names so older stock records still resolve. Custom units live in S.customUnits. Records keep the factor they were saved with, so changing a size
+  * never rewrites history.
+  */
+ const UNITS = (() => {
+@@ -43,18 +44,25 @@ const UNITS = (() => {
+     s = stateOf(s); if (!s) return null;
+     if (!Array.isArray(s.customUnits)) s.customUnits = [];
+     if (!s.unitOverrides || typeof s.unitOverrides !== 'object' || Array.isArray(s.unitOverrides)) s.unitOverrides = {};
++    if (!s.unitRenames || typeof s.unitRenames !== 'object' || Array.isArray(s.unitRenames)) s.unitRenames = {};
+     return s;
+   }
+   function getUnits(s) {
+     const st = ensureState(s);
+-    const builtin = BUILTIN.map(b => { const f = st && num(st.unitOverrides[b.id]); return f > 0 && !isBase(b) ? { ...b, factor: f, overridden: true } : b; });
++    const builtin = BUILTIN.map(b => {
++      const f = st && num(st.unitOverrides[b.id]), rn = st && String(st.unitRenames[b.id] ?? '').trim();
++      let u = f > 0 && !isBase(b) ? { ...b, factor: f, overridden: true } : b;
++      if (rn && rn !== b.name) u = { ...u, name: rn, renamed: true, defaultName: b.name };
++      return u;
++    });
+     return [...builtin, ...(st ? st.customUnits : [])];
+   }
+   function isBase(u) { return u.factor === 1 && BASES[u.type] === u.id; }
+   function getUnit(idOrName, s) {
+     const key = norm(idOrName); if (!key) return null;
+     const all = getUnits(s);
+-    return all.find(u => u.id === idOrName) || all.find(u => norm(u.name) === key) || all.find(u => u.id === ALIASES[key]) || null;
++    return all.find(u => u.id === idOrName) || all.find(u => norm(u.name) === key) || all.find(u => u.id === ALIASES[key])
++      || all.find(u => Array.isArray(u.formerNames) && u.formerNames.some(n => norm(n) === key)) || null;
+   }
+ 
+   // ---- validation / add / edit / delete --------------------------------------------------------------
+@@ -64,7 +72,7 @@ const UNITS = (() => {
+     if (name.length > 30) return 'Unit name is too long (30 characters at most).';
+     if (!TYPES.includes(type)) return 'Choose weight, volume or count.';
+     if (!(factor > 0) || !Number.isFinite(factor)) return `Enter how many ${BASES[type]} one ${name} equals (more than zero).`;
+-    if (getUnits(s).some(u => u.id !== selfId && (norm(u.name) === norm(name) || ALIASES[norm(name)] === u.id)))
++    if (getUnits(s).some(u => u.id !== selfId && (norm(u.name) === norm(name) || ALIASES[norm(name)] === u.id || (u.builtin && norm(u.id) === norm(name)) || (u.formerNames || []).some(n => norm(n) === norm(name)))))
+       return `A unit called "${name}" already exists. Use a more specific name, such as "25 kg bag".`;
+     return '';
+   }
+@@ -83,20 +91,52 @@ const UNITS = (() => {
+     if ((st.activities || []).some(a => a.inventoryUse?.unitId === id)) where.push('stock use');
+     return where;
+   }
++  // Records keep a unit as display text ("bag"), with the factor stored beside it. On a rename, move that text everywhere it is shown
++  // so stock, purchases, stock use and Khata read the same. Market quote units (quoteUnit, marketUnit and price-book entries) are
++  // deliberately left alone: they are the key the app uses to match a purchase rate with a market quote.
++  function renameEverywhere(st, oldName, newName) {
++    const from = norm(oldName); if (!from || from === norm(newName)) return;
++    const swap = (o, k) => { if (o && typeof o[k] === 'string' && norm(o[k]) === from) o[k] = newName; };
++    (st.inventory || []).forEach(i => { swap(i, 'unit'); (i.moves || []).forEach(m => swap(m, 'enteredUnit')); });
++    (st.inputCatalog || []).forEach(c => {
++      if (!c.quoteUnit && norm(c.baseUnit) === from) c.quoteUnit = c.baseUnit;   // keep the quote key as it was
++      swap(c, 'baseUnit'); (c.units || []).forEach(u => swap(u, 'label'));
++    });
++    (st.inputPurchases || []).forEach(p => { swap(p, 'unitLabel'); swap(p, 'baseUnit'); });
++    (st.activities || []).forEach(a => {
++      if (a.inventoryUse) { swap(a.inventoryUse, 'unit'); swap(a.inventoryUse, 'enteredUnit'); }
++      if (a.inputPurchaseId || a.inputPurchaseDetails) { swap(a, 'itemUnit'); swap(a.inputPurchaseDetails, 'unit'); }
++    });
++    (st.khataEntries || []).forEach(e => { if (e.mode === 'goods') swap(e, 'unit'); });
++  }
+   function updateUnit(id, patch, s) {
+     const st = ensureState(s); const u = st.customUnits.find(x => x.id === id);
+     const built = BUILTIN.find(b => b.id === id);
+-    if (built) {   // only the size of a built-in can change, and never a base unit
+-      if (isBase(built)) return { ok: false, error: `${built.name} is the base unit for ${built.type} and is fixed at 1.` };
+-      const f = num(patch.factor); if (!(f > 0)) return { ok: false, error: `Enter how many ${BASES[built.type]} one ${built.name} equals (more than zero).` };
+-      if (f === built.factor) delete st.unitOverrides[id]; else st.unitOverrides[id] = round(f);
++    const wantsName = patch.name !== undefined && patch.name !== null;
++    if (built) {   // name can always change; only the size of a non-base built-in can change
++      const current = getUnit(id, st), base = isBase(built);
++      const newName = wantsName ? String(patch.name).trim() : current.name;
++      let factor = current.factor;
++      if (!base && patch.factor !== undefined && patch.factor !== null) {
++        factor = num(patch.factor);
++        if (!(factor > 0)) return { ok: false, error: `Enter how many ${BASES[built.type]} one ${newName} equals (more than zero).` };
++      } else if (base && num(patch.factor) !== null && num(patch.factor) !== 1) return { ok: false, error: `${current.name} is the base unit for ${built.type} and is fixed at 1.` };
++      const error = check({ name: newName, type: built.type, factor }, st, id); if (error) return { ok: false, error };
++      if (!base) { if (factor === built.factor) delete st.unitOverrides[id]; else st.unitOverrides[id] = round(factor); }
++      if (newName !== current.name) renameEverywhere(st, current.name, newName);
++      if (newName === built.name) delete st.unitRenames[id]; else st.unitRenames[id] = newName;
+       return { ok: true, unit: getUnit(id, st) };
+     }
+     if (!u) return { ok: false, error: 'Unit not found.' };
+     const next = { name: patch.name ?? u.name, type: patch.type ?? u.type, factor: patch.factor ?? u.factor };
+     const error = check(next, st, id); if (error) return { ok: false, error };
+     if (next.type !== u.type && usageOf(id, st).length) return { ok: false, error: `This unit is already used in ${usageOf(id, st).join(', ')}, so its type cannot change.` };
+-    u.name = String(next.name).trim(); u.type = next.type; u.factor = round(num(next.factor));
++    const oldName = u.name, newName = String(next.name).trim();
++    if (norm(oldName) !== norm(newName)) {
++      u.formerNames = [...new Set([...(u.formerNames || []), oldName])].filter(n => norm(n) !== norm(newName));
++      renameEverywhere(st, oldName, newName);
++    }
++    u.name = newName; u.type = next.type; u.factor = round(num(next.factor));
+     return { ok: true, unit: u };
+   }
+   function deleteUnit(id, s) {
+@@ -169,8 +209,8 @@ const UNITS = (() => {
+   function settingsHtml() {
+     const rows = TYPES.map(t => {
+       const list = getUnits().filter(u => u.type === t).map(u => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--g1)">
+-        <div><b>${escape(u.name)}</b><div class="sub">${line(u)}${u.builtin ? (u.overridden ? ' · built-in, size changed' : ' · built-in') : ''}</div></div>
+-        <div style="display:flex;gap:6px">${isBase(u) ? '' : `<button class="edit-btn" onclick="UNITS.openModal(${quote(u.id)})">Edit</button>`}${u.builtin ? '' : `<button class="del-btn" onclick="UNITS.remove(${quote(u.id)})" aria-label="Delete unit">🗑</button>`}</div>
++        <div><b>${escape(u.name)}</b><div class="sub">${line(u)}${u.builtin ? ((u.overridden ? ' · built-in, size changed' : ' · built-in') + (u.renamed ? ` · renamed from ${escape(u.defaultName)}` : '')) : ''}</div></div>
++        <div style="display:flex;gap:6px"><button class="edit-btn" onclick="UNITS.openModal(${quote(u.id)})">Edit</button>${u.builtin ? '' : `<button class="del-btn" onclick="UNITS.remove(${quote(u.id)})" aria-label="Delete unit">🗑</button>`}</div>
+       </div>`).join('');
+       return `<div style="margin-top:10px"><div style="font-size:12px;font-weight:700;color:var(--g4);text-transform:uppercase">${TYPE_LABEL[t]} · base unit ${BASES[t]}</div>${list}</div>`;
+     }).join('');
+@@ -184,13 +224,14 @@ const UNITS = (() => {
+     try { if (typeof renderInventory === 'function') renderInventory(); } catch (e) { console.error(e); }
+   }
+   function openModal(id) {
+-    const u = id ? getUnits().find(x => x.id === id && !isBase(x)) : null;
+-    const locked = !!u?.builtin;
++    const u = id ? getUnits().find(x => x.id === id) : null;
++    const locked = !!u?.builtin;            // type of a built-in never changes
++    const sizeLocked = !!u && isBase(u);    // base units stay at 1
+     const body = document.getElementById('generic-modal-body'); if (!body) return;
+     document.getElementById('generic-modal-title').textContent = u ? 'Edit unit' : 'Add unit';
+-    body.innerHTML = `<div class="fg"><label class="fl">Unit name</label><input class="fi" id="un-name" ${locked ? 'disabled' : ''} value="${escape(u?.name || '')}" placeholder="e.g. 25 kg bag, tin, trolley"></div>
++    body.innerHTML = `<div class="fg"><label class="fl">Unit name</label><input class="fi" id="un-name" value="${escape(u?.name || '')}" placeholder="e.g. 25 kg bag, tin, trolley"></div>
+       <div class="frow"><div class="fg"><label class="fl">Type</label><select class="fsel" id="un-type" ${locked ? 'disabled' : ''} onchange="UNITS.onTypeChange()">${TYPES.map(t => `<option value="${t}" ${(u?.type || 'weight') === t ? 'selected' : ''}>${TYPE_LABEL[t]}</option>`).join('')}</select></div>
+-      <div class="fg"><label class="fl" id="un-factor-label">Equals how many kg</label><input class="fi" id="un-factor" type="number" inputmode="decimal" min="0" step="any" value="${u ? escape(u.factor) : ''}" oninput="UNITS.onTypeChange()"></div></div>
++      <div class="fg"><label class="fl" id="un-factor-label">Equals how many kg</label><input class="fi" id="un-factor" type="number" inputmode="decimal" min="0" step="any" ${sizeLocked ? 'disabled' : ''} value="${u ? escape(u.factor) : ''}" oninput="UNITS.onTypeChange()"></div></div>
+       <div class="sub" id="un-preview"></div>
+       <button class="btn-p mt8" onclick="UNITS.save(${quote(u?.id || '')})">💾 Save unit</button><button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
+     document.getElementById('generic-modal').classList.remove('hidden'); onTypeChange();
+@@ -203,7 +244,7 @@ const UNITS = (() => {
+   }
+   function save(id) {
+     const input = { name: document.getElementById('un-name')?.value, type: document.getElementById('un-type')?.value, factor: document.getElementById('un-factor')?.value };
+-    if (id && BUILTIN.some(b => b.id === id)) { input.name = undefined; input.type = undefined; }
++    if (id && BUILTIN.some(b => b.id === id)) { input.type = undefined; if (isBase(BUILTIN.find(b => b.id === id))) input.factor = undefined; }
+     const r = id ? updateUnit(id, input) : addUnit(input);
+     if (!r.ok) { if (typeof toast === 'function') toast('⚠️ ' + r.error); return; }
+     window.save && window.save();

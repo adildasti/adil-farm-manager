@@ -44,7 +44,7 @@ This file records the audit changes in the current app source. It does not certi
 - **Branding.** Install name is now "Villicus Agritech Solutions" (matches the logo tagline; change `name` in `manifest.json` to go back). Report fallbacks say "Villicus" instead of "Farm Manager". Old "Adil Farm Manager" code comments updated. Left unchanged on purpose: the farm name shown in the header (it is the user's own setting), the `Documents/AdilFarm` backup folder, the `adil_farm_manager_db` database name and the legacy `agrivanta`/`fasorix` storage keys (renaming would orphan existing users' data), and the package ID.
 - **Android storage.** Removed the deprecated `requestLegacyExternalStorage` flag. Normal exports already fall back to cache plus the share sheet. Automatic backups now fall back to app storage when Documents is refused (Android 10), and the Backup settings text says where the copy went. Needs a check on a real Android 9/10/11+ device.
 - **Docs.** `docs/privacy-policy.html` (fill the `[PLACEHOLDERS]`, then host over HTTPS) and `docs/PLAY_DATA_SAFETY.md` (answers plus the code evidence). Not legal advice.
-- Service-worker cache is now `villicus-shell-v32` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
+- Service-worker cache is now `villicus-shell-v33` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
 
 ## Audit fixes (November 2026)
 
@@ -56,3 +56,11 @@ This file records the audit changes in the current app source. It does not certi
 - **Service worker.** `livestock-intelligence.js` is in the offline cache list, and a test now compares the list with `index.html`.
 
 - Units & conversions: new `units.js` and a Units tab in Master Data. One farm-wide unit list (weight, volume, count; base units kg, litre, piece). Purchases, restock and "Use from stock" can pick any unit and convert to the item's stock unit on save. Stock, cost per unit and price history stay in base units; the entered unit is kept as a label. Old items and entries are untouched (`unitsModuleV1` migration only registers old single purchase packs as units). Harvest and forecast are not changed yet.
+
+## Units, ledger details and expense form fixes
+
+- **Units can be renamed.** Every unit in Master Data → Units has Edit. Built-in names live in `S.unitRenames`; custom units remember former names. Base units (kg, litre, piece) can be renamed but stay at size 1. A rename also updates the display text in stock, catalogue, purchases, stock use and Khata goods entries. Market quote units (`quoteUnit`, `marketUnit`, price book) are not rewritten, because they are the key that matches a purchase rate to a market quote.
+- **Item and quantity on earlier ledger entries.** Seed, Fertilizer, Spray, Irrigation, Shared Labor and Expense entries can take item, quantity, unit, rate and supplier in the edit form, and amount-only entries show a "＋ Add item & qty" button. Sales, harvest, owner/partner labor, entries paid from stock and entries linked to a purchase record are excluded so the Purchases report never counts the same buy twice. CSV/Excel/PDF ledger exports and ledger search include the new fields.
+- **Purchases report** no longer lists stock-use activities as separate field expenses (the stock purchase already appears).
+- **Add activity → Entry dropdown** stays visible when "Existing stock or other field cost" is chosen, so you can switch back to "New purchase details".
+- **Master Data** keeps the tab you were on (Units, Partners, Crops) after a popup closes instead of jumping back to Fields.

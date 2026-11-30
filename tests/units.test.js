@@ -268,6 +268,9 @@ test('units survive save, backup and restore: default state has them and old bac
   const roundTrip = ctx.normalizeStateShape(JSON.parse(JSON.stringify(s)));          // what a backup file or cloud copy does
   assert.equal(roundTrip.customUnits[0].name, 'trolley');
   assert.equal(roundTrip.unitOverrides.bag, 40);
+  const renamed = ctx.normalizeStateShape(JSON.parse(JSON.stringify({ fields: [], unitRenames: { bag: 'sack' } })));
+  assert.equal(renamed.unitRenames.bag, 'sack', 'renamed units survive backup and restore');
+  assert.deepEqual({ ...def.unitRenames }, {});
   const old = ctx.normalizeStateShape({ fields: [], inventory: [{ id: 'a', name: 'X', unit: 'kg', qty: 3 }] });   // backup from before units existed
   assert.equal(UNITS.toBase(1, 'bag', old), 50);
   assert.equal(old.inventory[0].qty, 3);
@@ -290,4 +293,61 @@ test('stock used in bags is deducted in kg, and deleting the activity puts the s
   assert.equal(UNITS.usageOf('bag', { ...S, activities: [act] }).includes('stock use'), true);
   ctx.restoreInventory(act);
   assert.equal(item.qty, 300);
+});
+
+test('any unit can be renamed: built-ins keep their id, base units keep size 1, old stock text still resolves', () => {
+  const s = fresh(); s.inventory.push({ id: 'i1', name: 'Urea', unit: 'bag', qty: 3 }, { id: 'i2', name: 'Diesel', unit: 'litre', qty: 9 });
+  assert.equal(UNITS.updateUnit('bag', { name: '50 kg sack' }, s).ok, true);
+  assert.equal(UNITS.getUnit('bag', s).name, '50 kg sack');
+  assert.equal(UNITS.getUnit('50 kg sack', s).id, 'bag');
+  assert.equal(UNITS.toBase(2, 'bag', s), 100, 'size is untouched by a rename');
+  assert.equal(s.inventory[0].unit, '50 kg sack', 'stock using the old name follows the rename');
+  assert.equal(UNITS.updateUnit('litre', { name: 'ltr 1' }, s).ok, true);
+  assert.equal(UNITS.getUnit('litre', s).factor, 1);
+  assert.equal(UNITS.updateUnit('litre', { name: 'ltr 1', factor: 3 }, s).ok, false, 'base unit size stays 1');
+  assert.equal(UNITS.updateUnit('maund', { name: 'bag' }, s).ok, false, 'the old name still points at the renamed unit, so it cannot be reused');
+});
+test('rename rejects clashes and can be reverted; custom unit remembers its former name', () => {
+  const s = fresh();
+  assert.equal(UNITS.updateUnit('bag', { name: 'maund' }, s).ok, false);
+  assert.equal(UNITS.updateUnit('bag', { name: '  ' }, s).ok, false);
+  assert.equal(UNITS.updateUnit('bag', { name: 'sack' }, s).ok, true);
+  assert.equal(UNITS.updateUnit('bag', { name: 'bag' }, s).ok, true);
+  assert.deepEqual(s.unitRenames, {});
+  const u = UNITS.addUnit({ name: 'trolley', type: 'weight', factor: 800 }, s).unit;
+  s.inventory.push({ id: 'i3', name: 'Dung', unit: 'trolley', qty: 2 });
+  assert.equal(UNITS.updateUnit(u.id, { name: 'cart' }, s).ok, true);
+  assert.equal(UNITS.getUnit('trolley', s).id, u.id);
+  assert.equal(s.inventory[0].unit, 'cart');
+});
+
+test('ledger entries of cost types can take item and quantity; sales, harvest, stock-use and purchase-linked entries cannot', () => {
+  const ctx = load('app.js', ['afmActivityTakesLineItem'], { statements: [/const LINE_ITEM_TYPES = /] });
+  const f = ctx.afmActivityTakesLineItem;
+  ['Labor (Shared)', 'Expense', 'Irrigation', 'Seed', 'Fertilizer', 'Spray'].forEach(t => assert.equal(f(t, { type: t, amount: 100, unit: 'money' }), true, t));
+  ['Sale', 'Harvest', 'Weather Action', 'Labor (Owner)', 'Labor (Partner)'].forEach(t => assert.equal(f(t, { type: t, amount: 100, unit: 'money' }), false, t));
+  assert.equal(f('Seed', { type: 'Seed', inputPurchaseId: 'p1' }), false, 'purchase record owns the details');
+  assert.equal(f('Fertilizer', { type: 'Fertilizer', inventoryUse: { itemId: 'i1' } }), false, 'stock use is costed from inventory');
+  assert.equal(f('Expense', { type: 'Expense', finance: 'interest' }), true, 'expense editor unchanged');
+});
+
+test('renaming a unit updates live stock, catalogue, purchases, stock use and Khata text, but never the market quote keys', () => {
+  const s = fresh();
+  s.inventory.push({ id: 'i1', name: 'Urea', unit: 'bag', qty: 3, moves: [{ id: 'm1', type: 'purchase', qty: 150, enteredUnit: 'bag' }] });
+  s.inputCatalog.push({ id: 'c1', baseUnit: 'bag', quoteUnit: '', units: [{ id: 'base', label: 'bag', factor: 1 }], allowedUnits: [] },
+    { id: 'c2', baseUnit: 'kg', quoteUnit: 'kg', units: [{ id: 'kg', label: 'kg', factor: 1 }] });
+  s.inputPurchases.push({ id: 'p1', unitLabel: 'bag', baseUnit: 'kg', marketUnit: 'bag' });
+  s.activities.push({ id: 'a1', inventoryUse: { unit: 'bag', enteredUnit: 'bag' } }, { id: 'a2', inputPurchaseId: 'p1', itemUnit: 'bag', inputPurchaseDetails: { unit: 'bag' } }, { id: 'a3', itemUnit: 'bag' });
+  s.khataEntries = [{ id: 'k1', mode: 'goods', unit: 'bag' }, { id: 'k2', mode: 'money', unit: 'bag' }];
+  assert.equal(UNITS.updateUnit('bag', { name: 'sack' }, s).ok, true);
+  assert.equal(s.inventory[0].unit, 'sack'); assert.equal(s.inventory[0].moves[0].enteredUnit, 'sack');
+  assert.equal(s.inputCatalog[0].baseUnit, 'sack'); assert.equal(s.inputCatalog[0].units[0].label, 'sack');
+  assert.equal(s.inputCatalog[0].quoteUnit, 'bag', 'quote key keeps its old text so market quotes still match');
+  assert.equal(s.inputCatalog[1].baseUnit, 'kg', 'other units untouched');
+  assert.equal(s.inputPurchases[0].unitLabel, 'sack'); assert.equal(s.inputPurchases[0].baseUnit, 'kg'); assert.equal(s.inputPurchases[0].marketUnit, 'bag');
+  assert.equal(s.activities[0].inventoryUse.unit, 'sack'); assert.equal(s.activities[0].inventoryUse.enteredUnit, 'sack');
+  assert.equal(s.activities[1].itemUnit, 'sack'); assert.equal(s.activities[1].inputPurchaseDetails.unit, 'sack');
+  assert.equal(s.activities[2].itemUnit, 'bag', 'a free-text expense unit is not a farm unit');
+  assert.equal(s.khataEntries[0].unit, 'sack'); assert.equal(s.khataEntries[1].unit, 'bag');
+  assert.equal(UNITS.usageOf('bag', { ...s, activities: [{ inventoryUse: { unitId: 'bag' } }] }).includes('stock use'), true, 'still referenced by id');
 });

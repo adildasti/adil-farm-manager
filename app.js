@@ -40,6 +40,7 @@ function defaultState() {
     inputPurchases: [],
     customUnits: [],
     unitOverrides: {},
+    unitRenames: {},
     priceRounds: [],
     priceRoundMeta: {enabled:false,startedAt:'',frequencyDays:7},
     priceItemFreshness: {},
@@ -1503,6 +1504,9 @@ function _ledgerRows() {
       'Paid By': a.paidBy || '',
       Attachments: attachmentList(a).length,
       Note: a.note || '',
+      Item: a.itemName || a.item || '',
+      Quantity: a.qty ?? '',
+      'Qty Unit': a.qty ? (a.itemUnit || '') : '',
     };
   });
 }
@@ -1536,7 +1540,7 @@ function exportLedgerExcel() {
   // Column widths
   ws['!cols'] = [
     {wch:12},{wch:16},{wch:28},{wch:14},{wch:12},{wch:8},
-    {wch:16},{wch:18},{wch:12},{wch:30}
+    {wch:16},{wch:18},{wch:12},{wch:12},{wch:30},{wch:22},{wch:10},{wch:10}
   ];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Ledger');
@@ -1602,7 +1606,7 @@ function exportLedgerPDF() {
       r.Unit,
       r[`Owner Share (${currency})`] !== '' ? String(r[`Owner Share (${currency})`]) : '',
       r[`${partnerName} Share (${currency})`] !== '' ? String(r[`${partnerName} Share (${currency})`]) : '',
-      r['Paid By'], r.Note];
+      r['Paid By'], [[r.Item, r.Quantity !== '' ? `${r.Quantity} ${r['Qty Unit']}`.trim() : ''].filter(Boolean).join(' '), r.Note].filter(Boolean).join(' · ')];
     // Row bg
     if(idx%2===0) { doc.setFillColor(248,255,248); doc.rect(10, y-4.5, 277, 6.5, 'F'); }
     // Colour-code type
@@ -1615,7 +1619,7 @@ function exportLedgerPDF() {
         doc.setTextColor(40,40,40);
       }
       doc.setFontSize(7);
-      const cell = String(v||'').substring(0,i===2?28:i===9?22:18);
+      const cell = String(v||'').substring(0,i===2?28:i===9?52:18);
       doc.text(cell, x+1, y);
       x += colW[i];
     });
@@ -2002,6 +2006,7 @@ function showPageNow(p) {
   // Legacy field links now open the single field management surface in Master Data.
   if(p === 'fields') p = 'mgmt';
   _afmCurrentRoute=String(p||'dash');
+  const wasAlreadyOpen = !!document.getElementById('page-'+p)?.classList.contains('active');   // closing a popup re-enters the same page
   document.querySelectorAll('.page').forEach(e => e.classList.remove('active'));
   document.querySelectorAll('.nb').forEach(e => e.classList.remove('active'));
   const pg = document.getElementById('page-'+p);
@@ -2030,7 +2035,7 @@ function showPageNow(p) {
   if(p==='cycles') renderCycles();
   if(p==='tasks') renderTasksPage();
   if(p==='analytics') { renderAnalytics(); renderAnalyticsEnhanced(); }
-  if(p==='mgmt') renderMgmt('fields');
+  if(p==='mgmt') renderMgmt(wasAlreadyOpen ? mgmtSection : 'fields');   // keep the Units / Partners / Crops tab you were on
   if(p==='crops') renderCropSuggestions('kharif');
   if(p==='plans') {
     // Default open to Crop Season Plan tab; switchPlansTab defined in plans-v2.js
@@ -4793,7 +4798,7 @@ function renderLedger(filter) {
   const query = (document.getElementById('ledger-search')?.value || '').trim().toLowerCase();
   if(query) {
     filtered = filtered.filter(a => [
-      a.type, a.crop, a.note, a.date, a.unit, String(a.amount || ''),
+      a.type, a.crop, a.note, a.date, a.unit, String(a.amount || ''), a.itemName, a.item, a.supplier,
       ...(a.fields || []),
       ...attachmentList(a).map(x => x.name || '')
     ].join(' ').toLowerCase().includes(query));
@@ -4829,11 +4834,15 @@ function renderLedger(filter) {
       const inputDetailsBadge = typeof INPUT_PURCHASES!=='undefined' && ['Seed','Fertilizer','Spray'].includes(a.type)
         ? `<button onclick="event.stopPropagation();INPUT_PURCHASES.openActivityDetails(${jsq(a.id)})" style="font-size:12px;padding:3px 7px;border-radius:10px;border:0;background:${a.inputPurchaseDetails?.status==='incomplete'?'var(--al)':'var(--bll)'};color:${a.inputPurchaseDetails?.status==='incomplete'?'#856404':'var(--bl)'};cursor:pointer">${a.inputPurchaseDetails?.status==='complete'?'purchase details':a.inputPurchaseDetails?'complete details':'＋ Add details'}</button>`
         : '';
+      const needsLineDetails = !inputDetailsBadge && !isYield && a.amount>0 && !(a.itemName||a.item||a.qty) && !REGISTER_MANAGED_SOURCES.includes(a.source) && !a.finance && afmActivityTakesLineItem(a.type,a);
+      const lineDetailsBtn = needsLineDetails
+        ? `<button onclick="event.stopPropagation();editAct(${jsq(a.id)},true)" style="font-size:12px;padding:3px 7px;border-radius:10px;border:0;background:var(--bll);color:var(--bl);cursor:pointer">＋ Add item &amp; qty</button>`
+        : '';
       const distBtn = (a.type==='Harvest' && isYield)
         ? `<div style="margin-top:6px"><button onclick="event.stopPropagation();openHarvestDistModal()" style="background:var(--gp);color:var(--gm);border:none;border-radius:7px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer">⚖️ Log Distribution</button></div>`
         : '';
       const attStrip = activityAttachmentStrip(a);
-      html += `<div class="card-sm" data-id="${a.id}"><div class="act-header"><span class="act-badge ${badge}">${esc(a.type)}</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop?`<span style="font-size:12px;color:var(--g4)">${esc(a.crop)}</span>`:''}${cycleBadge}${wxBadge}${inputDetailsBadge}</div><div class="act-amounts"><span class="act-total${isYield?' yield':''}">${amt}</span>${paidBadge}<div class="act-shares">${shares}</div></div>${a.note?`<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(a.note)}</div>`:''}${attStrip}${distBtn}</div>`;
+      html += `<div class="card-sm" data-id="${a.id}"><div class="act-header"><span class="act-badge ${badge}">${esc(a.type)}</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop?`<span style="font-size:12px;color:var(--g4)">${esc(a.crop)}</span>`:''}${cycleBadge}${wxBadge}${inputDetailsBadge}${lineDetailsBtn}</div><div class="act-amounts"><span class="act-total${isYield?' yield':''}">${amt}</span>${paidBadge}<div class="act-shares">${shares}</div></div>${a.note?`<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(a.note)}</div>`:''}${attStrip}${distBtn}</div>`;
     });
   });
   feed.innerHTML = html;
@@ -4858,9 +4867,10 @@ function filterLedger(el, type) {
   renderLedger(type);
 }
 
-function editAct(id) {
+function editAct(id, focusItem) {
   const a = S.activities.find(x => x.id===id);
   if(!a) return;
+  window._editActId = id;
   const cropOpts = S.crops.map(c=>`<option value="${esc(c.id)}" ${String(a.cropId||'')===String(c.id)||(!a.cropId&&a.crop===c.name)?'selected':''}>${esc(c.name)}</option>`).join('');
   const actTypes = LEDGER_ACT_TYPES;
   const typeOpts = actTypes.map(t=>`<option ${a.type===t?'selected':''}>${t}</option>`).join('');
@@ -4873,7 +4883,10 @@ function editAct(id) {
   const expenseCategories=['Fuel / diesel','Electricity','Repairs / maintenance','Transport / freight','Rent / custom hire','Farm supplies','Other'];
   const expenseCategoryOpts=expenseCategories.map(value=>`<option ${String(a.expenseCategory||'Other')===value?'selected':''}>${value}</option>`).join('');
   const expenseUnits=[['L','Litre'],['kWh','kWh'],['hour','Hour'],['day','Day'],['acre','Acre'],['trip','Trip'],['load','Load'],['km','Kilometre'],['kg','kg'],['bag','Bag'],['item','Item']];
-  const expenseUnitOpts=expenseUnits.map(([value,label])=>`<option value="${value}" ${String(a.itemUnit||a.unitLabel||'')===value?'selected':''}>${label}</option>`).join('');
+  const savedLineUnit=String(a.itemUnit||a.unitLabel||'');
+  if(savedLineUnit&&!expenseUnits.some(([value])=>value===savedLineUnit)) expenseUnits.push([savedLineUnit,savedLineUnit]);
+  const expenseUnitOpts=expenseUnits.map(([value,label])=>`<option value="${esc(value)}" ${savedLineUnit===value?'selected':''}>${esc(label)}</option>`).join('');
+  const showLineFields=afmActivityTakesLineItem(a.type,a);
   const fieldChecks = S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" class="ea-fchk" value="${esc(f.id)}" ${(a.fieldIds||[]).some(id=>String(id)===String(f.id))||(!(a.fieldIds||[]).length&&(a.fields||[]).includes(f.name))?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:14px">${esc(f.name)} <span style="color:var(--g4);font-size:12px">${esc(f.location)} · ${f.acres}ac</span></span></label>`).join('');
   const isH = a.unit==='Maund';
   editActivityAttachmentDraft = attachmentList(a).map(att => ({...att}));
@@ -4886,8 +4899,8 @@ function editAct(id) {
       <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="ea-cycle">${cycleOpts}</select><div style="font-size:12px;color:var(--g4);margin-top:3px">Leave Auto to link by crop, fields and date.</div></div>
     </div>
     <div class="fg ${isExpense?'':'hidden'}" id="ea-expense-scope-wrap"><label class="fl" for="ea-expense-scope">Cost allocation</label><select class="fsel" id="ea-expense-scope" onchange="toggleEditExpenseScope(this.value)"><option value="field" ${!isFarmWide?'selected':''}>For selected field(s)</option><option value="farm" ${isFarmWide?'selected':''}>Farm-wide overhead · keep out of field costs</option></select></div>
-    <div class="expense-line-fields ${isExpense?'':'hidden'}" id="ea-expense-fields">
-      <div class="frow"><div class="fg"><label class="fl" for="ea-expense-category">Expense type</label><select class="fsel" id="ea-expense-category">${expenseCategoryOpts}</select></div><div class="fg"><label class="fl" for="ea-expense-item">Item or service</label><input class="fi" id="ea-expense-item" value="${esc(a.itemName||a.item||'')}" placeholder="e.g. Tractor diesel"></div></div>
+    <div class="expense-line-fields ${showLineFields?'':'hidden'}" id="ea-expense-fields">
+      <div class="frow"><div class="fg ${isExpense?'':'hidden'}" id="ea-expense-category-wrap"><label class="fl" for="ea-expense-category">Expense type</label><select class="fsel" id="ea-expense-category">${expenseCategoryOpts}</select></div><div class="fg"><label class="fl" for="ea-expense-item">Item or service</label><input class="fi" id="ea-expense-item" value="${esc(a.itemName||a.item||'')}" placeholder="e.g. Tractor diesel"></div></div>
       <div class="frow"><div class="fg"><label class="fl" for="ea-expense-qty">Quantity</label><input class="fi" type="number" min="0" step="any" id="ea-expense-qty" value="${esc(a.qty??a.quantity??'')}" oninput="syncEditExpenseLineTotal()"></div><div class="fg"><label class="fl" for="ea-expense-unit">Unit</label><select class="fsel" id="ea-expense-unit" onchange="syncEditExpenseLineTotal()"><option value="">—</option>${expenseUnitOpts}</select></div></div>
       <div class="frow"><div class="fg"><label class="fl" for="ea-expense-rate">Rate per unit</label><input class="fi" type="number" min="0" step="any" id="ea-expense-rate" value="${esc(a.enteredUnitRate??a.baseUnitRate??'')}" oninput="syncEditExpenseLineTotal()"></div><div class="fg"><label class="fl" for="ea-expense-supplier">Supplier / payee</label><input class="fi" id="ea-expense-supplier" value="${esc(a.supplier||a.supplierName||'')}"></div></div>
       <div class="sub">Change the bill total directly, or enter quantity and rate to calculate it.</div>
@@ -4929,6 +4942,7 @@ function editAct(id) {
     <button onclick="deleteAct(${jsq(id)})" style="width:100%;padding:11px;background:var(--rl);color:var(--rd);border:1.5px solid #f8bbd0;border-radius:var(--rs);font-size:14px;font-weight:600;cursor:pointer;margin-top:6px;font-family:var(--fn)">🗑 Delete Activity</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
   renderEditActivityAttachmentDraft();
+  if(focusItem) { const el=document.getElementById('ea-expense-item'); if(el&&!el.closest('.hidden')) { try{ el.scrollIntoView({block:'center'}); el.focus(); }catch(_){} } }
 }
 
 function toggleEditExpenseScope(value) {
@@ -4938,16 +4952,35 @@ function toggleEditExpenseScope(value) {
   if(farmWide) document.querySelectorAll('#ea-field-context .ea-fchk').forEach(input=>{input.checked=false;});
 }
 
+// Item / quantity / unit / rate can be recorded on any money entry except harvest and weather notes.
+// Seed, fertilizer and spray entries that already have linked purchase details keep using the purchase record.
+// Only real cost entries qualify: sales have their own sold-quantity fields, harvest is a yield, owner/partner labor is a share
+// deduction, and an entry paid from stock or already tied to a purchase record takes its details from that record (otherwise the
+// Purchases report would count the same buy twice).
+const LINE_ITEM_TYPES = ['Seed','Fertilizer','Spray','Irrigation','Labor (Shared)','Expense'];
+function afmActivityTakesLineItem(type, activity) {
+  if(!LINE_ITEM_TYPES.includes(type)) return false;
+  if(!activity) return true;
+  if(type==='Expense') return activity.unit!=='Maund';   // the expense editor has always been available; keep it that way
+  if(activity.unit==='Maund') return false;
+  if(activity.inputPurchaseId||activity.inputPurchaseDetails||activity.inventoryUse) return false;
+  if(activity.finance||activity.realizedSaleRate) return false;
+  return true;
+}
+
 function toggleEditExpenseEditor() {
-  const isExpense=document.getElementById('ea-type')?.value==='Expense';
+  const type=document.getElementById('ea-type')?.value;
+  const isExpense=type==='Expense';
+  const prev=S.activities.find(x=>x.id===window._editActId)||null;
   document.getElementById('ea-expense-scope-wrap')?.classList.toggle('hidden',!isExpense);
-  document.getElementById('ea-expense-fields')?.classList.toggle('hidden',!isExpense);
+  document.getElementById('ea-expense-category-wrap')?.classList.toggle('hidden',!isExpense);
+  document.getElementById('ea-expense-fields')?.classList.toggle('hidden',!afmActivityTakesLineItem(type,prev));
   toggleEditExpenseScope(document.getElementById('ea-expense-scope')?.value||'field');
 }
 
 function markEditExpenseTotalManual() {
   const rate=document.getElementById('ea-expense-rate');
-  if(rate&&document.getElementById('ea-type')?.value==='Expense') rate.value='';
+  if(rate&&!document.getElementById('ea-expense-fields')?.classList.contains('hidden')) rate.value='';
 }
 
 function syncEditExpenseLineTotal() {
@@ -4996,6 +5029,15 @@ function saveEditAct(id) {
   const expenseRate=expenseRateRaw===''?null:Number(expenseRateRaw);
   const expenseUnit=document.getElementById('ea-expense-unit')?.value||'';
   const expenseItem=(document.getElementById('ea-expense-item')?.value||'').trim();
+  const hasLine=!document.getElementById('ea-expense-fields')?.classList.contains('hidden')&&afmActivityTakesLineItem(type,prev);
+  if(hasLine&&!isExpense) {
+    if(expenseQtyRaw!==''&&(!(expenseQty>0)||!Number.isFinite(expenseQty))) { toast('⚠️ Quantity must be greater than zero.'); return; }
+    if(expenseRate!==null&&(!(expenseRate>=0)||!Number.isFinite(expenseRate))) { toast('⚠️ Enter a valid rate per unit.'); return; }
+    if(expenseRate!==null&&!(expenseQty>0)) { toast('⚠️ Enter a quantity with the rate.'); return; }
+    if(expenseQty>0&&!expenseUnit) { toast('⚠️ Choose a unit for this quantity.'); return; }
+    if(expenseQty>0&&!expenseItem) { toast('⚠️ Name the item for this quantity.'); return; }
+    if(expenseQty>0&&expenseRate!==null) { _eaAmt=afmRoundMoney(expenseQty*expenseRate); document.getElementById('ea-amount').value=String(_eaAmt); }
+  }
   if(isExpense&&expenseQtyRaw!==''&&(!(expenseQty>0)||!Number.isFinite(expenseQty))) { toast('⚠️ Quantity must be greater than zero.'); return; }
   if(isExpense&&expenseRate!==null&&(!(expenseRate>=0)||!Number.isFinite(expenseRate))) { toast('⚠️ Enter a valid rate per unit.'); return; }
   if(isExpense&&expenseRate!==null&&!(expenseQty>0)) { toast('⚠️ Enter a quantity with the rate.'); return; }
@@ -5064,9 +5106,21 @@ function saveEditAct(id) {
       enteredUnitRate:expenseRate,
       supplier:(document.getElementById('ea-expense-supplier')?.value||'').trim(),
       currency:afmCurrencyLabel(),
+    }:hasLine&&(expenseItem||expenseQty>0)?{
+      itemName:expenseItem,
+      item:expenseItem,
+      qty:expenseQty>0?expenseQty:null,
+      itemUnit:expenseQty>0?expenseUnit:'',
+      baseQuantity:expenseQty>0?expenseQty:null,
+      baseUnit:expenseQty>0?expenseUnit:'',
+      baseUnitRate:expenseQty>0&&_eaAmt>0?afmRoundMoney(_eaAmt/expenseQty):null,
+      enteredUnitRate:expenseRate,
+      supplier:(document.getElementById('ea-expense-supplier')?.value||'').trim(),
     }:{}),
   };
-  if(!isExpense) ['expenseCategory','itemName','item','qty','itemUnit','baseQuantity','baseUnit','baseUnitRate','enteredUnitRate','supplier','currency'].forEach(key=>delete updated[key]);
+  const keepsPurchaseDetails=!!(prev.inputPurchaseId||prev.inputPurchaseDetails||prev.inventoryUse);
+  if(!isExpense&&!keepsPurchaseDetails&&!(hasLine&&(expenseItem||expenseQty>0))) ['expenseCategory','itemName','item','qty','itemUnit','baseQuantity','baseUnit','baseUnitRate','enteredUnitRate','supplier','currency'].forEach(key=>delete updated[key]);
+  else if(!isExpense) delete updated.expenseCategory;
   if(payerContributions) {
     updated.payerContributions=payerContributions;
     updated.payerContributionsSnapshotV1=true;
