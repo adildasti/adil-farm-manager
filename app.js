@@ -4834,7 +4834,7 @@ function renderLedger(filter) {
       const inputDetailsBadge = typeof INPUT_PURCHASES!=='undefined' && ['Seed','Fertilizer','Spray'].includes(a.type)
         ? `<button onclick="event.stopPropagation();INPUT_PURCHASES.openActivityDetails(${jsq(a.id)})" style="font-size:12px;padding:3px 7px;border-radius:10px;border:0;background:${a.inputPurchaseDetails?.status==='incomplete'?'var(--al)':'var(--bll)'};color:${a.inputPurchaseDetails?.status==='incomplete'?'#856404':'var(--bl)'};cursor:pointer">${a.inputPurchaseDetails?.status==='complete'?'purchase details':a.inputPurchaseDetails?'complete details':'＋ Add details'}</button>`
         : '';
-      const needsLineDetails = !inputDetailsBadge && !isYield && a.amount>0 && !(a.itemName||a.item||a.qty) && !REGISTER_MANAGED_SOURCES.includes(a.source) && !a.finance && afmActivityTakesLineItem(a.type,a);
+      const needsLineDetails = !isYield && a.amount>0 && !(a.itemName||a.item||a.qty) && !REGISTER_MANAGED_SOURCES.includes(a.source) && !a.finance && afmActivityTakesLineItem(a.type,a);
       const lineDetailsBtn = needsLineDetails
         ? `<button onclick="event.stopPropagation();editAct(${jsq(a.id)},true)" style="font-size:12px;padding:3px 7px;border-radius:10px;border:0;background:var(--bll);color:var(--bl);cursor:pointer">＋ Add item &amp; qty</button>`
         : '';
