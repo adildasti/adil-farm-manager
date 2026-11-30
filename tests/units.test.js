@@ -219,3 +219,75 @@ test('Units is a tab in Master Data and nowhere else in the UI', () => {
   assert.match(read('app.js'), /section==='units' && typeof UNITS!=='undefined'\) UNITS\.renderSettings\('mgmt-content'\)/);
   assert.ok(!/afm-units-settings/.test(read('settings.js')) && !/UNITS/.test(read('settings.js')), 'no second copy in Settings');
 });
+
+// ---- links: restock, edits, backup, stock deduct/restore, display ---------------------------------------
+test('editing a saved purchase after the unit size changed keeps the size it was saved with', () => {
+  const { api, units, S } = purchaseEnv();
+  const saved = api.applyPurchase(S, dapBuy());                     // 2 maund = 80 kg
+  assert.equal(S.inventory[0].qty, 80);
+  units.updateUnit('maund', { factor: 37.324 }, S);                 // the farm later changes the maund
+  const edited = api.updatePurchase(S, saved.record.id, dapBuy({ rate: 10500, total: 21000 }), { confirmWarnings: true });
+  assert.equal(edited.ok, true);
+  assert.equal(edited.record.baseQuantity, 80, 'same unit, so the original 40 kg maund still applies');
+  assert.equal(S.inventory[0].qty, 80, 'stock is not shifted by the resize');
+  const fresh2 = api.applyPurchase(S, dapBuy({ date: '2026-12-01' }));   // a NEW purchase uses the new size
+  assert.equal(fresh2.record.baseQuantity, 74.648);
+});
+
+test('changing the unit while editing a purchase uses that unit\'s current size', () => {
+  const { api, units, S } = purchaseEnv();
+  const saved = api.applyPurchase(S, dapBuy());
+  units.updateUnit('maund', { factor: 37.324 }, S);
+  const edited = api.updatePurchase(S, saved.record.id, dapBuy({ unitId: 'bag50', quantity: 2, rate: 12500, total: 25000 }), { confirmWarnings: true });
+  assert.equal(edited.ok, true);
+  assert.equal(edited.record.baseQuantity, 100);
+  assert.equal(S.inventory[0].qty, 100);
+});
+
+test('restock goes through the same unit list, and the inventory item\'s allowed units carry over', () => {
+  const { api, S } = purchaseEnv();
+  S.inventory.push({ id: 'inv1', name: 'Diesel', category: 'Other', unit: 'litre', qty: 10, status: 'active', moves: [], allowedUnits: ['tin'] });
+  const linked = api.ensureInventoryCatalogLink(S.inventory[0]);
+  assert.ok(linked);
+  const labels = [...linked.units.map(u => u.label)];
+  assert.deepEqual([...api.item(linked.id, S).allowedUnits], ['tin']);
+  const draft = { itemId: linked.id, quantity: 2, unitId: 'fu:tin', rate: 4000, total: 8000, date: '2026-11-30', supplierId: 'sup', paidHow: 'cash', destination: 'store', category: 'Other input' };
+  assert.equal(api.normalizeDraft(S, draft).calc.baseQuantity, 10, '2 tins = 10 litre');
+  assert.equal(api.normalizeDraft(S, { ...draft, unitId: 'fu:bottle' }).ok, false, 'bottle is not allowed for this item');
+  S.inventory[0].allowedUnits = undefined;                          // back to "all units"
+  api.ensureInventoryCatalogLink(S.inventory[0]);
+  assert.equal(api.normalizeDraft(S, { ...draft, unitId: 'fu:bottle', quantity: 4, rate: 1, total: 4 }).calc.baseQuantity, 2);
+  assert.ok(labels.length >= 1);
+});
+
+test('units survive save, backup and restore: default state has them and old backups without them still load', () => {
+  const ctx = load('app.js', ['defaultState', 'normalizeStateShape'], { statements: [/const AFM_ARRAY_KEYS = /], globals: { afmDefaultSeason: () => ({}) } });
+  const def = ctx.defaultState();
+  assert.deepEqual([...def.customUnits], []); assert.deepEqual({ ...def.unitOverrides }, {});
+  const s = ctx.normalizeStateShape({ fields: [], customUnits: [{ id: 'cu-1', name: 'trolley', type: 'weight', factor: 800 }], unitOverrides: { bag: 40 } });
+  const roundTrip = ctx.normalizeStateShape(JSON.parse(JSON.stringify(s)));          // what a backup file or cloud copy does
+  assert.equal(roundTrip.customUnits[0].name, 'trolley');
+  assert.equal(roundTrip.unitOverrides.bag, 40);
+  const old = ctx.normalizeStateShape({ fields: [], inventory: [{ id: 'a', name: 'X', unit: 'kg', qty: 3 }] });   // backup from before units existed
+  assert.equal(UNITS.toBase(1, 'bag', old), 50);
+  assert.equal(old.inventory[0].qty, 3);
+});
+
+test('stock used in bags is deducted in kg, and deleting the activity puts the same kg back', () => {
+  const S = fresh(); S.inventory.push({ id: 'i1', name: 'Urea', unit: 'kg', qty: 300, costPerUnit: 200, status: 'active', moves: [] });
+  let seq = 0;
+  const ctx = load('app.js', ['consumeInventory', 'restoreInventory', 'afmItemUnits', 'afmStockEntry', 'afmStockUseLabel'],
+    { globals: { S, UNITS, uid: () => 'm' + (++seq), todayStr: () => '2026-11-30', afmRoundMoney: n => n, document: { getElementById: id => ({ 'stock-qty': { value: '2' }, 'stock-unit': { value: 'fu:bag' } })[id] || null } } });
+  const item = S.inventory[0], e = ctx.afmStockEntry(item);
+  assert.equal(e.base, 100);
+  const act = { id: 'a1', date: '2026-11-30', type: 'Fertilizer', crop: 'Wheat', fields: [],
+    inventoryUse: { itemId: 'i1', name: 'Urea', qty: e.base, unit: 'kg', unitCost: 200, enteredQty: e.entered, enteredUnit: e.unit.label, unitId: 'bag', unitFactor: e.unit.factor } };
+  ctx.consumeInventory(item, e.base, act);
+  assert.equal(item.qty, 200);
+  assert.equal(item.moves.at(-1).qty, -100);
+  assert.equal(ctx.afmStockUseLabel(act.inventoryUse), '2 bag (100 kg)');
+  assert.equal(ctx.afmStockUseLabel({ qty: 5, unit: 'kg' }), '5 kg', 'older stock use shows as before');
+  assert.equal(UNITS.usageOf('bag', { ...S, activities: [act] }).includes('stock use'), true);
+  ctx.restoreInventory(act);
+  assert.equal(item.qty, 300);
+});
