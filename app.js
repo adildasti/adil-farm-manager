@@ -2753,6 +2753,11 @@ async function runAfmMigrations() {
     refreshCycleHarvestState();
     m.harvestSpanV1 = true; changed = true;
   }
+  if(!m.unitsModuleV1) {
+    // Farm-wide units list: registers each item's old single purchase pack as a unit. No stock or cost is touched.
+    if(typeof UNITS !== 'undefined') { UNITS.ensureState(S); UNITS.migrate(S); }
+    m.unitsModuleV1 = true; changed = true;
+  }
   if(changed || khataChanged) { save(); if(typeof _afmFlushPendingSave === 'function') await _afmFlushPendingSave(); }
 }
 
@@ -5634,11 +5639,13 @@ function saveActivity() {
     if(inferred) newAct.cycleId = inferred.id;
   }
   if(stockId) {
-    stockQty = parseFloat(document.getElementById('stock-qty')?.value) || 0;
+    const stockEntry = stockItem ? afmStockEntry(stockItem) : null;
+    stockQty = stockEntry ? stockEntry.base : (parseFloat(document.getElementById('stock-qty')?.value) || 0);
     if(stockItem && !(stockQty > 0)) { toast('⚠️ Enter how much stock was used'); return; }
     if(stockItem && stockItem.qty !== null && stockItem.qty !== undefined && stockQty > stockItem.qty &&
        !confirm(`Only ${stockItem.qty} ${stockItem.unit || ''} of ${stockItem.name} is in stock, but you entered ${stockQty}.\n\nUse it anyway? Stock will show a negative balance.`)) return;
-    if(stockItem) newAct.inventoryUse = {itemId: stockItem.id, name: stockItem.name, qty: stockQty, unit: stockItem.unit || '', unitCost: parseFloat(document.getElementById('stock-unit-cost')?.value) || stockItem.costPerUnit || 0};
+    if(stockItem) newAct.inventoryUse = {itemId: stockItem.id, name: stockItem.name, qty: stockQty, unit: stockItem.unit || '', unitCost: parseFloat(document.getElementById('stock-unit-cost')?.value) || stockItem.costPerUnit || 0,
+      enteredQty: stockEntry.entered, enteredUnit: stockEntry.unit.label, unitId: String(stockEntry.unit.farmUnitId || stockEntry.unit.id), unitFactor: stockEntry.unit.factor};
   }
   if(stockFundingManaged) {
     newAct.paidBy=''; delete newAct.payerContributions; delete newAct.payerContributionsSnapshotV1;
@@ -8497,9 +8504,10 @@ function openInventoryModal(id) {
     ${!id?`<div class="fg" id="iv-opening-stock-wrap" style="display:${['Seed','Fertilizer','Pesticide','Other'].includes(item?.category||'Pesticide')?'':'none'}"><label style="display:flex;align-items:center;gap:7px;font-size:12px"><input type="checkbox" id="iv-opening-stock"> This is stock already on hand, not a new purchase</label><div style="font-size:12px;color:var(--g4);margin-top:3px">The value is only a starting inventory valuation; it does not create a cash expense, Khata entry or market quote.</div></div>`:''}
       <div class="frow">
         <div class="fg"><label class="fl">Quantity on hand</label><input class="fi" type="number" id="iv-qty" value="${item?.qty??''}" placeholder="e.g. 5"></div>
-        <div class="fg"><label class="fl">Stock/base unit</label><input class="fi" id="iv-unit" value="${item?.unit||''}" placeholder="kg / litre / bag / piece"><div class="sub">Existing stock stays in this unit.</div></div>
+        <div class="fg"><label class="fl">Stock/base unit</label><input class="fi" id="iv-unit" value="${item?.unit||''}" placeholder="kg / litre / bag / piece" onchange="afmRefreshIvUnitPicker()"><div class="sub">Existing stock stays in this unit.</div></div>
     </div>
       <div class="frow"><div class="fg"><label class="fl">Purchase pack label (optional)</label><input class="fi" id="iv-pack-label" value="${esc(item?.purchaseUnitLabel||item?.packLabel||'')}" placeholder="e.g. 50 kg bag"></div><div class="fg"><label class="fl">Base units per pack</label><input class="fi" type="number" min="0" step="any" id="iv-pack-factor" value="${item?.purchaseUnitFactor??item?.packFactor??''}" placeholder="e.g. 50"><div class="sub">Example: 1 bag = 50 kg. Leave both blank if purchases use the stock unit.</div></div></div>
+      <div class="fg"><label class="fl">More units for this item</label><div id="iv-units-host">${typeof UNITS!=='undefined'?UNITS.allowedPickerHtml(item?.unit||'',item?.allowedUnits):''}</div><div class="sub">Add or change units in Settings &rarr; Units &amp; conversions. Purchases, restocks and stock use convert to the stock unit automatically.</div></div>
     <div class="frow">
       <div class="fg"><label class="fl">Min Stock Alert</label><input class="fi" type="number" id="iv-minqty" value="${item?.minQty||''}" placeholder="e.g. 1"></div>
       <div class="fg"><label class="fl">Cost per Unit (Rs)</label><input class="fi" type="number" id="iv-cost" value="${item?.costPerUnit||''}" placeholder="e.g. 1200"></div>
@@ -8561,6 +8569,7 @@ function saveInventoryItem() {
     unit: document.getElementById('iv-unit').value.trim(),
     purchaseUnitLabel,
     purchaseUnitFactor:purchaseUnitFactor||null,
+    allowedUnits: typeof UNITS!=='undefined' ? UNITS.readAllowed('iv-units-host') : existingItem?.allowedUnits,
     minQty: _numOrNull(document.getElementById('iv-minqty').value) || null,
     costPerUnit: parseFloat(document.getElementById('iv-cost').value)||null,
     purchaseDate: document.getElementById('iv-pdate').value,
@@ -8793,6 +8802,27 @@ function saveEditInventoryMove() {
 }
 
 // Take stock out when an activity uses it
+// Units offered when using this item: its stock unit (factor 1), its old purchase pack, then farm-wide units of the same type.
+function afmItemUnits(item) {
+  const base = String(item?.unit || '').trim() || 'unit';
+  const list = [{id:'base', label:base, factor:1}];
+  const packLabel = String(item?.purchaseUnitLabel || item?.packLabel || '').trim(), packFactor = Number(item?.purchaseUnitFactor ?? item?.packFactor);
+  if(packLabel && packFactor > 0) list.push({id:'pack', label:packLabel, factor:packFactor});
+  return typeof UNITS !== 'undefined' ? UNITS.mergeItemUnits(list, item?.unit || '', S, item?.allowedUnits) : list;
+}
+function afmRefreshIvUnitPicker() {
+  const host = document.getElementById('iv-units-host'); if(!host || typeof UNITS === 'undefined') return;
+  const existing = _editInvId ? (S.inventory||[]).find(x => x.id === _editInvId) : null;
+  const same = existing && String(existing.unit||'').trim() === document.getElementById('iv-unit').value.trim();
+  host.innerHTML = UNITS.allowedPickerHtml(document.getElementById('iv-unit').value.trim(), same ? existing.allowedUnits : undefined);
+}
+// What the person typed in "Use from stock": the entered quantity, the chosen unit, and the quantity in the item's stock unit.
+function afmStockEntry(item) {
+  const entered = parseFloat(document.getElementById('stock-qty')?.value) || 0;
+  const units = afmItemUnits(item), unit = units.find(u => u.id === (document.getElementById('stock-unit')?.value || 'base')) || units[0];
+  return {entered, unit, base: Math.round(entered * unit.factor * 1e6) / 1e6};
+}
+
 function consumeInventory(item, qty, act) {
   if(!item || !(qty > 0)) return;
   const beforeQty=Number(item.qty);
@@ -8876,7 +8906,10 @@ function onStockItemChange() {
   document.getElementById('stock-qty-row').style.display = item ? '' : 'none';
   if(!item) { document.getElementById('stock-hint').textContent = ''; return; }
   document.getElementById('stock-unit-cost').value = item.costPerUnit || '';
-  document.getElementById('stock-qty-label').textContent = `Quantity used (${item.unit || 'units'})`;
+  document.getElementById('stock-qty-label').textContent = 'Quantity used';
+  const unitSel = document.getElementById('stock-unit');
+  if(unitSel) { unitSel.innerHTML = afmItemUnits(item).map(u => `<option value="${esc(u.id)}">${esc(u.label)}</option>`).join(''); unitSel.value = 'base'; }
+  const costLabel = document.getElementById('stock-cost-label'); if(costLabel) costLabel.textContent = `Cost per ${item.unit || 'unit'} (Rs)`;
   const payerSection=document.getElementById('paid-by-section'), hasFundingMix=Array.isArray(item.fundingMix)&&item.fundingMix.length>0;
   if(payerSection) payerSection.classList.toggle('hidden',hasFundingMix);
   if(!hasFundingMix) {
@@ -8894,7 +8927,8 @@ function onStockQtyChange() {
   const item = (S.inventory||[]).find(i => i.id === document.getElementById('stock-item').value);
   const hint = document.getElementById('stock-hint');
   if(!item) return;
-  const qty = parseFloat(document.getElementById('stock-qty').value) || 0;
+  const entry = afmStockEntry(item), qty = entry.base;
+  const conv = entry.unit.id !== 'base' && entry.entered > 0 ? `${entry.entered} ${entry.unit.label} = ${qty} ${item.unit||''} · ` : '';
   const unitCost = parseFloat(document.getElementById('stock-unit-cost').value) || 0;
   if(qty > 0 && unitCost > 0) {
     const tc = document.getElementById('total-cost');
@@ -8904,7 +8938,7 @@ function onStockQtyChange() {
   if(item.qty === null || item.qty === undefined) { hint.style.color = 'var(--g4)'; hint.textContent = 'Quantity is not tracked for this item.'; return; }
   const left = Math.round((item.qty - qty) * 1000) / 1000;
   hint.style.color = left < 0 ? 'var(--rd)' : 'var(--g4)';
-  hint.textContent = left < 0 ? `Only ${item.qty} ${item.unit||''} in stock. This will go ${left}.` : `Stock after use: ${left} ${item.unit||''}${unitCost > 0 && qty > 0 ? ' - cost ' + fmtRs(Math.round(qty * unitCost)) : ''}`;
+  hint.textContent = conv + (left < 0 ? `Only ${item.qty} ${item.unit||''} in stock. This will go ${left}.` : `Stock after use: ${left} ${item.unit||''}${unitCost > 0 && qty > 0 ? ' - cost ' + fmtRs(Math.round(qty * unitCost)) : ''}`);
 }
 
 function adjustInventoryQty(id) {

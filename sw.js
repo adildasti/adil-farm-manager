@@ -13,7 +13,7 @@
 //     so a new file cannot be forgotten again. Bump CACHE whenever SHELL or any listed file changes.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const CACHE = 'villicus-shell-v31';
+const CACHE = 'villicus-shell-v32';
 
 // Inside the Capacitor Android app the page is served from https://localhost
 // (no port). The APK already contains every file, so a service worker there
@@ -38,6 +38,7 @@ const SHELL = [
   '/a11y.js',
   '/crop-tracker.js',
   '/settings.js',
+  '/units.js',
   '/cloud-sync.js',
   '/price-book.js',
   '/input-purchases.js',

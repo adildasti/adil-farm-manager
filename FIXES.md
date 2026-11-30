@@ -44,7 +44,7 @@ This file records the audit changes in the current app source. It does not certi
 - **Branding.** Install name is now "Villicus Agritech Solutions" (matches the logo tagline; change `name` in `manifest.json` to go back). Report fallbacks say "Villicus" instead of "Farm Manager". Old "Adil Farm Manager" code comments updated. Left unchanged on purpose: the farm name shown in the header (it is the user's own setting), the `Documents/AdilFarm` backup folder, the `adil_farm_manager_db` database name and the legacy `agrivanta`/`fasorix` storage keys (renaming would orphan existing users' data), and the package ID.
 - **Android storage.** Removed the deprecated `requestLegacyExternalStorage` flag. Normal exports already fall back to cache plus the share sheet. Automatic backups now fall back to app storage when Documents is refused (Android 10), and the Backup settings text says where the copy went. Needs a check on a real Android 9/10/11+ device.
 - **Docs.** `docs/privacy-policy.html` (fill the `[PLACEHOLDERS]`, then host over HTTPS) and `docs/PLAY_DATA_SAFETY.md` (answers plus the code evidence). Not legal advice.
-- Service-worker cache is now `villicus-shell-v31` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
+- Service-worker cache is now `villicus-shell-v32` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
 
 ## Audit fixes (November 2026)
 
@@ -55,3 +55,4 @@ This file records the audit changes in the current app source. It does not certi
 - **Inline handler escaping.** 253 handler arguments written as `'${esc(id)}'` or `'${id}'` now use `${jsq(id)}`. `esc()` is not enough inside a JavaScript string because the browser turns `&#39;` back into `'` before the script runs. `tests/inline-handlers.test.js` proves hostile values arrive unchanged and fails the build if a quoted handler argument is added without `jsq`. The content security policy still needs `'unsafe-inline'` for scripts until the inline handlers move to delegated listeners (a separate job).
 - **Service worker.** `livestock-intelligence.js` is in the offline cache list, and a test now compares the list with `index.html`.
 
+- Units & conversions: new `units.js` and Settings card. One farm-wide unit list (weight, volume, count; base units kg, litre, piece). Purchases, restock and "Use from stock" can pick any unit and convert to the item's stock unit on save. Stock, cost per unit and price history stay in base units; the entered unit is kept as a label. Old items and entries are untouched (`unitsModuleV1` migration only registers old single purchase packs as units). Harvest and forecast are not changed yet.

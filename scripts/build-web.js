@@ -31,6 +31,7 @@ const entries = [
   'lazy-libs.js',
   'a11y.js',
   'settings.js',
+  'units.js',
   'cloud-sync.js',
   'sw.js',
   'manifest.json',
