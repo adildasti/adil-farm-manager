@@ -502,8 +502,6 @@ const FARM_SETTINGS = (() => {
         <div id="afm-cloud-conflict" style="margin-top:8px"></div>
       </div>
 
-      <div id="afm-units-settings"></div>
-
       <!-- Setup Status -->
       <div class="settings-card" style="background:${isSetupDone() ? 'var(--gp)' : 'var(--al)'}">
         <div style="font-size:14px;font-weight:700;color:${isSetupDone() ? 'var(--gm)' : '#856404'}">
@@ -517,7 +515,6 @@ const FARM_SETTINGS = (() => {
       </div>
     `;
 
-    if (typeof UNITS !== 'undefined') UNITS.renderSettings();
     if (typeof AFM_CLOUD !== 'undefined') AFM_CLOUD.renderControls();
     if (typeof FARM_ADVISOR !== 'undefined') FARM_ADVISOR.renderKnowledgeSettings();
     if (typeof AI_CROP_ENGINE !== 'undefined') AI_CROP_ENGINE.renderProviderSettings();

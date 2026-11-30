@@ -212,3 +212,10 @@ test('using stock: old items keep their own pack, and a restricted item only off
   assert.deepEqual([...ctx.afmItemUnits({ id: 'n', unit: 'hour' }).map(u => u.label)], ['hour']);
   assert.deepEqual([...ctx.afmItemUnits({ id: 'z' }).map(u => u.label)], ['unit']);
 });
+
+test('Units is a tab in Master Data and nowhere else in the UI', () => {
+  const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  assert.match(read('index.html'), /id="mgmt-tab-units" onclick="renderMgmt\('units'\)"/);
+  assert.match(read('app.js'), /section==='units' && typeof UNITS!=='undefined'\) UNITS\.renderSettings\('mgmt-content'\)/);
+  assert.ok(!/afm-units-settings/.test(read('settings.js')) && !/UNITS/.test(read('settings.js')), 'no second copy in Settings');
+});
