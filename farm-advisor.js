@@ -228,7 +228,7 @@ const FARM_ADVISOR = (() => {
     r.rules.forEach(a => { html += `<div class="hf-owe" style="background:#fdecea;border-color:#ef9a9a;color:#7f0000"><b>${ESC(a.title)}:</b> ${ESC(a.text)} <span style="opacity:.6">(${ESC(a.src)})</span></div>`; });
     if(!activeCycles(_selectedCropIds).length) {
       const sn = sowNow(_selectedCropIds);
-      html += `<div class="hf-sect">No active crop cycle: relevant reference windows</div>` + (sn.open.length ? sn.open.map(o => `<div class="hf-card" style="border-left-color:#2e7d32;cursor:pointer" onclick="FARM_PLAN.openPlan('${o.name}')"><h4>${o.kb.emoji} ${ESC(o.name)} <span class="hr-badge hr-badge-paid">reference window</span></h4><div class="sub">${ESC(o.st.from)} to ${ESC(o.st.to)} · ${ESC(o.schedule?.status||'reference only')}<br>${ESC(o.schedule?.review_note||'Check this crop, location and current local source before acting.')}<br><b style="color:var(--gm)">Open the sourced guide and cycle planner</b></div></div>`).join('') : '<div class="hf-owe">No locally applicable sowing window is loaded for this crop mode and region.</div>') + '<div class="hf-owe">Add a crop cycle with its actual sowing or transplant date to see dated field tasks here.</div>';
+      html += `<div class="hf-sect">No active crop cycle: relevant reference windows</div>` + (sn.open.length ? sn.open.map(o => `<div class="hf-card" style="border-left-color:#2e7d32;cursor:pointer" onclick="FARM_PLAN.openPlan(${jsq(o.name)})"><h4>${o.kb.emoji} ${ESC(o.name)} <span class="hr-badge hr-badge-paid">reference window</span></h4><div class="sub">${ESC(o.st.from)} to ${ESC(o.st.to)} · ${ESC(o.schedule?.status||'reference only')}<br>${ESC(o.schedule?.review_note||'Check this crop, location and current local source before acting.')}<br><b style="color:var(--gm)">Open the sourced guide and cycle planner</b></div></div>`).join('') : '<div class="hf-owe">No locally applicable sowing window is loaded for this crop mode and region.</div>') + '<div class="hf-owe">Add a crop cycle with its actual sowing or transplant date to see dated field tasks here.</div>';
     }
     html += '<div class="hf-sect">What to do on your fields</div>';
     const act = r.items.filter(i => ['overdue', 'due', 'hold', 'soon', 'info'].includes(i.status));
@@ -244,7 +244,7 @@ const FARM_ADVISOR = (() => {
         return `<div class="hf-card"><h4>${cd.kb.emoji} ${ESC(cd.kb.name)} - ${ESC((cd.cycle.fields || []).join(', '))}</h4>
           <div class="sub">Day ${cd.das} after ${cd.kb.anchor === 'transplant' ? 'transplanting' : 'sowing'}${cd.stage ? ' - <b>' + ESC(cd.stage.label) + '</b>' : ''}${cd.harvest ? `<br>Expected harvest ${short(cd.harvest.from)} to ${short(cd.harvest.to)}${cd.harvest.planned ? ' (your plan ' + ESC(fmtDate(cd.harvest.planned)) + ')' : ''}` : ''}
           <br>${ESC(guide?.decision_focus||'Use the crop guide with this field’s actual soil and water records.')}
-          <br><button class="btn-s" onclick="FARM_ADVISOR.showTab('guide');FARM_ADVISOR.guide('crop:${ESC(cd.kb.id)}')">Open sourced crop guide</button></div></div>`;
+          <br><button class="btn-s" onclick="FARM_ADVISOR.showTab('guide');FARM_ADVISOR.guide(${jsq('crop:' + cd.kb.id)})">Open sourced crop guide</button></div></div>`;
       }).join('');
     }
     el.innerHTML = html + '</div>';
@@ -257,7 +257,7 @@ const FARM_ADVISOR = (() => {
     r.open.forEach(o => {
       const st=o.st, note=o.schedule?.review_note||'Confirm current district timing, water access, cultivar and field condition before acting.';
       html += `<div class="hf-card" style="border-left-color:#2e7d32"><div style="display:flex;justify-content:space-between"><h4>${o.kb.emoji} ${ESC(o.name)}</h4><span class="hr-badge" style="background:#fff3e0;color:#9a6700">Reference window</span></div>
-        <div class="sub">Window ${ESC(st.from)} to ${ESC(st.to)} · ${ESC(o.schedule?.status||'reference only')}<br>${ESC(note)}<br><span style="opacity:.6">Sources: ${ESC((o.schedule?.source_ids||o.kb.sourceIds||[]).join(', ')||'See Crop Guide')}</span><br><button class="btn-s" onclick="FARM_PLAN.openPlan('${ESC(o.name)}')">Open dated crop plan</button> <button class="btn-s" onclick="FARM_ADVISOR.guide('crop:${ESC(o.kb.knowledgeId)}')">Review sourced guide</button></div></div>`;
+        <div class="sub">Window ${ESC(st.from)} to ${ESC(st.to)} · ${ESC(o.schedule?.status||'reference only')}<br>${ESC(note)}<br><span style="opacity:.6">Sources: ${ESC((o.schedule?.source_ids||o.kb.sourceIds||[]).join(', ')||'See Crop Guide')}</span><br><button class="btn-s" onclick="FARM_PLAN.openPlan(${jsq(o.name)})">Open dated crop plan</button> <button class="btn-s" onclick="FARM_ADVISOR.guide(${jsq('crop:' + o.kb.knowledgeId)})">Review sourced guide</button></div></div>`;
     });
     if(r.soon.length) html += '<div class="hf-sect">Reference windows opening soon (45 days)</div>' + r.soon.sort((a, b) => a.nx.inDays - b.nx.inDays).map(o => `<div class="hf-owe" style="background:#e3f2fd;border-color:#90caf9;color:#0d47a1">${o.kb.emoji} <b>${ESC(o.name)}</b> in ${o.nx.inDays} days (${ESC(o.nx.window.from)} to ${ESC(o.nx.window.to)}). ${ESC(o.schedule?.review_note||'Verify with the current local source and field conditions.')}</div>`).join('');
     el.innerHTML = html + '</div>';
@@ -368,7 +368,7 @@ const FARM_ADVISOR = (() => {
       if(!key)return '';
       const status=quote?.status==='current'?'current Market Prices quote':quote?.status==='stale'?'stale Market Prices quote':quote?.status==='currency_mismatch'?'quote needs a new currency-matched entry':'no Market Prices quote entered';
       const value=quote?.price!=null?`${ESC(quote.currency||'')} ${Number(quote.price).toLocaleString('en-US')} / ${ESC(quote.unit||key.price_unit||'unit')} · ${ESC(status)}${quote.date?` · ${ESC(quote.date)}`:''}`:ESC(status);
-      return `<div class="sub"><b>Cost check · ${ESC(key.title||priceKeyId)}:</b> ${value} <button class="btn-s" onclick="MARKET_INTEL.openKnowledgePrice('${ESC(priceKeyId)}')">Review in Market Prices</button></div>`;
+      return `<div class="sub"><b>Cost check · ${ESC(key.title||priceKeyId)}:</b> ${value} <button class="btn-s" onclick="MARKET_INTEL.openKnowledgePrice(${jsq(priceKeyId)})">Review in Market Prices</button></div>`;
     }).join('');
   }
   function renderFieldMoments(cycles,today) {
@@ -398,7 +398,7 @@ const FARM_ADVISOR = (() => {
           ${fieldMomentQualityHtml(moment)}
           ${story?`<details style="margin-top:7px"><summary><b>Farmer story: ${ESC(story.title)}</b></summary><div class="sub">${ESC(story.story)}<br><b>Take-away:</b> ${ESC(story.lesson)}${story.discussion_question?`<br><b>Ask yourself:</b> ${ESC(story.discussion_question)}`:''}<br><b>Evidence note:</b> ${ESC(storyStatusText(story))}</div></details>`:''}
           ${sourceLinks?`<div style="margin-top:5px">Evidence: ${sourceLinks}</div>`:''}
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:9px"><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment('${ESC(moment.id)}','${ESC(cycle.id)}','${ESC(fieldIds.join(','))}','checked')">Checked this</button><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment('${ESC(moment.id)}','${ESC(cycle.id)}','${ESC(fieldIds.join(','))}','not_applicable')">Not relevant today</button><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment('${ESC(moment.id)}','${ESC(cycle.id)}','${ESC(fieldIds.join(','))}','mismatch')">This does not fit</button><button class="btn-s" onclick="FARM_ADVISOR.anotherFieldMoment('${ESC(groupKey)}')">Another field tip</button></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:9px"><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment(${jsq(moment.id)},${jsq(cycle.id)},${jsq(fieldIds.join(','))},'checked')">Checked this</button><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment(${jsq(moment.id)},${jsq(cycle.id)},${jsq(fieldIds.join(','))},'not_applicable')">Not relevant today</button><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment(${jsq(moment.id)},${jsq(cycle.id)},${jsq(fieldIds.join(','))},'mismatch')">This does not fit</button><button class="btn-s" onclick="FARM_ADVISOR.anotherFieldMoment(${jsq(groupKey)})">Another field tip</button></div>
           </div></article>`);
       });
     });
@@ -429,7 +429,7 @@ const FARM_ADVISOR = (() => {
           ${fieldMomentQualityHtml(moment)}
           ${story?`<details style="margin-top:7px"><summary><b>Reported experience: ${ESC(story.title)}</b></summary><div class="sub">${ESC(story.story)}<br><b>Take-away:</b> ${ESC(story.lesson)}${story.discussion_question?`<br><b>Ask yourself:</b> ${ESC(story.discussion_question)}`:''}<br><b>Evidence note:</b> ${ESC(storyStatusText(story))}</div></details>`:''}
           ${sourceLinks?`<div style="margin-top:5px">Evidence: ${sourceLinks}</div>`:''}
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:9px"><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment('${ESC(moment.id)}','${ESC(cycleId)}','${ESC(fieldIds.join(','))}','checked')">Checked this</button><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment('${ESC(moment.id)}','${ESC(cycleId)}','${ESC(fieldIds.join(','))}','not_applicable')">Not relevant today</button><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment('${ESC(moment.id)}','${ESC(cycleId)}','${ESC(fieldIds.join(','))}','mismatch')">This does not fit</button></div></div></article>`);
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:9px"><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment(${jsq(moment.id)},${jsq(cycleId)},${jsq(fieldIds.join(','))},'checked')">Checked this</button><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment(${jsq(moment.id)},${jsq(cycleId)},${jsq(fieldIds.join(','))},'not_applicable')">Not relevant today</button><button class="btn-s" onclick="FARM_ADVISOR.respondToFieldMoment(${jsq(moment.id)},${jsq(cycleId)},${jsq(fieldIds.join(','))},'mismatch')">This does not fit</button></div></div></article>`);
       });
     });
     if(cards.length)return `<div class="hf-sect">Field-side prompt for ${ESC(stageName||stageId)} · record what you checked</div>${cards.join('')}`;
@@ -554,7 +554,7 @@ const FARM_ADVISOR = (() => {
 
   // ---------------------------------------------------------- page + dashboard
   function tabsHtml() {
-    const t = (k, l) => `<div class="section-tab ${_tab === k ? 'active' : ''}" data-tab="${k}" onclick="FARM_ADVISOR.showTab('${k}')">${l}</div>`;
+    const t = (k, l) => `<div class="section-tab ${_tab === k ? 'active' : ''}" data-tab="${k}" onclick="FARM_ADVISOR.showTab(${jsq(k)})">${l}</div>`;
     return t('today', '🧭 Today') + t('sow', '🌱 Sow Now') + t('guide', '📘 Crop Guide') + t('climate', '🌦 Climate Timing');
   }
   function ensureTabs() {
@@ -690,9 +690,3 @@ if (typeof window !== 'undefined') {
   window.AI_INTEL = FARM_ADVISOR;
 }
 
-(function seedLibraryIntoCropLists() {
-  if(typeof cropOptions === 'function') {
-    const prev = cropOptions;
-    cropOptions = function(selected) { FARM_ADVISOR.seedCrops(); return prev(selected); };
-  }
-})();

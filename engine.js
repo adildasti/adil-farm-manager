@@ -1021,23 +1021,6 @@ const ENGINE = (() => {
 // INTEGRATION HOOKS — patch into existing app.js functions
 // ================================================================
 
-// Patch save() to trigger recompute (non-destructive, additive)
-(function patchSave() {
-  const _origSave = typeof save !== 'undefined' ? save : null;
-  if (!_origSave) return;
-  // Debounced recompute — avoids multiple recalculations during rapid saves
-  let _recomputeTimer = null;
-  window._enginePatchedSave = function() {
-    _origSave();
-    clearTimeout(_recomputeTimer);
-    _recomputeTimer = setTimeout(() => {
-      ENGINE.recompute();
-      ENGINE.renderEngineDashStrip();
-    }, 150);
-  };
-  // Note: Override is applied via index.html modification to call _enginePatchedSave
-})();
-
 // Patch showPage to render engine page
 (function patchShowPage() {
   // Applied via index.html: engine page render call added to showPage dispatcher
@@ -1672,7 +1655,7 @@ const ENGINE = (() => {
       <div style="font-size:12px;color:var(--g4);text-transform:uppercase;font-weight:900;margin-bottom:5px">Crops</div>
       <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none">
         <button onclick="ENGINE.clearOpsCropFilter()" style="${chipStyle(!cropSet.size)}">All Crops</button>
-        ${crops.map(c => `<button onclick="ENGINE.toggleOpsCrop('${encodeURIComponent(c)}')" style="${chipStyle(cropSet.has(c))}">${cropEmoji(c)} ${escHtml(c)}</button>`).join('')}
+        ${crops.map(c => `<button onclick="ENGINE.toggleOpsCrop(${jsq(encodeURIComponent(c))})" style="${chipStyle(cropSet.has(c))}">${cropEmoji(c)} ${escHtml(c)}</button>`).join('')}
       </div>
       <div style="font-size:12px;color:var(--g4);text-transform:uppercase;font-weight:900;margin:3px 0 5px">Crop Cycles</div>
       <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none">
@@ -1680,7 +1663,7 @@ const ENGINE = (() => {
         ${cycleOptions.map(cc => {
           const c = cc.cycle;
           const label = `${cropEmoji(c.crop)} ${c.crop} - ${(c.fields || []).join('+')}`;
-          return `<button onclick="ENGINE.toggleOpsCycle('${encodeURIComponent(c.id)}')" style="${chipStyle(cycleSet.has(c.id))}">${escHtml(label)}</button>`;
+          return `<button onclick="ENGINE.toggleOpsCycle(${jsq(encodeURIComponent(c.id))})" style="${chipStyle(cycleSet.has(c.id))}">${escHtml(label)}</button>`;
         }).join('')}
       </div>
     </div>`;
@@ -1735,11 +1718,11 @@ const ENGINE = (() => {
 
   function renderEventButtons(e) {
     if(e.logged) return '';
-    if(e.type === 'FINANCE') return `<div style="display:flex;gap:6px;margin-top:8px"><button onclick="${e.pid ? `khOpenPartyPage('${e.pid}')` : 'khOpenForecast()'}" style="border:1px solid var(--bl);background:var(--bll);color:var(--bl);border-radius:8px;padding:6px 9px;font-size:12px;font-weight:800;font-family:var(--fn);cursor:pointer">${e.pid ? 'Open in Khata' : 'Open forecast'}</button></div>`;
+    if(e.type === 'FINANCE') return `<div style="display:flex;gap:6px;margin-top:8px"><button onclick="${e.pid ? `khOpenPartyPage(${jsq(e.pid)})` : 'khOpenForecast()'}" style="border:1px solid var(--bl);background:var(--bll);color:var(--bl);border-radius:8px;padding:6px 9px;font-size:12px;font-weight:800;font-family:var(--fn);cursor:pointer">${e.pid ? 'Open in Khata' : 'Open forecast'}</button></div>`;
     const quickLabel = e.type === 'IRRIGATION' ? '✓ Done' : (e.type === 'SCOUTING' || e.type === 'DISEASE' || e.type === 'WEED') ? '✓ Clear' : '';
     return `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
-      ${quickLabel ? `<button onclick="ENGINE.quickTick('${e.key}')" style="border:1px solid var(--gl);background:var(--gp);color:var(--gm);border-radius:8px;padding:6px 9px;font-size:12px;font-weight:800;font-family:var(--fn);cursor:pointer">${quickLabel}</button>` : ''}
-      <button onclick="ENGINE.openEventLog('${e.key}')" style="border:1px solid var(--bl);background:var(--bll);color:var(--bl);border-radius:8px;padding:6px 9px;font-size:12px;font-weight:800;font-family:var(--fn);cursor:pointer">Log Result</button>
+      ${quickLabel ? `<button onclick="ENGINE.quickTick(${jsq(e.key)})" style="border:1px solid var(--gl);background:var(--gp);color:var(--gm);border-radius:8px;padding:6px 9px;font-size:12px;font-weight:800;font-family:var(--fn);cursor:pointer">${quickLabel}</button>` : ''}
+      <button onclick="ENGINE.openEventLog(${jsq(e.key)})" style="border:1px solid var(--bl);background:var(--bll);color:var(--bl);border-radius:8px;padding:6px 9px;font-size:12px;font-weight:800;font-family:var(--fn);cursor:pointer">Log Result</button>
     </div>`;
   }
 
@@ -1830,7 +1813,7 @@ const ENGINE = (() => {
           ${o.note ? `<div style="font-size:12px;color:var(--g7);line-height:1.45;margin-top:4px">${escHtml(o.note)}</div>` : ''}
           <div style="font-size:12px;color:${o.thresholdExceeded ? 'var(--rd)' : 'var(--gm)'};font-weight:800;margin-top:3px">${o.thresholdExceeded ? 'Threshold exceeded' : 'Below threshold / checked'}</div>
         </div>
-        <div style="text-align:right;flex-shrink:0"><div style="font-size:12px;color:var(--g4);font-weight:800">${fmtDateShort(o.date)}</div><button onclick="ENGINE.deleteObservation('${o.id}')" style="margin-top:4px;background:none;border:none;color:var(--rd);font-size:12px;cursor:pointer">Del</button></div>
+        <div style="text-align:right;flex-shrink:0"><div style="font-size:12px;color:var(--g4);font-weight:800">${fmtDateShort(o.date)}</div><button onclick="ENGINE.deleteObservation(${jsq(o.id)})" style="margin-top:4px;background:none;border:none;color:var(--rd);font-size:12px;cursor:pointer">Del</button></div>
       </div>
     </div>`).join('');
   }
@@ -1912,7 +1895,7 @@ const ENGINE = (() => {
         <input type="checkbox" id="eng-log-threshold" style="width:18px;height:18px;accent-color:var(--bl)"> Threshold exceeded / action needed
       </label>
       <div class="fg"><label class="fl">Field Result / Notes</label><textarea class="fi" id="eng-log-note" rows="3" style="resize:none" placeholder="What did you see or do?">${escHtml(e.actionHint || '')}</textarea></div>
-      <button class="btn-p mt8" onclick="ENGINE.saveEventLog('${key}')">✓ Save Result</button>
+      <button class="btn-p mt8" onclick="ENGINE.saveEventLog(${jsq(key)})">✓ Save Result</button>
       <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
     document.getElementById('generic-modal').classList.remove('hidden');
   }

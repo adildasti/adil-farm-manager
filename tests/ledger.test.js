@@ -4,7 +4,7 @@ const { load } = require('./helpers');
 let testCurrency = 'PKR';
 
 const ctx = load('app.js',
-  ['afmDefaultSeason', 'uid', 'afmClampPct', 'afmValidAmount', 'pctVal', 'afmCurrencyLabel', 'afmCurrencyFractionDigits', 'afmRoundMoney', 'shareAmount', 'afmIsMoneyActivity', 'afmPartnerShareRows', 'afmPartnerShareAmount', 'afmPrimaryPartnerId', 'afmSettlementPartnerId', 'afmActivityBalanceContribution', 'afmSettlementAllocatedAmount', 'calcPartnerBalance', 'fmtRs', 'afmValidateBackup'],
+  ['afmDefaultSeason', 'uid', 'afmClampPct', 'afmValidAmount', 'pctVal', 'afmCurrencyLabel', 'afmCurrencyFractionDigits', 'afmRoundMoney', 'shareAmount', 'afmIsMoneyActivity', 'afmPartnerShareRows', 'afmPartnerShareAmount', 'afmSplitMoney', 'afmBalanceUndeterminedReason', 'afmBalanceFromPayerAmounts', 'afmBalanceFromPaidBy', 'afmPrimaryPartnerId', 'afmSettlementPartnerId', 'afmActivityBalanceContribution', 'afmSettlementAllocatedAmount', 'calcPartnerBalance', 'fmtRs', 'afmValidateBackup'],
   {
     statements: [/let _uidSeq = 0;/, /const AFM_ARRAY_KEYS = \[/],
     globals: { registerCustodyItems: () => [], S: { activities: [], harvestDist: [], settlements: [] }, FARM_SETTINGS: { get: () => testCurrency } },

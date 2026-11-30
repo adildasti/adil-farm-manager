@@ -564,7 +564,7 @@ const FARM_SETTINGS = (() => {
       return;
     }
     resEl.innerHTML = results.map((r, i) => `
-      <div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--g1);cursor:pointer" onclick="FARM_SETTINGS.selectGeoResult(${r.lat}, ${r.lon}, '${esc(r.displayName)}')">
+      <div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--g1);cursor:pointer" onclick="FARM_SETTINGS.selectGeoResult(${Number(r.lat) || 0}, ${Number(r.lon) || 0}, ${jsq(r.displayName)})">
         <div style="font-size:20px">📍</div>
         <div>
           <div style="font-size:13px;font-weight:600">${esc(r.displayName)}</div>

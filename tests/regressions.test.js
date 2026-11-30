@@ -21,7 +21,7 @@ test('crop tracker: submitLog completes (no ReferenceError), saves once, closes 
     S: { crops: [], fields: [], cycles: [], activities: [] }, uid: () => 'id' + (++n), toast: m => toasts.push(m),
     afmRefKey: x => String(x || '').toLowerCase(), FARM_KB: new Proxy({ DATA: {} }, { get: (t, k) => k in t ? t[k] : (k === 'cropCatalog' ? () => [] : () => null) }), FARM_SETTINGS: { get: () => ({}) },
     document: { getElementById: id => el(id === 'ct-log-date' ? '2026-11-20' : ''), querySelectorAll: () => [], createElement: () => el(''), body: el('') },
-    ENGINE: el(''), window: {}, todayStr: () => '2026-11-29', CROP_SEASON_DATA: {}, afmCurrencyLabel: () => 'PKR', esc: x => String(x ?? '')
+    ENGINE: el(''), window: {}, todayStr: () => '2026-11-29', CROP_SEASON_DATA: {}, afmCurrencyLabel: () => 'PKR', esc: x => String(x ?? ''), jsq: x => JSON.stringify(String(x ?? ''))
   });
   vm.runInContext(read('crop-tracker.js') + '\nglobalThis.CT = CROP_TRACKER;', ctx);
   assert.doesNotThrow(() => ctx.CT.submitLog('t1', 'sow'));

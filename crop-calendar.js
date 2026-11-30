@@ -104,8 +104,8 @@ const FARM_PLAN = (() => {
     try {
       const sn = FARM_ADVISOR.sowNow();
       html += '<div class="hf-sect">Sowing windows now and soon</div>';
-      html += sn.open.length ? sn.open.map(o => `<div class="hf-card" style="border-left-color:#2e7d32;cursor:pointer" onclick="FARM_PLAN.openPlan('${o.name}')"><h4>${o.kb.emoji} ${ESC(o.name)} <span class="hr-badge">reference window</span></h4><div class="sub">${ESC(o.st.from)} to ${ESC(o.st.to)} · ${ESC(o.schedule?.status||'reference only')}<br>${ESC(o.schedule?.review_note||'Verify current local timing and field conditions.')}<br><b style="color:var(--gm)">Review the source-limited crop plan</b></div></div>`).join('') : '<div style="font-size:12px;color:var(--g4)">No locally available reference window is open today.</div>';
-      html += sn.soon.sort((a, b) => a.nx.inDays - b.nx.inDays).slice(0, 8).map(o => `<div class="hf-owe" style="cursor:pointer;background:#e3f2fd;border-color:#90caf9;color:#0d47a1" onclick="FARM_PLAN.openPlan('${o.name}')">${o.kb.emoji} <b>${ESC(o.name)}</b> reference window in ${o.nx.inDays} days (${ESC(o.nx.window.from)} to ${ESC(o.nx.window.to)})</div>`).join('');
+      html += sn.open.length ? sn.open.map(o => `<div class="hf-card" style="border-left-color:#2e7d32;cursor:pointer" onclick="FARM_PLAN.openPlan(${jsq(o.name)})"><h4>${o.kb.emoji} ${ESC(o.name)} <span class="hr-badge">reference window</span></h4><div class="sub">${ESC(o.st.from)} to ${ESC(o.st.to)} · ${ESC(o.schedule?.status||'reference only')}<br>${ESC(o.schedule?.review_note||'Verify current local timing and field conditions.')}<br><b style="color:var(--gm)">Review the source-limited crop plan</b></div></div>`).join('') : '<div style="font-size:12px;color:var(--g4)">No locally available reference window is open today.</div>';
+      html += sn.soon.sort((a, b) => a.nx.inDays - b.nx.inDays).slice(0, 8).map(o => `<div class="hf-owe" style="cursor:pointer;background:#e3f2fd;border-color:#90caf9;color:#0d47a1" onclick="FARM_PLAN.openPlan(${jsq(o.name)})">${o.kb.emoji} <b>${ESC(o.name)}</b> reference window in ${o.nx.inDays} days (${ESC(o.nx.window.from)} to ${ESC(o.nx.window.to)})</div>`).join('');
     } catch(e) {}
     return html;
   }
@@ -145,7 +145,7 @@ const FARM_PLAN = (() => {
       <div style="font-size:12px;color:var(--g4);margin:2px 0 6px"><span style="color:#2e7d32">■</span> sow &nbsp;<span style="color:#00897b">■</span> nursery &nbsp;<span style="color:#1565c0">■</span> transplant &nbsp;<span style="color:#f9a825">■</span> harvest (where the plan gives days). Red line = today. Tap a crop for its dated plan.</div>
       <div style="display:flex;align-items:center"><div style="width:30%"></div><div style="width:70%;display:flex">${months.map(m => `<div style="flex:1;text-align:center;font-size:12px;font-weight:700;color:var(--g4)">${m}</div>`).join('')}</div></div>`;
     if(!rows.length) html += '<div class="hf-owe">No crop has an open sowing window today.</div>';
-    html += rows.map(r => `<div style="display:flex;align-items:center;border-top:1px solid var(--g1);cursor:pointer" onclick="FARM_PLAN.openPlan('${r.name}')">
+    html += rows.map(r => `<div style="display:flex;align-items:center;border-top:1px solid var(--g1);cursor:pointer" onclick="FARM_PLAN.openPlan(${jsq(r.name)})">
         <div style="width:30%;font-size:12px;font-weight:700;padding:7px 4px 7px 0;line-height:1.2">${r.kb.emoji} ${ESC(r.name)}${r.inSeason ? ' <span style="color:#2e7d32">●</span>' : ''}</div>
         <div style="width:70%;position:relative;height:28px;background:repeating-linear-gradient(to right,var(--g1) 0,var(--g1) 1px,transparent 1px,transparent 8.333%)">${r.b || `<span style="font-size:12px;color:var(--g4);padding-left:4px;line-height:28px">${r.local?'no window in the cited schedule':'no local calendar'}</span>`}<div style="position:absolute;left:${nowPct}%;top:0;bottom:0;width:2px;background:#d32f2f"></div></div></div>`).join('');
     return html;
@@ -175,7 +175,7 @@ const FARM_PLAN = (() => {
     else if(pl.check?.modeUnavailable) html += `<div class="hf-owe">No ${ESC(cfg().mode)}-specific window is in the regional calendar template. The planner will not substitute another water mode's dates.</div>`;
     else if(pl.check) {
       if(pl.check.open) html += `<div class="hf-owe" style="background:#e8f5e9;border-color:#a5d6a7;color:#1b5e20"><b>Inside the cited sowing window</b> (${ESC(pl.check.from)} to ${ESC(pl.check.to)}). This is a regional reference, not a current official recommendation. ${ESC(pl.check.note || '')}</div>`;
-      else { const nx = FARM_KB.nextWindow(_planCrop, _planDate, cfg().mode); html += `<div class="hf-owe" style="background:#fdecea;border-color:#ef9a9a;color:#7f0000"><b>${ESC(_planCrop)} is outside the cited sowing window on ${short(_planDate)}.</b>${nx ? ` Next reference window opens ${short(addDays(_planDate, nx.inDays))} (${ESC(nx.window.from)} to ${ESC(nx.window.to)}).` : ''} <span style="text-decoration:underline;cursor:pointer" onclick="FARM_PLAN.setPlan('date','${nx ? addDays(_planDate, nx.inDays) : _planDate}')">Use that date</span></div>`; }
+      else { const nx = FARM_KB.nextWindow(_planCrop, _planDate, cfg().mode); html += `<div class="hf-owe" style="background:#fdecea;border-color:#ef9a9a;color:#7f0000"><b>${ESC(_planCrop)} is outside the cited sowing window on ${short(_planDate)}.</b>${nx ? ` Next reference window opens ${short(addDays(_planDate, nx.inDays))} (${ESC(nx.window.from)} to ${ESC(nx.window.to)}).` : ''} <span style="text-decoration:underline;cursor:pointer" onclick="FARM_PLAN.setPlan('date',${jsq(nx ? addDays(_planDate, nx.inDays) : _planDate)})">Use that date</span></div>`; }
     } else if(pl.locallyApplicable) html += `<div class="hf-owe">All day counts below start from the transplant date. Nursery sowing windows are on the year chart.</div>`;
     if(pl.schedule?.review_note) html += `<div class="hf-owe"><b>Reference calendar:</b> ${ESC(pl.schedule.review_note)}</div>`;
     pl.climate.forEach(c => { html += `<div class="hf-owe">🌦 ${ESC(c.text)} <span style="opacity:.6">(${ESC(c.src)})</span></div>`; });
@@ -236,11 +236,11 @@ const FARM_PLAN = (() => {
   }
 
   // ------------------------------------------------------------ page
-  const _origNotes = typeof renderCropCalendar === 'function' ? renderCropCalendar : null;
+  const _origNotes = typeof renderCropCalendarNotes === 'function' ? renderCropCalendarNotes : null;
   function renderPage() {
     const tabs = document.getElementById('cal-tabs'), body = document.getElementById('cal-body'), filt = document.getElementById('cal-filters'), note = document.getElementById('cal-profile-note');
     if(!body) return;
-    if(tabs) tabs.innerHTML = `<div class="hf-filters" style="padding:0 12px 8px">${[['farm', '🧭 My Farm'], ['year', '📊 By Crop'], ['plan', '🗓️ Plan a Crop'], ['notes', '📌 Notes']].map(([k, l]) => `<button class="hf-chip ${_tab === k ? 'on' : ''}" onclick="FARM_PLAN.tab('${k}')">${l}</button>`).join('')}</div>`;
+    if(tabs) tabs.innerHTML = `<div class="hf-filters" style="padding:0 12px 8px">${[['farm', '🧭 My Farm'], ['year', '📊 By Crop'], ['plan', '🗓️ Plan a Crop'], ['notes', '📌 Notes']].map(([k, l]) => `<button class="hf-chip ${_tab === k ? 'on' : ''}" onclick="FARM_PLAN.tab(${jsq(k)})">${l}</button>`).join('')}</div>`;
     const showNotes = _tab === 'notes';
     if(filt) filt.style.display = showNotes ? '' : 'none';
     if(note) note.style.display = showNotes ? '' : 'none';
@@ -258,4 +258,4 @@ const FARM_PLAN = (() => {
   };
 })();
 
-renderCropCalendar = function() { FARM_PLAN.render(); };
+function renderCropCalendar() { FARM_PLAN.render(); }

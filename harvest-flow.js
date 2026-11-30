@@ -127,8 +127,8 @@ function hfUpsertActivity(log, kind) {
   log.cycleId = cycleId;
   _hfAm = null;
 }
-upsertHarvestActivityForSac = function(log) { hfUpsertActivity(log, 'sac'); };
-upsertHarvestActivityForCotton = function(log) { hfUpsertActivity(log, 'cotton'); };
+function upsertHarvestActivityForSac(log) { hfUpsertActivity(log, 'sac'); }
+function upsertHarvestActivityForCotton(log) { hfUpsertActivity(log, 'cotton'); }
 
 // ---------------------------------------------------------------- entitlement + positions
 // Share of one harvest row owed to each party, in % (sums to 100)
@@ -210,21 +210,22 @@ function hfPartyValues(held, ent, rate) {
   const out = {};
   ids.forEach(id => {
     const h = held[id] || 0, e = ent[id] || 0, ex = h - e;
-    out[id] = {heldKg: h, entKg: e, excessKg: ex, value: rate > 0 ? Math.round(ex / HF_KG_PER_MND * rate) : 0};
+    out[id] = {heldKg: h, entKg: e, excessKg: ex, value: rate > 0 ? afmRoundMoney(ex / HF_KG_PER_MND * rate) : 0};
   });
   return out;
 }
 // Minimum set of payments that clears every party's grain position
 function hfNetTransfers(items) {
+  const factor = 10 ** afmCurrencyFractionDigits();   // work in whole currency units (paisa) so nothing is lost to float dust
   const net = {};
   items.forEach(it => Object.keys(it.parties).forEach(id => { net[id] = (net[id] || 0) + it.parties[id].value; }));
   const debt = [], cred = [];
-  Object.keys(net).sort().forEach(id => { const v = Math.round(net[id]); if(v > 0) debt.push({id, v}); else if(v < 0) cred.push({id, v: -v}); });
+  Object.keys(net).sort().forEach(id => { const v = Math.round(net[id] * factor); if(v > 0) debt.push({id, v}); else if(v < 0) cred.push({id, v: -v}); });
   debt.sort((a, b) => b.v - a.v); cred.sort((a, b) => b.v - a.v);
   const out = []; let i = 0, j = 0;
   while(i < debt.length && j < cred.length) {
     const m = Math.min(debt[i].v, cred[j].v);
-    if(m > 0) out.push({from: debt[i].id, to: cred[j].id, amount: m});
+    if(m > 0) out.push({from: debt[i].id, to: cred[j].id, amount: m / factor});
     debt[i].v -= m; cred[j].v -= m;
     if(debt[i].v <= 0) i++;
     if(cred[j].v <= 0) j++;
@@ -246,10 +247,11 @@ function hfSaleTransfers() {
   const rows = [];
   (S.harvestSales || []).forEach(s => {
     const r = String(s.receivedBy || 'owner');
-    (s.shares || []).forEach(sh => {
+    const shares = s.shares || [];
+    const parts = afmSplitMoney(Number(s.amount) || 0, shares.map(sh => sh.pct));   // the shares add up to the sale to the paisa
+    shares.forEach((sh, i) => {
       if(String(sh.partyId) === r) return;
-      const amt = Math.round((Number(s.amount) || 0) * (Number(sh.pct) || 0) / 100);
-      if(amt > 0) rows.push({sale: s, from: r, to: String(sh.partyId), amount: amt});
+      if(parts[i] > 0) rows.push({sale: s, from: r, to: String(sh.partyId), amount: parts[i]});
     });
   });
   return rows;
@@ -284,7 +286,7 @@ function hrPushBanner(kind) {
   const word = kind === 'sac' ? 'sacs' : 'pickings';
   if(!un.length) return `<div class="hf-banner ok">All ${word} are in the Harvest Ledger.</div>`;
   const kg = un.reduce((n, l) => n + (Number(l.weightKg) || 0), 0);
-  return `<div class="hf-banner warn"><div><b>${un.length} ${word} not pushed</b><br>${Math.round(kg).toLocaleString()} kg waiting at the scale</div><button class="btn-p" onclick="hrOpenPush('${kind}')">Push to Harvest Ledger</button></div>`;
+  return `<div class="hf-banner warn"><div><b>${un.length} ${word} not pushed</b><br>${Math.round(kg).toLocaleString()} kg waiting at the scale</div><button class="btn-p" onclick="hrOpenPush(${jsq(kind)})">Push to Harvest Ledger</button></div>`;
 }
 
 let _hrPush = null;
@@ -338,7 +340,7 @@ function hrWithdraw(kind, id) {
 // ================================================================
 // SAC REGISTER
 // ================================================================
-renderSacRegister = function() {
+function renderSacRegister() {
   const listEl = document.getElementById('hr-list');
   const summaryEl = document.getElementById('hr-summary');
   const seqEl = document.getElementById('hr-seq-strip');
@@ -384,14 +386,14 @@ renderSacRegister = function() {
       </div>
       ${l.note ? `<div style="font-size:12px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
       <div style="display:flex;gap:6px;margin-top:9px">
-        <button class="edit-btn" onclick="openSacHarvestModal('${l.id}')">Edit</button>
-        ${canWithdraw ? `<button class="edit-btn" onclick="hrWithdraw('sac','${l.id}')">Withdraw</button>` : ''}
-        <button class="del-btn" onclick="deleteSacHarvest('${l.id}')">Del</button>
+        <button class="edit-btn" onclick="openSacHarvestModal(${jsq(l.id)})">Edit</button>
+        ${canWithdraw ? `<button class="edit-btn" onclick="hrWithdraw('sac',${jsq(l.id)})">Withdraw</button>` : ''}
+        <button class="del-btn" onclick="deleteSacHarvest(${jsq(l.id)})">Del</button>
       </div></div>`;
   }).join('') + (logs.length > 300 ? `<div style="text-align:center;font-size:12px;color:var(--g4);padding:10px">Showing the latest 300 of ${logs.length}. Use the crop / field filters to narrow.</div>` : '');
-};
+}
 
-renderCottonRegister = function() {
+function renderCottonRegister() {
   const listEl = document.getElementById('hr-list');
   const summaryEl = document.getElementById('hr-summary');
   const seqEl = document.getElementById('hr-seq-strip');
@@ -422,7 +424,7 @@ renderCottonRegister = function() {
   const pickerRows = Object.values(pickerMap).sort((a,b) => b.kg - a.kg).map(p => `
     <div class="hr-picker-row">
       <div><div class="hr-picker-name">${esc(p.picker)}</div><div class="hr-picker-sub">${p.count} unpaid entries - ${round1(p.kg)} kg - approx ${fmtRs(p.rs)}</div></div>
-      <button class="btn-p" style="padding:7px 12px;font-size:12px" onclick="openCottonPickerPaymentModal('${argEnc(p.picker)}', true)">Pay</button>
+      <button class="btn-p" style="padding:7px 12px;font-size:12px" onclick="openCottonPickerPaymentModal(${jsq(argEnc(p.picker))}, true)">Pay</button>
     </div>`).join('');
 
   if(!logs.length && !payments.length) {
@@ -438,7 +440,7 @@ renderCottonRegister = function() {
       </div>
       <div style="font-size:12px;color:var(--g7);margin-top:6px">${round1(p.totalKg)} kg${p.rateKg ? ' @ ' + esc(afmCurrencyLabel()) + ' ' + p.rateKg + '/kg' : ' mixed rates'} - ${(p.records || []).length} entries</div>
       ${p.note ? `<div style="font-size:12px;color:var(--g4);margin-top:4px">${esc(p.note)}</div>` : ''}
-      <div style="display:flex;gap:6px;margin-top:8px"><button class="del-btn" onclick="deleteCottonPickerPayment('${p.id}')">Delete Payment</button></div>
+      <div style="display:flex;gap:6px;margin-top:8px"><button class="del-btn" onclick="deleteCottonPickerPayment(${jsq(p.id)})">Delete Payment</button></div>
     </div>`).join('');
 
   const logRows = logs.map(l => `
@@ -454,13 +456,13 @@ renderCottonRegister = function() {
       </div>
       ${l.note ? `<div style="font-size:12px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
       <div style="display:flex;gap:6px;margin-top:9px">
-        <button class="edit-btn" onclick="openCottonPickingModal('${l.id}')">Edit</button>
-        <button class="del-btn" onclick="deleteCottonPicking('${l.id}')">Del</button>
+        <button class="edit-btn" onclick="openCottonPickingModal(${jsq(l.id)})">Edit</button>
+        <button class="del-btn" onclick="deleteCottonPicking(${jsq(l.id)})">Del</button>
       </div>
     </div>`).join('');
 
   listEl.innerHTML = `${pickerRows ? `<div style="margin-bottom:10px">${pickerRows}</div>` : ''}${paymentRows ? `<div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;margin:4px 0 7px">Recent Payments</div>${paymentRows}` : ''}<div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;margin:8px 0 7px">Picking Entries</div>${logRows}`;
-};
+}
 
 // ================================================================
 // SCALE ENTRY: SAC
@@ -484,7 +486,7 @@ function hfFieldNames(fieldIds) {
   return (fieldIds||[]).map(id=>(S.fields||[]).find(f=>String(f.id)===String(id))?.name).filter(Boolean);
 }
 
-openSacHarvestModal = function(id) {
+function openSacHarvestModal(id) {
   harvestEnsureStorage();
   _editSacHarvestId = id || null;
   const l = id ? (S.harvestSacLogs || []).find(x => x.id === id) : null;
@@ -527,9 +529,9 @@ openSacHarvestModal = function(id) {
   document.getElementById('generic-modal').classList.remove('hidden');
   hsPreviewSac();
   setTimeout(() => document.getElementById('hs-weight')?.focus(), 60);
-};
+}
 
-hsPreviewSac = function() {
+function hsPreviewSac() {
   const a = cleanSacPart(document.getElementById('hs-prefix-a')?.value || '', '');
   const b = cleanSacPart(document.getElementById('hs-prefix-b')?.value || '', '');
   const n = parseInt(document.getElementById('hs-seq-no')?.value, 10) || 1;
@@ -540,14 +542,14 @@ hsPreviewSac = function() {
   if(wtEl) wtEl.textContent = weight ? `${round1(weight)} kg = ${roundMaund(weight)} maund` : '';
   const pa = document.getElementById('hs-prefix-a'); if(pa && pa.value !== a) pa.value = a;
   const pb = document.getElementById('hs-prefix-b'); if(pb && pb.value !== b) pb.value = b;
-};
+}
 function hsDone() {
   closeGenericModal(); _editSacHarvestId = null;
   hfDebouncedRegister();
   hfRefreshViews();
 }
 
-saveSacHarvest = function(addAnother) {
+function saveSacHarvest(addAnother) {
   harvestEnsureStorage();
   const fieldIds = hfPickedFields('hs-field-chips');
   const fields = hfFieldNames(fieldIds);
@@ -610,7 +612,7 @@ saveSacHarvest = function(addAnother) {
     hfRefreshViews();
     toast('Sac saved');
   }
-};
+}
 
 // ================================================================
 // SCALE ENTRY: COTTON PICKING
@@ -631,7 +633,7 @@ function cpPickPicker(btn) {
   document.querySelectorAll('#cp-picker-chips .hf-chip').forEach(b => b.classList.toggle('on', b === btn));
   document.getElementById('cp-weight')?.focus();
 }
-openCottonPickingModal = function(id) {
+function openCottonPickingModal(id) {
   harvestEnsureStorage();
   _editCottonPickingId = id || null;
   const l = id ? (S.cottonPickings || []).find(x => x.id === id) : null;
@@ -667,10 +669,10 @@ openCottonPickingModal = function(id) {
   document.getElementById('generic-modal').classList.remove('hidden');
   if(!l) _hsSession = {n: 0, kg: 0};
   setTimeout(() => document.getElementById(l ? 'cp-weight' : (hfRecentPickers().length ? 'cp-weight' : 'cp-picker'))?.focus(), 60);
-};
+}
 function cpDone() { closeGenericModal(); _editCottonPickingId = null; hfDebouncedRegister(); hfRefreshViews(); }
 
-saveCottonPicking = function(addAnother) {
+function saveCottonPicking(addAnother) {
   harvestEnsureStorage();
   const fieldIds = hfPickedFields('cp-field-chips');
   const fields = hfFieldNames(fieldIds);
@@ -737,7 +739,7 @@ saveCottonPicking = function(addAnother) {
     hfRefreshViews();
     toast('Cotton picking saved');
   }
-};
+}
 
 // ================================================================
 // HARVEST LEDGER: select many -> assign / sell / lot split
@@ -781,7 +783,7 @@ function hlRenderSelBar() {
     <div class="hf-sel-btns"><button class="pri" onclick="hlOpenAssign()">Assign</button><button onclick="hlOpenSale()">Sell</button><button onclick="hlOpenLot()">Lot split</button><button class="ghost" onclick="hlClear()">Clear</button></div>`;
 }
 
-renderHarvestLedger = function() {
+function renderHarvestLedger() {
   const feed = document.getElementById('hl-feed');
   const sumEl = document.getElementById('hl-summary');
   if(!feed) return;
@@ -805,7 +807,7 @@ renderHarvestLedger = function() {
   const kgOfSt = st => (stat[st] ? stat[st].kg : 0);
   const cutKg = (S.harvestSales || []).filter(s => crop === 'all' || s.crop === crop).reduce((n, s) => n + (Number(s.cutKg) || 0), 0);
   const holders = Object.keys(stat).filter(k => k.indexOf('h:') === 0).sort();
-  const chip = (key, label, n) => `<button class="hf-chip ${hlFilter === key ? 'on' : ''}" onclick="hlSetFilter('${key}')">${esc(label)} (${n})</button>`;
+  const chip = (key, label, n) => `<button class="hf-chip ${hlFilter === key ? 'on' : ''}" onclick="hlSetFilter(${jsq(key)})">${esc(label)} (${n})</button>`;
   const chips = [chip('all', 'All', base.length), chip('open', 'Unassigned', stat.open ? stat.open.n : 0)]
     .concat(stat.store ? [chip('store', 'Store', stat.store.n)] : [])
     .concat(stat.sold ? [chip('sold', 'Sold', stat.sold.n)] : [])
@@ -843,16 +845,16 @@ renderHarvestLedger = function() {
     Object.keys(_hlRowsByDate).sort((a, b) => b.localeCompare(a)).forEach(date => {
       const grp = _hlRowsByDate[date];
       const dayKg = grp.reduce((n, a) => n + hfKgOf(a), 0);
-      html += `<div class="day-label" style="display:flex;justify-content:space-between;align-items:center"><span>${fmtDate(date)} - ${Math.round(dayKg).toLocaleString()} kg</span><button class="hf-edit" style="font-size:12px;font-weight:800;color:var(--gm)" onclick="hlSelectDay('${date}')">Select day</button></div>`;
+      html += `<div class="day-label" style="display:flex;justify-content:space-between;align-items:center"><span>${fmtDate(date)} - ${Math.round(dayKg).toLocaleString()} kg</span><button class="hf-edit" style="font-size:12px;font-weight:800;color:var(--gm)" onclick="hlSelectDay(${jsq(date)})">Select day</button></div>`;
       grp.forEach(a => {
         const st = hfStatus(a), locked = hfLocked(a), on = hlSel.has(a.id);
         const log = a.source === 'harvestSac' ? sacMap.get(a.sourceId) : a.source === 'cottonPicking' ? cotMap.get(a.sourceId) : null;
         const title = a.source === 'harvestSac' ? ((log && log.seq) || 'Sac') : a.source === 'cottonPicking' ? ((log && log.picker) || 'Picker') : 'Manual harvest';
-        html += `<div class="hf-row ${on ? 'on' : ''} ${locked ? 'dim' : ''}" data-hl="${a.id}" onclick="hlToggle('${a.id}')">
+        html += `<div class="hf-row ${on ? 'on' : ''} ${locked ? 'dim' : ''}" data-hl="${a.id}" onclick="hlToggle(${jsq(a.id)})">
           <div class="hf-box">${on ? '✓' : ''}</div>
           <div class="hf-main"><b>${esc(title)} - ${round1(hfKgOf(a))} kg</b><small>${esc((a.fields || []).join(', '))}${a.crop ? ' - ' + esc(a.crop) : ''}</small></div>
           <span class="hr-badge ${hfStatusClass(st)}">${esc(hfStatusLabel(st, a))}</span>
-          <button class="hf-edit" aria-label="Edit entry" onclick="event.stopPropagation();openHarvestLedgerEntry('${a.id}')">✎</button></div>`;
+          <button class="hf-edit" aria-label="Edit entry" onclick="event.stopPropagation();openHarvestLedgerEntry(${jsq(a.id)})">✎</button></div>`;
       });
     });
     if(rows.length > hlShown) html += `<button class="btn-s" onclick="hlMore()">Show ${Math.min(250, rows.length - hlShown)} more of ${rows.length - hlShown}</button>`;
@@ -860,7 +862,7 @@ renderHarvestLedger = function() {
   }
   hlRenderExtra(crop);
   hlRenderSelBar();
-};
+}
 
 // ---------------------------------------------------------------- assign
 function hlOpenAssign() {
@@ -871,7 +873,7 @@ function hlOpenAssign() {
   document.getElementById('generic-modal-body').innerHTML = `
     <div style="font-size:12px;color:var(--g4)">Who takes this grain? Store means the combined store that nobody has taken yet.</div>
     <div class="hf-bigbtns">
-      ${hfParties().map(p => `<button onclick="hlAssign('${esc(p.id)}')">${p.id === 'owner' ? 'You' : esc(p.name)}</button>`).join('')}
+      ${hfParties().map(p => `<button onclick="hlAssign(${jsq(p.id)})">${p.id === 'owner' ? 'You' : esc(p.name)}</button>`).join('')}
       <button onclick="hlAssign('store')">Combined store</button>
       <button onclick="hlAssign('open')">Back to unassigned</button>
     </div>
@@ -951,7 +953,7 @@ function hsaleRead() {
   const netKg = Math.round((g - cutKg) * 1000) / 1000;
   const rate = parseFloat(_v('hsale-rate')) || 0;
   const ded = Math.max(0, parseFloat(_v('hsale-ded')) || 0);
-  const goods = Math.round(netKg / HF_KG_PER_MND * rate);
+  const goods = afmRoundMoney(netKg / HF_KG_PER_MND * rate);
   return {g, cutKg, cutValue: cv, cutMode: mode, netKg, rate, ded, goods, amount: Math.max(0, goods - ded)};
 }
 function hsaleShares(c) {
@@ -1136,7 +1138,7 @@ function hlOpenLot(lotId) {
     <div class="fg"><label class="fl">Agreed rate Rs / maund (values the fixed weight)</label><input class="fi" type="number" inputmode="decimal" id="hlot-rate" value="${rate || ''}" oninput="hlotCalc()"></div>
     <div id="hlot-calc" class="hf-calc"></div>
     <button class="btn-p mt8" onclick="hlotSave()">${editing ? 'Save lot' : 'Create lot'}</button>
-    ${editing ? `<button class="btn-s" style="color:var(--rd)" onclick="hlotDissolve('${editing.id}')">Dissolve lot (entries go back to Unassigned)</button>` : ''}
+    ${editing ? `<button class="btn-s" style="color:var(--rd)" onclick="hlotDissolve(${jsq(editing.id)})">Dissolve lot (entries go back to Unassigned)</button>` : ''}
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
   hlotRows();
@@ -1170,7 +1172,7 @@ function hlotCalc() {
   const r = hlotRead(), box = document.getElementById('hlot-calc');
   if(!box) return;
   const lines = r.fixed.map(f => {
-    const owed = Math.round((f.kg - Math.min(f.deliveredKg, f.kg)) / HF_KG_PER_MND * r.rate);
+    const owed = afmRoundMoney((f.kg - Math.min(f.deliveredKg, f.kg)) / HF_KG_PER_MND * r.rate);
     return `${esc(hfPartyName(f.partyId))}: <b>${round1(f.kg)} kg</b>${f.deliveredKg ? ` (${round1(f.deliveredKg)} kg handed)` : ''}${r.rate && owed ? ` - ${esc(hfPartyName(r.taker))} owes <b>${fmtRs(owed)}</b>` : ''}`;
   });
   box.classList.toggle('hf-err', r.rest < -0.001);
@@ -1215,7 +1217,7 @@ function hlRenderExtra(crop) {
       const fx = (l.fixed || []).reduce((n, f) => n + Number(f.kg), 0);
       return `<div class="hf-card lot"><h4>${esc(l.name)} - ${round1(tot)} kg</h4>
         <div class="sub">${esc(hfPartyName(l.takerId))} took all ${acts.length} entries and keeps ${round1(Math.max(0, tot - fx))} kg.<br>${(l.fixed || []).map(f => `${esc(hfPartyName(f.partyId))} gets ${round1(f.kg)} kg${f.deliveredKg ? ' (' + round1(f.deliveredKg) + ' handed)' : ''}`).join(' - ')}${l.rate ? '<br>Valued at ' + fmtRs(l.rate) + '/mnd' : '<br><b style="color:#856404">No rate set: not counted in the balance yet</b>'}</div>
-        <div class="btns"><button class="edit-btn" onclick="hlOpenLot('${l.id}')">Edit</button></div></div>`;
+        <div class="btns"><button class="edit-btn" onclick="hlOpenLot(${jsq(l.id)})">Edit</button></div></div>`;
     }).join('');
   }
   if(sales.length) {
@@ -1223,7 +1225,7 @@ function hlRenderExtra(crop) {
       const split = (s.shares || []).map(sh => `${esc(hfPartyName(sh.partyId))} ${round1(sh.pct)}% = ${fmtRs((s.amount || 0) * sh.pct / 100)}`).join(' - ');
       return `<div class="hf-card"><h4>${fmtDate(s.date)} - ${esc(s.crop || '')} - ${fmtRs(s.amount)}</h4>
         <div class="sub">${s.buyer ? 'Buyer: ' + esc(s.buyer) : 'Cash sale'} - ${(s.actIds || []).length} entries<br>Gross ${round1(s.grossKg)} kg, buyer cut ${round1(s.cutKg)} kg, net ${round1(s.netKg)} kg @ ${fmtRs(s.rate)}/mnd${s.deductions ? ', kept by buyer ' + fmtRs(s.deductions) : ''}<br>Collected by ${esc(hfPartyName(s.receivedBy))}${s.buyer ? ` - received ${fmtRs(s.received)}${s.amount - s.received > 0.5 ? ', balance ' + fmtRs(s.amount - s.received) + ' in Khata' : ''}` : ''}<br>Proceeds: ${split}</div>
-        <div class="btns"><button class="edit-btn" onclick="hlOpenSale('${s.id}')">Edit</button><button class="del-btn" onclick="hlDeleteSale('${s.id}')">Delete</button></div></div>`;
+        <div class="btns"><button class="edit-btn" onclick="hlOpenSale(${jsq(s.id)})">Edit</button><button class="del-btn" onclick="hlDeleteSale(${jsq(s.id)})">Delete</button></div></div>`;
     }).join('');
   }
   el.innerHTML = html;
@@ -1232,7 +1234,7 @@ function hlRenderExtra(crop) {
 // ================================================================
 // SETTLEMENT: who took what, who owes whom
 // ================================================================
-renderSettlementGrain = function() {
+function renderSettlementGrain() {
   const el = document.getElementById('settlement-grain-list');
   if(!el) return;
   const items = hfPositions();
@@ -1267,7 +1269,7 @@ renderSettlementGrain = function() {
     const note = it.unresolved ? '<div style="font-size:12px;color:#856404;margin-top:4px">The partner share for these fields could not be resolved (check Partners and their assigned fields). This grain is not valued until that is fixed.</div>'
       : it.covered ? '<div style="font-size:12px;color:#856404;margin-top:4px">A Partner Split already covers this crop, so it is not counted a second time.</div>'
       : (!it.rate ? '<div style="font-size:12px;color:#856404;margin-top:4px">Enter a rate per maund to count this in the balance.</div>' : '');
-    const rateInput = it.kind === 'pool' ? `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:12px;color:var(--g4)">Rate Rs/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${it.rate || ''}" placeholder="0" onchange="setGrainRate('${encodeURIComponent(it.key)}', this.value)">${it.rate && it.rateSrc && it.rateSrc !== 'set by you' ? `<span style="font-size:11px;color:var(--g4)">from ${esc(it.rateSrc)} - type a rate to override</span>` : ''}</div>` : `<div style="font-size:12px;color:var(--g4);margin-top:4px">Lot rate ${it.rate ? fmtRs(it.rate) + '/mnd' : 'not set'}. Change it from the Harvest Ledger.</div>`;
+    const rateInput = it.kind === 'pool' ? `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:12px;color:var(--g4)">Rate Rs/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${it.rate || ''}" placeholder="0" onchange="setGrainRate(${jsq(encodeURIComponent(it.key))}, this.value)">${it.rate && it.rateSrc && it.rateSrc !== 'set by you' ? `<span style="font-size:11px;color:var(--g4)">from ${esc(it.rateSrc)} - type a rate to override</span>` : ''}</div>` : `<div style="font-size:12px;color:var(--g4);margin-top:4px">Lot rate ${it.rate ? fmtRs(it.rate) + '/mnd' : 'not set'}. Change it from the Harvest Ledger.</div>`;
     return `<div class="hf-card ${it.kind === 'lot' ? 'lot' : ''}"><h4>${it.kind === 'lot' ? '' : '🌾 '}${esc(it.label)}</h4>
       <table class="hf-tbl"><tr><th>Party</th><th>Holds kg</th><th>Entitled kg</th><th>Extra kg</th></tr>${rows}</table>${rateInput}${note}</div>`;
   }).join('') || '<div style="font-size:12px;color:var(--g4)">No grain handed to You or a partner yet.</div>';
@@ -1277,7 +1279,7 @@ renderSettlementGrain = function() {
       <div class="sub">${s.buyer ? esc(s.buyer) : 'Cash sale'}: net ${round1(s.netKg)} kg after ${round1(s.cutKg)} kg cut. Collected by <b>${esc(hfPartyName(s.receivedBy))}</b>.<br>${(s.shares || []).map(sh => `${esc(hfPartyName(sh.partyId))} ${round1(sh.pct)}% = ${fmtRs(s.amount * sh.pct / 100)}`).join(' - ')}</div></div>`).join('');
   }
   el.innerHTML = html;
-};
+}
 
 // ================================================================
 // Keep the main Activities screen from breaking harvest links
