@@ -55,7 +55,9 @@ const INPUT_PURCHASES = (() => {
   }
 
   function item(id, s = S) { ensureState(s); return s.inputCatalog.find(x => String(x.id) === String(id)) || null; }
-  function unitFor(it, unitId) { return (it?.units || []).find(u => String(u.id) === String(unitId)) || null; }
+  // The item's own units plus farm-wide units of the same type (Settings > Units & conversions).
+  function unitsOf(it) { return typeof UNITS !== 'undefined' ? UNITS.mergeItemUnits(it?.units, it?.baseUnit, S, it?.allowedUnits) : (it?.units || []); }
+  function unitFor(it, unitId) { return unitsOf(it).find(u => String(u.id) === String(unitId)) || null; }
   function fundingRowsHtml(prefix, rows = []) {
     const partners = (S.partners || []).slice().sort((a,b) => a.name.localeCompare(b.name));
     const values = rows.length ? rows : [{partnerId:partners[0]?.id || '', amount:''}];
@@ -482,10 +484,10 @@ const INPUT_PURCHASES = (() => {
   function onItemChange(prefix) {
     const it=item(document.getElementById(`${prefix}-item`)?.value);
     const unit=document.getElementById(`${prefix}-unit`); if(!unit) return;
-    unit.innerHTML=it?it.units.map(u=>`<option value="${esc(u.id)}">${esc(u.label)}</option>`).join(''):'<option value="">Choose item first</option>';
+    unit.innerHTML=it?unitsOf(it).map(u=>`<option value="${esc(u.id)}">${esc(u.label)}</option>`).join(''):'<option value="">Choose item first</option>';
     if(it) {
-      const pref=it.units.find(u=>u.factor===it.marketUnitFactor) || it.units[0];
-      unit.value=pref?.id||it.units[0]?.id||'';
+      const choices=unitsOf(it), pref=choices.find(u=>u.factor===it.marketUnitFactor) || choices[0];
+      unit.value=pref?.id||choices[0]?.id||'';
       const supplier=document.getElementById(`${prefix}-supplier`); if(supplier && it.lastSupplierId) supplier.value=it.lastSupplierId;
       const quote=!(_historicalEntryForm&&prefix==='ap')&&it.marketItemId&&MARKET_INTEL.getInput(it.marketItemId);
       const rate=document.getElementById(`${prefix}-rate`);
@@ -695,7 +697,7 @@ const INPUT_PURCHASES = (() => {
           linked.baseUnit=String(inv.unit||linked.baseUnit||'unit').trim()||'unit';
           linked.units=[{id:'base',label:linked.baseUnit,factor:1},...(linked.units||[]).filter(unit=>!['base','unit','pack'].includes(unit.id)),{id:'pack',label:packLabel,factor:packFactor}];
         }
-        return linked;
+        return syncAllowedUnits(linked,inv);
       }
     }
     const categories={Seed:'Seed',Fertilizer:'Fertilizer',Pesticide:'Spray',Other:'Other input'};
@@ -703,7 +705,7 @@ const INPUT_PURCHASES = (() => {
     ensureState();
     const id=`input-legacy-inventory-${String(inv.id).replace(/[^a-zA-Z0-9_-]/g,'_')}`;
     const existing=S.inputCatalog.find(x=>x.id===id);
-    if(existing) { inv.inputItemId=existing.id; return existing; }
+    if(existing) { inv.inputItemId=existing.id; return syncAllowedUnits(existing,inv); }
     const baseUnit=String(inv.unit||'unit').trim()||'unit';
     const category=type==='Spray'?'Pesticide':type;
     const packLabel=String(inv.purchaseUnitLabel||inv.packLabel||'').trim();
@@ -713,7 +715,13 @@ const INPUT_PURCHASES = (() => {
     let marketItemId=`legacy_inventory_${String(inv.id).replace(/[^a-zA-Z0-9_-]/g,'_')}`;
     if(typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.ensureInputItem) marketItemId=MARKET_INTEL.ensureInputItem({id:marketItemId,label:inv.name,unit:`per ${baseUnit}`,category,emoji:type==='Seed'?'🌱':'🧪',inputCatalogId:id});
     const linked={id,marketItemId,kind:'legacy_inventory',legacyInventoryId:String(inv.id),inventoryCategory:inv.category,name:String(inv.name||'Inventory input'),category,aliases:[],baseUnit,units,marketUnitFactor:1,quoteUnit:baseUnit,active:true,lastPurchasedAt:'',lastSupplierId:''};
+    syncAllowedUnits(linked,inv);
     S.inputCatalog.push(linked); inv.inputItemId=id; save();
+    return linked;
+  }
+  // The inventory item's own choice of farm units carries over to its purchase-catalogue twin.
+  function syncAllowedUnits(linked,inv) {
+    if(Array.isArray(inv.allowedUnits)) linked.allowedUnits=inv.allowedUnits.slice(); else delete linked.allowedUnits;
     return linked;
   }
 
