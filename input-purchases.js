@@ -815,8 +815,8 @@ const INPUT_PURCHASES = (() => {
     if(!S.dataMeta.inputBackfillBackupDone) {
       if(typeof exportData!=='function') { toast('Export a farm backup before adding historical input details.'); return; }
       const ok=await exportData();
-      if(!ok) { toast('Backfill was not opened. Save a backup, then try again.'); return; }
-      S.dataMeta.inputBackfillBackupDone=true; save();
+      if(ok) { S.dataMeta.inputBackfillBackupDone=true; save(); }
+      else if(!confirm('A backup could not be saved on this device. Continue adding details without a fresh backup?')) { toast('Backfill was not opened. Save a backup, then try again.'); return; }
     }
     openBackfill(activityId);
   }
