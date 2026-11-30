@@ -637,7 +637,7 @@ const INPUT_PURCHASES = (() => {
     const result=confirmAndCommit(input);
     if(result.ok) {
       save(); closeModalAct();
-      if(input.destination==='store') { renderInventory(); toast(result.record.status==='incomplete'?'Saved as incomplete; no stock or quote added.':'Purchase added to store. Crop costs are recorded when used.'); showPage('inventory'); }
+      if(input.destination==='store') { refreshViews(); toast(result.record.status==='incomplete'?'Saved as incomplete; no stock or quote added.':'Purchase added to store. Crop costs are recorded when used.'); showPage('inventory'); }
       else { renderLedger(); renderDash(); toast(result.record.status==='incomplete'?'Field cost saved with incomplete purchase details.':'Input use and purchase details saved.'); }
     } else if(result.error) toast(`⚠️ ${result.error}`);
     return result;
@@ -735,7 +735,7 @@ const INPUT_PURCHASES = (() => {
     const input=readForm('ap',old?.activityType||selectedItem?.category||'');
     if(old?.legacyBackfill&&input.destination!=='field_now') { toast('Backfilled historical field costs must stay linked to their original field activity.'); return {ok:false}; }
     const result=confirmAndCommit(input,id?{id}:{});
-    if(result.ok) { save(); closeGenericModal(); renderInventory(); if(typeof MARKET_INTEL!=='undefined') MARKET_INTEL.renderFullPage('market-page-body'); toast(result.record.status==='incomplete'?'Saved as incomplete; no stock or quote added.':'Purchase saved.'); }
+    if(result.ok) { save(); closeGenericModal(); refreshViews(); if(typeof afmHistoryReturnIfAny==='function') afmHistoryReturnIfAny(result.record.id); toast(result.record.status==='incomplete'?'Saved as incomplete; no stock or quote added.':'Purchase saved.'); }
     else if(result.error) toast(`⚠️ ${result.error}`);
     return result;
   }
@@ -831,6 +831,7 @@ const INPUT_PURCHASES = (() => {
     else if(result.error) toast(`⚠️ ${result.error}`);
   }
 
+  function refreshViews() { if(typeof afmRefreshInventoryViews==='function') afmRefreshInventoryViews(); else { renderInventory(); if(typeof MARKET_INTEL!=='undefined') MARKET_INTEL.renderFullPage('market-page-body'); } }
   function editPurchase(id) { const old=S.inputPurchases.find(p=>p.id===id); openModal({id,backfill:!!old?.legacyBackfill,type:old?.activityType||'Other input'}); }
   function deletePurchase(id) {
     const rec=S.inputPurchases.find(p=>p.id===id); if(!rec) return;
@@ -839,11 +840,12 @@ const INPUT_PURCHASES = (() => {
     if(removed?.ok===false) { toast(`⚠️ ${removed.error}`); return; }
     MARKET_INTEL.removeSourceQuote(id); if(typeof khSyncInputPurchase==='function') khSyncInputPurchase(null,id);
     const act=S.activities.find(a=>a.inputPurchaseId===id); if(act){delete act.inputPurchaseId;delete act.inputPurchaseDetails;}
-    save(); renderInventory(); MARKET_INTEL.renderFullPage('market-page-body'); toast('Purchase removed; linked legacy cost retained.');
+    save(); refreshViews(); if(typeof afmHistoryReturnIfAny==='function') afmHistoryReturnIfAny(id); toast('Purchase removed; linked legacy cost retained.');
   }
 
   function purchaseReportRows() {
     ensureState();
+    if(typeof afmEnsureMoveIds==='function') afmEnsureMoveIds();
     const rows=[];
     (S.inputPurchases||[]).filter(p=>p.status!=='deleted').forEach(p=>{
       const details=legacyFundingDetails(p,S), currency=p.currency||afmCurrencyLabel();
@@ -864,7 +866,7 @@ const INPUT_PURCHASES = (() => {
       const currency=m.currency||afmCurrencyLabel();
       const partners=(m.partnerContributions||[]).map(x=>`${x.partnerName||((S.partners||[]).find(p=>String(p.id)===String(x.partnerId))?.name)||'Partner'} paid ${currency} ${Number(x.amount||0).toLocaleString()}`);
       const whoPaid=isOpening?'Opening-stock valuation; no cash payment recorded':m.fundingModelV1?[m.ownerPaidAmount?`You paid ${currency} ${Number(m.ownerPaidAmount).toLocaleString()}`:'',m.ownerCreditAmount?`Your supplier credit ${currency} ${Number(m.ownerCreditAmount).toLocaleString()}`:'',...partners].filter(Boolean).join(' · '):m.paidBy?`${m.paidBy==='owner'?'You paid':m.paidBy==='partner'?'Partner paid':'Split payer (saved)'}`:'Original payer details retained';
-      rows.push({id:`move:${inv.id}:${m.id||m.date}`,source:isOpening?'Opening balance':'Inventory movement',purchaseId:'',date:m.date||'',item:inv.name||'Inventory item',enteredQuantity:m.enteredQuantity??m.qty??'',enteredUnit:m.enteredUnit||inv.unit||'',baseQuantity:Number(m.qty)||0,baseUnit:inv.unit||'',total,currency,unitCost:Number(m.unitCost)||0,supplier:m.supplier||inv.supplier||'',whoPaid:whoPaid||'Original payer details retained',costShare:'',location:isOpening?'Opening balance':'Inventory',fields:'',crop:'',status:isOpening?'opening':'complete',legacy:!m.fundingModelV1});
+      rows.push({id:`move:${inv.id}:${m.id||m.date}`,invId:inv.id,moveId:m.id||'',source:isOpening?'Opening balance':'Inventory movement',purchaseId:'',date:m.date||'',item:inv.name||'Inventory item',enteredQuantity:m.enteredQuantity??m.qty??'',enteredUnit:m.enteredUnit||inv.unit||'',baseQuantity:Number(m.qty)||0,baseUnit:inv.unit||'',total,currency,unitCost:Number(m.unitCost)||0,supplier:m.supplier||inv.supplier||'',whoPaid:whoPaid||'Original payer details retained',costShare:'',location:isOpening?'Opening balance':'Inventory',fields:'',crop:'',status:isOpening?'opening':'complete',legacy:!m.fundingModelV1});
     }));
     (S.activities||[]).filter(a=>!a.inputPurchaseId&&!a.inputPurchaseDetails&&afmIsMoneyActivityCompat(a)&&(['Seed','Fertilizer','Spray','Expense','Other input'].includes(a.type)||a.itemId||a.itemName||a.qty||a.itemUnit)).forEach(a=>{
       const details=legacyFundingDetails(a,S), currency=a.currency||afmCurrencyLabel(), payer=details.legacyPayer||a.paidBy||'';
@@ -904,7 +906,7 @@ const INPUT_PURCHASES = (() => {
       return `<article class="pr-card"><div class="pr-card-top"><div class="pr-title-block"><time>${esc(row.date||'Date not set')}</time><h4>${esc(row.item)}</h4><p>${esc(row.source)}${row.crop?` · ${esc(row.crop)}`:''}${row.fields?` · ${esc(row.fields)}`:''}</p></div><div class="pr-total">${total}</div></div>
         <div class="pr-facts"><div><small>Bought</small><b>${esc(entered)}</b></div><div><small>Stock equivalent</small><b>${esc(stock)}</b></div><div><small>Cost per unit</small><b>${unitCost}</b></div></div>
         <div class="pr-funding"><small>Funding recorded</small><p>${esc(row.whoPaid||'Original payment detail retained')}</p>${row.costShare?`<span>${esc(row.costShare)}</span>`:''}</div>
-        <div class="pr-card-foot"><span>${esc(row.location)}${row.status==='incomplete'?' · Incomplete':''}</span><span>${esc(row.supplier||'No supplier')}</span>${row.purchaseId?`<button class="pr-edit" onclick="INPUT_PURCHASES.editPurchase(${jsq(row.purchaseId)})">Edit</button>`:''}</div></article>`;
+        <div class="pr-card-foot"><span>${esc(row.location)}${row.status==='incomplete'?' · Incomplete':''}</span><span>${esc(row.supplier||'No supplier')}</span>${row.purchaseId?`<button class="pr-edit" onclick="INPUT_PURCHASES.editPurchase(${jsq(row.purchaseId)})">Edit</button><button class="pr-edit pr-del" onclick="INPUT_PURCHASES.deletePurchase(${jsq(row.purchaseId)})">Delete</button>`:row.moveId?`<button class="pr-edit" onclick="openEditInventoryMove(${jsq(row.invId)},${jsq(row.moveId)},'ledger')">Edit</button><button class="pr-edit pr-del" onclick="deleteInventoryMove(${jsq(row.invId)},${jsq(row.moveId)},'ledger')">Delete</button>`:''}</div></article>`;
     }).join('');
     return `<section class="pr-wrap" aria-label="Purchase by item report"><header class="pr-summary"><div><span>TRANSACTION HISTORY</span><h3>Purchases by item</h3><p>${selected.length} matching record${selected.length===1?'':'s'}</p></div><strong>${esc(totalLabel)}</strong></header>
       <div class="pr-filters"><label class="pr-filter-field">Item<select class="fsel" id="pr-item" onchange="INPUT_PURCHASES.refreshPurchaseReport()"><option value="">All items</option>${names.map(name=>`<option value="${esc(name)}" ${name===itemFilter?'selected':''}>${esc(name)}</option>`).join('')}</select></label><div class="pr-date-filters"><label class="pr-filter-field">From<input class="fi" type="date" id="pr-from" value="${esc(from)}" onchange="INPUT_PURCHASES.refreshPurchaseReport()"></label><label class="pr-filter-field">To<input class="fi" type="date" id="pr-to" value="${esc(to)}" onchange="INPUT_PURCHASES.refreshPurchaseReport()"></label></div></div>

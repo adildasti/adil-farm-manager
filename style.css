@@ -1515,3 +1515,4 @@ html[data-theme="light"] .net-pill.offline{background:var(--status-danger-bg);co
 .ai-notebook-actions .ai-notebook-remove{color:var(--status-danger-ink)}
 .ai-notebook-more{padding:9px 13px;border-top:1px solid var(--g2)}
 @media(max-width:390px){.ai-auto-control{padding:11px}.ai-notebook-item{align-items:flex-start;flex-direction:column}.ai-notebook-actions{align-self:flex-end}.ai-dash-bottom>span{max-width:58%}}
+.pr-edit+.pr-edit{margin-left:6px}.pr-del{color:var(--rd,#b3261e)}

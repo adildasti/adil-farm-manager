@@ -5079,7 +5079,7 @@ function saveEditAct(id) {
     MARKET_INTEL.recordHarvestSaleQuote({id,sourceRecordId:id,crop:updated.crop,quantity:updated.realizedSaleQty,rate:updated.realizedSaleRate,date:updated.date});
   }
   refreshCycleHarvestState();
-  save(); closeGenericModal(); renderLedger(); renderDash(); renderLedgerDerivedViewsIfActive(); toast('✅ Activity updated'); _cplReturnIfAny();
+  save(); closeGenericModal(); renderLedger(); renderDash(); renderLedgerDerivedViewsIfActive(); afmRefreshInventoryViews(); toast('✅ Activity updated'); _cplReturnIfAny(); afmHistoryReturnIfAny(id);
 }
 
 const REGISTER_MANAGED_SOURCES = ['harvestSac','cottonPicking','cottonPickerPayment','khata'];
@@ -5096,7 +5096,7 @@ function deleteAct(id) {
   if(target && target.inventoryUse) restoreInventory(target);
   S.activities = S.activities.filter(a => a.id !== id);
   refreshCycleHarvestState();
-  save(); closeGenericModal(); renderLedger(); renderDash(); renderLedgerDerivedViewsIfActive(); toast('Activity deleted'); _cplReturnIfAny();
+  save(); closeGenericModal(); renderLedger(); renderDash(); renderLedgerDerivedViewsIfActive(); afmRefreshInventoryViews(); toast('Activity deleted'); _cplReturnIfAny(); afmHistoryReturnIfAny(id);
 }
 
 function repeatActivity(id) {
@@ -8587,7 +8587,7 @@ function saveInventoryItem() {
   if(!existingItem && !item.openingBalance && typeof khPurchaseFromForm === 'function') {
     khPurchaseFromForm('iv', {supplier:item.supplier, date:item.purchaseDate || todayStr(), total:Math.round((item.qty||0)*(item.costPerUnit||0)*100)/100, item:item.name, qty:item.qty||'', unit:item.unit||'', rate:item.costPerUnit||'', invId:item.id});
   }
-  save(); closeGenericModal(); renderInventory(); renderDashIfActive();
+  save(); closeGenericModal(); afmRefreshInventoryViews();
   toast(_editInvId?'✅ Item updated':'✅ Item added'); _editInvId=null;
 }
 
@@ -8629,20 +8629,167 @@ function saveRestock(id) {
   item.paidBy = document.getElementById('rs-paidby').value || item.paidBy || 'owner';
   (item.moves = item.moves || []).push({id:uid(), date:item.purchaseDate, type:'purchase', qty:add, unitCost:cost, paidBy:item.paidBy, note:item.supplier || ''});
   if(typeof khPurchaseFromForm === 'function') khPurchaseFromForm('rs', {supplier:item.supplier, date:item.purchaseDate, total:Math.round(add*cost*100)/100, item:item.name, qty:add, unit:item.unit||'', rate:cost||'', invId:item.id});
-  save(); closeGenericModal(); renderInventory(); renderDashIfActive(); toast('✅ Stock added');
+  save(); closeGenericModal(); afmRefreshInventoryViews(); toast('✅ Stock added');
+}
+
+// ---- Stock history: edit / delete individual entries -------------------
+// ---- One refresh for every screen that shows stock or purchases ------
+// Inventory page (+ its purchase list), dashboard alerts, Market Prices list, Ledger and cycle views.
+let _afmHistoryCtx = null;
+function afmRefreshInventoryViews() {
+  try { renderInventory(); } catch(e) { console.error(e); }
+  try { renderDashIfActive(); } catch(e) { console.error(e); }
+  try { if(typeof MARKET_INTEL !== 'undefined' && document.getElementById('market-page-body')) MARKET_INTEL.renderFullPage('market-page-body'); } catch(e) { console.error(e); }
+  try { if(document.getElementById('page-ledger')?.classList.contains('active')) renderLedger(); } catch(e) { console.error(e); }
+  try { renderLedgerDerivedViewsIfActive(); } catch(e) { console.error(e); }
+}
+// Remember which stock history an edit/delete started from, so it reopens (fresh) once that record is saved or removed.
+function afmOpenFromHistory(itemId, recordId, action) {
+  _afmHistoryCtx = {itemId, recordId};
+  if(action === 'editPurchase') INPUT_PURCHASES.editPurchase(recordId);
+  else if(action === 'deletePurchase') INPUT_PURCHASES.deletePurchase(recordId);
+  else if(action === 'editAct') editAct(recordId);
+  else if(action === 'deleteAct') deleteAct(recordId);
+}
+function afmHistoryReturnIfAny(recordId) {
+  const c = _afmHistoryCtx; if(!c || String(c.recordId) !== String(recordId)) return;
+  _afmHistoryCtx = null;
+  if((S.inventory || []).some(x => x.id === c.itemId)) openInventoryHistory(c.itemId);
+}
+// Older moves saved before ids existed get one so they can be addressed safely.
+function afmEnsureMoveIds() {
+  (S.inventory || []).forEach(inv => { if(Array.isArray(inv.moves)) inv.moves.forEach(m => { if(m && !m.id) m.id = uid(); }); });
+}
+// 'purchase' = owned by an Input Purchase record, 'activity' = owned by a field activity, 'manual' = free to edit here
+function afmMoveOwner(m) {
+  if(m && m.inputPurchaseId && (S.inputPurchases || []).some(p => p.id === m.inputPurchaseId)) return 'purchase';
+  if(m && m.type === 'use' && m.activityId && (S.activities || []).some(a => a.id === m.activityId)) return 'activity';
+  return 'manual';
+}
+function afmMoveIsCosted(m) { return !!m && (m.type === 'purchase' || m.type === 'opening_balance') && Number(m.unitCost) > 0 && Number(m.qty) > 0; }
+// Re-weigh the item's average cost when a costed entry is removed (newCost/newQty = replacement, or 0 to just remove)
+function afmReweighCost(item, qtyBefore, oldQty, oldCost, newQty, newCost, qtyAfter) {
+  if(!(qtyAfter > 0)) return;
+  const value = (Number(qtyBefore) || 0) * (Number(item.costPerUnit) || 0) - (oldQty > 0 && oldCost > 0 ? oldQty * oldCost : 0) + (newQty > 0 && newCost > 0 ? newQty * newCost : 0);
+  item.costPerUnit = Math.round(Math.max(0, value) / qtyAfter * 1e6) / 1e6;
+}
+function afmSettleItemStatus(item) {
+  if(item.qty === null || item.qty === undefined) return;
+  if(item.qty <= 0) item.status = 'finished';
+  else if(item.status === 'finished') item.status = 'active';
+}
+function afmDeleteInventoryMove(itemId, moveId) {
+  const item = (S.inventory || []).find(x => x.id === itemId); if(!item) return {ok:false, error:'Item not found.'};
+  const moves = item.moves || [], idx = moves.findIndex(m => m.id === moveId);
+  if(idx < 0) return {ok:false, error:'Entry not found.'};
+  const m = moves[idx];
+  if(afmMoveOwner(m) !== 'manual') return {ok:false, error:'This entry belongs to a purchase or field activity. Change it there so costs stay in sync.'};
+  const tracked = item.qty !== null && item.qty !== undefined;
+  const qtyBefore = Number(item.qty) || 0, delta = Number(m.qty) || 0;
+  const qtyAfter = Math.round((qtyBefore - delta) * 1000) / 1000;
+  if(tracked && qtyAfter < -1e-8) return {ok:false, error:`Only ${qtyBefore} ${item.unit || ''} is in stock now, so this entry of ${delta} ${item.unit || ''} cannot be removed. Record a stock adjustment instead.`};
+  const before = cloneForAudit({...m, itemId});
+  if(tracked) { if(afmMoveIsCosted(m)) afmReweighCost(item, qtyBefore, m.qty, m.unitCost, 0, 0, qtyAfter); item.qty = Math.max(0, qtyAfter); afmSettleItemStatus(item); }
+  item.moves = moves.filter(x => x.id !== moveId);
+  recordAuditTrail('inventoryMove', moveId, 'delete', before, null);
+  return {ok:true, move:m};
+}
+function afmUpdateInventoryMove(itemId, moveId, patch) {
+  const item = (S.inventory || []).find(x => x.id === itemId); if(!item) return {ok:false, error:'Item not found.'};
+  const m = (item.moves || []).find(x => x.id === moveId); if(!m) return {ok:false, error:'Entry not found.'};
+  if(afmMoveOwner(m) !== 'manual') return {ok:false, error:'This entry belongs to a purchase or field activity. Change it there so costs stay in sync.'};
+  const newQty = Number(patch.qty);
+  if(!isFinite(newQty) || newQty === 0) return {ok:false, error:'Enter a quantity.'};
+  if((m.type === 'purchase' || m.type === 'opening_balance' || m.type === 'return') && newQty < 0) return {ok:false, error:'Quantity must be positive for this entry.'};
+  if(m.type === 'use' && newQty > 0) return {ok:false, error:'Quantity must be negative (stock going out) for a use entry.'};
+  const newCost = patch.unitCost === '' || patch.unitCost === null || patch.unitCost === undefined ? 0 : Number(patch.unitCost);
+  if(!isFinite(newCost) || newCost < 0) return {ok:false, error:'Unit cost cannot be negative.'};
+  const tracked = item.qty !== null && item.qty !== undefined;
+  const qtyBefore = Number(item.qty) || 0, oldQty = Number(m.qty) || 0;
+  const qtyAfter = Math.round((qtyBefore - oldQty + newQty) * 1000) / 1000;
+  if(tracked && qtyAfter < -1e-8) return {ok:false, error:`That would leave stock at ${qtyAfter} ${item.unit || ''}. Reduce the change or record a stock adjustment.`};
+  const before = cloneForAudit({...m, itemId});
+  const costed = m.type === 'purchase' || m.type === 'opening_balance';
+  if(tracked) {
+    if(costed) afmReweighCost(item, qtyBefore, afmMoveIsCosted(m) ? oldQty : 0, Number(m.unitCost) || 0, newQty, newCost, qtyAfter);
+    item.qty = Math.max(0, qtyAfter); afmSettleItemStatus(item);
+  }
+  m.qty = newQty;
+  if(patch.date) m.date = String(patch.date);
+  m.note = String(patch.note || '');
+  if(costed) { m.unitCost = newCost; if(m.total !== undefined) m.total = Math.round(newQty * newCost * 100) / 100; }
+  m.editedAt = new Date().toISOString();
+  recordAuditTrail('inventoryMove', moveId, 'update', before, {...m, itemId});
+  return {ok:true, move:m};
 }
 
 function openInventoryHistory(id) {
   const item = (S.inventory||[]).find(x=>x.id===id); if(!item) return;
-  const label = {purchase:'Bought', use:'Used', return:'Returned', adjust:'Adjusted'};
+  afmEnsureMoveIds();
+  const label = {purchase:'Bought', use:'Used', return:'Returned', adjust:'Adjusted', opening_balance:'Opening stock'};
   const moves = [...(item.moves||[])].sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const btn = (txt, fn, cls) => `<button class="${cls||''}" onclick="${fn}" style="background:var(--g1);color:var(--g7);border:none;border-radius:6px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">${txt}</button>`;
+  const actions = m => {
+    const owner = afmMoveOwner(m);
+    if(owner === 'purchase') return btn('✏️ Edit purchase', `afmOpenFromHistory(${jsq(item.id)},${jsq(m.inputPurchaseId)},'editPurchase')`) + btn('🗑 Delete purchase', `afmOpenFromHistory(${jsq(item.id)},${jsq(m.inputPurchaseId)},'deletePurchase')`);
+    if(owner === 'activity') return btn('✏️ Edit activity', `afmOpenFromHistory(${jsq(item.id)},${jsq(m.activityId)},'editAct')`) + btn('🗑 Delete activity', `afmOpenFromHistory(${jsq(item.id)},${jsq(m.activityId)},'deleteAct')`);
+    return btn('✏️ Edit', `openEditInventoryMove(${jsq(item.id)},${jsq(m.id)})`) + btn('🗑 Delete', `deleteInventoryMove(${jsq(item.id)},${jsq(m.id)},'history')`);
+  };
   document.getElementById('generic-modal-title').textContent = `📜 ${item.name} - stock history`;
   document.getElementById('generic-modal-body').innerHTML = `
     <div style="background:var(--g1);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:13px">In stock: <strong>${item.qty ?? '?'} ${esc(item.unit||'')}</strong></div>
-    ${moves.map(m => `<div class="cpl-row" style="cursor:default"><div class="cpl-top"><span style="font-weight:700">${label[m.type]||m.type}</span><span class="cpl-date">${m.date ? fmtDate(m.date) : ''}</span><span class="cpl-amt ${m.qty < 0 ? 'neg' : 'pos'}">${m.qty > 0 ? '+' : ''}${round1(m.qty)} ${esc(item.unit||'')}</span></div>
-      <div class="cpl-sub"><span>${m.unitCost ? fmtRs(m.unitCost) + '/' + esc(item.unit||'unit') : ''}${m.crop ? ' - ' + esc(m.crop) : ''}${m.fields && m.fields.length ? ' - ' + esc(m.fields.join(', ')) : ''}</span><span>${esc(m.note||'')}</span></div></div>`).join('') || '<div class="cpl-empty">No movements recorded yet.</div>'}
+    ${moves.map(m => `<div class="cpl-row" style="cursor:default"><div class="cpl-top"><span style="font-weight:700">${label[m.type]||esc(m.type)}${m.editedAt?' <span style="font-weight:400;font-size:11px;color:var(--g4)">(edited)</span>':''}</span><span class="cpl-date">${m.date ? fmtDate(m.date) : ''}</span><span class="cpl-amt ${m.qty < 0 ? 'neg' : 'pos'}">${m.qty > 0 ? '+' : ''}${round1(m.qty)} ${esc(item.unit||'')}</span></div>
+      <div class="cpl-sub"><span>${m.unitCost ? fmtRs(m.unitCost) + '/' + esc(item.unit||'unit') : ''}${m.crop ? ' - ' + esc(m.crop) : ''}${m.fields && m.fields.length ? ' - ' + esc(m.fields.join(', ')) : ''}</span><span>${esc(m.note||'')}</span></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${actions(m)}</div></div>`).join('') || '<div class="cpl-empty">No movements recorded yet.</div>'}
     <button class="btn-s" onclick="closeGenericModal()">Close</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
+}
+
+function _afmAfterMoveChange(itemId, from) {
+  save(); afmRefreshInventoryViews();
+  if(from === 'history' && (S.inventory || []).some(x => x.id === itemId)) openInventoryHistory(itemId); else closeGenericModal();
+}
+function deleteInventoryMove(itemId, moveId, from) {
+  const item = (S.inventory || []).find(x => x.id === itemId); const m = (item?.moves || []).find(x => x.id === moveId); if(!m) return;
+  const unit = item.unit || '';
+  const effect = item.qty !== null && item.qty !== undefined ? `\n\nStock will change from ${item.qty} to ${Math.round(((Number(item.qty) || 0) - (Number(m.qty) || 0)) * 1000) / 1000} ${unit}.` : '';
+  const khata = m.type === 'purchase' ? '\n\nIf you recorded this purchase in a supplier Khata, correct it there too.' : '';
+  if(!confirm(`Delete this ${m.type === 'opening_balance' ? 'opening stock' : m.type} entry (${m.qty > 0 ? '+' : ''}${m.qty} ${unit}, ${m.date || 'no date'})?${effect}${khata}`)) return;
+  const r = afmDeleteInventoryMove(itemId, moveId);
+  if(!r.ok) { toast(`⚠️ ${r.error}`); return; }
+  _afmAfterMoveChange(itemId, from); toast('Entry deleted');
+}
+let _editMoveCtx = null;
+function openEditInventoryMove(itemId, moveId, from) {
+  const item = (S.inventory || []).find(x => x.id === itemId); const m = (item?.moves || []).find(x => x.id === moveId); if(!m) return;
+  _editMoveCtx = {itemId, moveId, from: from || 'history'};
+  const costed = m.type === 'purchase' || m.type === 'opening_balance';
+  const hint = {purchase:'Stock bought (positive).', opening_balance:'Stock already on hand (positive).', adjust:'Use + to add stock, − to take it out.', use:'Stock used (negative).', return:'Stock returned (positive).'}[m.type] || '';
+  document.getElementById('generic-modal-title').textContent = `✏️ Edit entry: ${item.name}`;
+  document.getElementById('generic-modal-body').innerHTML = `
+    <div style="background:var(--g1);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px">In stock now: <strong>${item.qty ?? '?'} ${esc(item.unit||'')}</strong></div>
+    <div class="frow">
+      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="em-date" value="${esc(m.date||'')}"></div>
+      <div class="fg"><label class="fl">Quantity (${esc(item.unit||'units')})</label><input class="fi" type="number" step="any" id="em-qty" value="${esc(m.qty)}"></div>
+    </div>
+    <div style="font-size:12px;color:var(--g4);margin:-4px 0 10px">${hint} Stock on hand updates by the difference.</div>
+    ${costed ? `<div class="fg"><label class="fl">Cost per unit (Rs)</label><input class="fi" type="number" step="any" id="em-cost" value="${esc(m.unitCost||'')}"></div>` : ''}
+    <div class="fg"><label class="fl">Note</label><input class="fi" id="em-note" value="${esc(m.note||'')}"></div>
+    <button class="btn-p" onclick="saveEditInventoryMove()">💾 Save changes</button>
+    <button class="btn-s" onclick="${_editMoveCtx.from==='history' ? `openInventoryHistory(${jsq(itemId)})` : 'closeGenericModal()'}">Cancel</button>`;
+  document.getElementById('generic-modal').classList.remove('hidden');
+}
+function saveEditInventoryMove() {
+  if(!_editMoveCtx) return;
+  const {itemId, moveId, from} = _editMoveCtx;
+  const r = afmUpdateInventoryMove(itemId, moveId, {
+    date: document.getElementById('em-date').value,
+    qty: document.getElementById('em-qty').value,
+    unitCost: document.getElementById('em-cost') ? document.getElementById('em-cost').value : '',
+    note: document.getElementById('em-note').value.trim()
+  });
+  if(!r.ok) { toast(`⚠️ ${r.error}`); return; }
+  _editMoveCtx = null; _afmAfterMoveChange(itemId, from); toast('✅ Entry updated');
 }
 
 // Take stock out when an activity uses it
@@ -8790,14 +8937,14 @@ function saveQtyAdjust(id) {
     // Only auto-reactivate if it was auto-finished (qty hit zero), not manually set
     item.status = 'active';
   }
-  save(); closeGenericModal(); renderInventory(); renderDashIfActive();
+  save(); closeGenericModal(); afmRefreshInventoryViews();
   toast(`✅ ${esc(item.name)}: now ${item.qty} ${item.unit}`);
 }
 
 function deleteInventoryItem(id) {
   if(!confirm('Delete this inventory item?')) return;
   S.inventory = (S.inventory||[]).filter(x=>x.id!==id);
-  save(); renderInventory(); toast('Item deleted');
+  save(); afmRefreshInventoryViews(); toast('Item deleted');
 }
 
 function toggleEqFields(cat) {
