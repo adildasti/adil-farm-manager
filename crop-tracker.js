@@ -489,7 +489,7 @@ const CROP_TRACKER = (() => {
             ${ms.criticalNote ? `<div style="font-size:12px;color:#856404;margin-top:2px">⚠️ ${ms.criticalNote}</div>` : ''}
             ${ms.done && ms.notes ? `<div style="font-size:12px;color:var(--g4);margin-top:2px">📝 ${esc(ms.notes)}</div>` : ''}
           </div>
-          ${!ms.done ? `<button onclick="CROP_TRACKER.openLogModal('${t.id}','${ms.key}')"
+          ${!ms.done ? `<button onclick="CROP_TRACKER.openLogModal(${jsq(t.id)},${jsq(ms.key)})"
             style="flex-shrink:0;background:${overdue||today?'var(--gm)':'var(--g1)'};color:${overdue||today?'#fff':'var(--g7)'};border:none;border-radius:7px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600">
             ${overdue||today ? '✓ Log Now' : 'Log'}
           </button>` : ''}
@@ -511,8 +511,8 @@ const CROP_TRACKER = (() => {
               ${kb?.variety ? `<div style="font-size:12px;color:var(--g4);margin-top:1px">Variety: ${kb.variety}</div>` : ''}
             </div>
             <div style="display:flex;gap:6px">
-              ${t.status === 'active' ? `<button onclick="CROP_TRACKER.markComplete('${t.id}')" style="background:var(--gl);color:#fff;border:none;border-radius:7px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600">✓ Done</button>` : ''}
-              <button onclick="CROP_TRACKER.deleteTracker('${t.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:7px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600">🗑</button>
+              ${t.status === 'active' ? `<button onclick="CROP_TRACKER.markComplete(${jsq(t.id)})" style="background:var(--gl);color:#fff;border:none;border-radius:7px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600">✓ Done</button>` : ''}
+              <button onclick="CROP_TRACKER.deleteTracker(${jsq(t.id)})" style="background:var(--rl);color:var(--rd);border:none;border-radius:7px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600">🗑</button>
             </div>
           </div>
           <!-- Progress bar -->
@@ -585,7 +585,7 @@ const CROP_TRACKER = (() => {
         </div>
         <label class="fl">Notes / Observations</label>
         <textarea id="ct-log-notes" class="fi" rows="2" placeholder="Field conditions, problems seen, deviations from plan…" style="margin-bottom:14px;resize:none"></textarea>
-        <button class="btn-p" style="width:100%" onclick="CROP_TRACKER.submitLog('${trackerId}','${milestoneKey}')">✓ Save Log Entry</button>
+        <button class="btn-p" style="width:100%" onclick="CROP_TRACKER.submitLog(${jsq(trackerId)},${jsq(milestoneKey)})">✓ Save Log Entry</button>
       </div>`;
 
     modal.style.display = 'block';

@@ -1,4 +1,4 @@
-// Villicus — Service Worker v3.0
+// Villicus — Service Worker (the cache name below is its version)
 // ─────────────────────────────────────────────────────────────────────────────
 // FIX v2.8:
 //   • Removed external CDN URLs from SHELL.
@@ -9,9 +9,11 @@
 //     on first real network fetch via the stale-while-revalidate handler below.
 //   • Added plans-v2.js to SHELL (was missing — app broke offline).
 //   • Bumped cache name so old broken SW is evicted on first load.
+//   • tests/sw-shell.test.js checks that every local script and stylesheet in index.html is listed in SHELL,
+//     so a new file cannot be forgotten again. Bump CACHE whenever SHELL or any listed file changes.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const CACHE = 'villicus-shell-v30';
+const CACHE = 'villicus-shell-v31';
 
 // Inside the Capacitor Android app the page is served from https://localhost
 // (no port). The APK already contains every file, so a service worker there
@@ -45,6 +47,7 @@ const SHELL = [
   '/farm-operations.js',
   '/livestock-core.js',
   '/livestock.js',
+  '/livestock-intelligence.js',
   '/farm-advisor.js',
   '/ai-crop-engine.js',
   '/crop-calendar.js',
@@ -87,7 +90,7 @@ self.addEventListener('install', e => {
       Promise.allSettled(
         SHELL.map(url =>
           c.add(url).catch(err =>
-            console.warn('[SW v2.9] Could not cache:', url, err)
+            console.warn('[SW ' + CACHE + '] Could not cache:', url, err)
           )
         )
       )

@@ -561,10 +561,37 @@ function afmNormalizePartnerShares(state) {
   });
 }
 
+// Splits an amount between parties in proportion to `weights`, in whole units of the active currency (paisa for PKR),
+// so the parts always add up to the amount exactly. Leftover units go to the largest remainders, earlier party first.
+function afmSplitMoney(amount, weights) {
+  const list = (weights || []).map(w => Math.max(0, Number(w) || 0));
+  const sum = list.reduce((n, w) => n + w, 0);
+  if(!list.length || !(sum > 0)) return list.map(() => 0);
+  const factor = 10 ** afmCurrencyFractionDigits();
+  const sign = Number(amount) < 0 ? -1 : 1;
+  const total = Math.round(Math.abs(afmRoundMoney(amount)) * factor);
+  const exact = list.map(w => total * w / sum);
+  const parts = exact.map(x => Math.floor(x + 1e-9));
+  let left = total - parts.reduce((n, x) => n + x, 0);
+  exact.map((x, i) => ({i, frac: x - parts[i]})).sort((a, b) => b.frac - a.frac || a.i - b.i)
+    .forEach(r => { if(left > 0) { parts[r.i]++; left--; } });
+  return parts.map(p => sign * p / factor);
+}
+
+// One partner's money share of an activity. When You and the partners together cover the whole bill, the partners
+// split exactly what You do not take, so every partner share plus Your share equals the bill to the paisa.
 function afmPartnerShareAmount(activity, partnerId, state) {
   if(!partnerId) return shareAmount(activity, 'partner');
-  const row = afmPartnerShareRows(activity, state).find(x => String(x.partnerId) === String(partnerId));
-  return row ? afmRoundMoney((Number(activity?.amount) || 0) * Number(row.pct) / 100) : 0;
+  const rows = afmPartnerShareRows(activity, state);
+  const index = rows.findIndex(x => String(x.partnerId) === String(partnerId));
+  if(index < 0) return 0;
+  const amount = Number(activity?.amount) || 0;
+  const ownerPct = activity?.laborPartnerOnly ? 0 : activity?.laborOwnerOnly ? 100 : pctVal(activity?.ownerPct, 50);
+  const rowsPct = rows.reduce((n, x) => n + (Number(x.pct) || 0), 0);
+  const pot = Math.abs(ownerPct + rowsPct - 100) < 0.0001
+    ? afmRoundMoney(afmRoundMoney(amount) - shareAmount(activity, 'owner'))
+    : afmRoundMoney(amount * rowsPct / 100);
+  return afmSplitMoney(pot, rows.map(x => x.pct))[index];
 }
 
 function afmPrimaryPartnerId(state) { return (state?.partners || (typeof S !== 'undefined' ? S.partners : []) || [])[0]?.id || ''; }
@@ -584,34 +611,54 @@ function afmSettlementPartnerId(settlement, state) {
   return settlement?.partnerId || settlement?.allocations?.find(a => a?.partnerId)?.partnerId || (partners.length === 1 ? partners[0].id : '');
 }
 
+// Why an activity cannot be placed in a partner balance, or '' when it can. A split payment keeps who-paid-what only in
+// payerContributions. Without that there is nothing to compute from, so the entry stays out of the balance and is listed
+// by the integrity check instead of being guessed.
+function afmBalanceUndeterminedReason(activity) {
+  if(!afmIsMoneyActivity(activity) || !(Number(activity.amount) > 0)) return '';
+  if(activity.payerContributionsSnapshotV1 && Array.isArray(activity.payerContributions)) return '';
+  return activity.paidBy === 'split' ? 'split payment has no payer amounts' : '';
+}
+
+// Current format: the entry records who actually paid or received what. Positive = the partner owes You.
+function afmBalanceFromPayerAmounts(activity, partnerId, state) {
+  const shares = afmPartnerShareRows(activity, state);
+  const partnerIds = partnerId ? [String(partnerId)] : [...new Set([...shares.map(row => String(row.partnerId)), ...activity.payerContributions.filter(row => row.type === 'partner' && row.partnerId).map(row => String(row.partnerId))])];
+  return afmRoundMoney(partnerIds.reduce((sum, pid) => {
+    const share = afmPartnerShareAmount(activity, pid, state);
+    const receivedOrPaid = activity.payerContributions.filter(row => row.type === 'partner' && String(row.partnerId) === pid).reduce((n, row) => n + (Number(row.amount) || 0), 0);
+    return sum + (activity.type === 'Sale' ? receivedOrPaid - share : share - receivedOrPaid);
+  }, 0));
+}
+
+// Older entries that only say who paid (paidBy). Positive = the partner owes You.
+function afmBalanceFromPaidBy(activity, partnerId, state) {
+  const isSale = activity.type === 'Sale';
+  const ownerAmt = shareAmount(activity, 'owner');
+  const partnerAmt = afmPartnerShareAmount(activity, partnerId, state);
+  // You paid or received: the partner owes their share of an expense, or is owed their share of a sale
+  if(activity.paidBy === 'owner') return isSale ? -partnerAmt : partnerAmt;
+  // A partner paid or received: You owe that partner Your share of an expense, or they owe You Your share of a sale
+  const payerId = String(activity.paidByPartnerId || activity.partnerId || '');
+  if(payerId) {
+    if(partnerId && payerId !== String(partnerId)) return 0;   // another partner's money is not this partner's balance
+    return isSale ? ownerAmt : -ownerAmt;
+  }
+  if(!partnerId) return isSale ? ownerAmt : -ownerAmt;
+  // The paying partner was not named: spread Your share across the partners by their percentages
+  const rows = afmPartnerShareRows(activity, state);
+  const index = rows.findIndex(row => String(row.partnerId) === String(partnerId));
+  if(index < 0 || rows.reduce((sum, row) => sum + Number(row.pct || 0), 0) <= 0) return 0;
+  const amount = afmSplitMoney(ownerAmt, rows.map(row => row.pct))[index];
+  return isSale ? amount : -amount;
+}
+
 function afmActivityBalanceContribution(activity, partnerId, state) {
   state = state || S;
   if(!afmIsMoneyActivity(activity) || !(Number(activity.amount) > 0)) return 0;
-  if(activity.payerContributionsSnapshotV1 && Array.isArray(activity.payerContributions)) {
-    const shares=afmPartnerShareRows(activity,state);
-    const partnerIds=partnerId?[String(partnerId)]:[...new Set([...shares.map(row=>String(row.partnerId)),...activity.payerContributions.filter(row=>row.type==='partner'&&row.partnerId).map(row=>String(row.partnerId))])];
-    return afmRoundMoney(partnerIds.reduce((sum,pid)=>{
-      const share=afmPartnerShareAmount(activity,pid,state);
-      const receivedOrPaid=activity.payerContributions.filter(row=>row.type==='partner'&&String(row.partnerId)===pid).reduce((n,row)=>n+(Number(row.amount)||0),0);
-      return sum+(activity.type==='Sale'?receivedOrPaid-share:share-receivedOrPaid);
-    },0));
-  }
-  if(!activity.paidBy || activity.paidBy === 'split') return 0;
-  const ownerAmt = shareAmount(activity, 'owner');
-  const partnerAmt = afmPartnerShareAmount(activity, partnerId, state);
-  if(activity.paidBy === 'owner') return activity.type === 'Sale' ? -partnerAmt : partnerAmt;
-  const payerId = String(activity.paidByPartnerId || activity.partnerId || '');
-  if(payerId) {
-    if(partnerId && payerId !== String(partnerId)) return 0;
-    return activity.type === 'Sale' ? ownerAmt : -ownerAmt;
-  }
-  if(!partnerId) return activity.type === 'Sale' ? ownerAmt : -ownerAmt;
-  const rows = afmPartnerShareRows(activity, state);
-  const share = rows.find(row => String(row.partnerId) === String(partnerId));
-  const partnerTotal = rows.reduce((sum, row) => sum + Number(row.pct || 0), 0);
-  if(!share || partnerTotal <= 0) return 0;
-  const amount = ownerAmt * Number(share.pct) / partnerTotal;
-  return activity.type === 'Sale' ? amount : -amount;
+  if(activity.payerContributionsSnapshotV1 && Array.isArray(activity.payerContributions)) return afmBalanceFromPayerAmounts(activity, partnerId, state);
+  if(!activity.paidBy || afmBalanceUndeterminedReason(activity)) return 0;
+  return afmBalanceFromPaidBy(activity, partnerId, state);
 }
 
 function afmYieldPartnerRatio(distribution, partnerId, state) {
@@ -646,7 +693,7 @@ function afmSettlementItemsForPartner(partnerId, excludePaymentId, state) {
   const ids = partnerId ? [String(partnerId)] : [''];
   const result = [];
   (state.activities || []).forEach(activity => {
-    if(!afmIsMoneyActivity(activity) || !(Number(activity.amount) > 0) || (!activity.paidBy && !activity.payerContributionsSnapshotV1) || (activity.paidBy === 'split' && !activity.payerContributionsSnapshotV1)) return;
+    if(!afmIsMoneyActivity(activity) || !(Number(activity.amount) > 0) || (!activity.paidBy && !activity.payerContributionsSnapshotV1) || afmBalanceUndeterminedReason(activity)) return;
     ids.forEach(pid => {
       const contribution = afmActivityBalanceContribution(activity, pid || undefined, state);
       if(Math.abs(contribution) < 0.005) return;
@@ -668,10 +715,10 @@ function afmPlanSettlementAllocations(partnerId, from, amount, excludePaymentId,
   candidates.forEach(row => {
     if(left <= 0.005) return;
     const applied = Math.min(left, row.remainingAmount);
-    allocations.push({activityId:row.activityId, partnerId:row.partnerId || partnerId || '', amount:Math.round(applied * 100) / 100});
-    left = Math.round((left - applied) * 100) / 100;
+    allocations.push({activityId:row.activityId, partnerId:row.partnerId || partnerId || '', amount:afmRoundMoney(applied)});
+    left = afmRoundMoney(left - applied);
   });
-  return {allocations, unallocatedAmount:Math.max(0, Math.round(left * 100) / 100)};
+  return {allocations, unallocatedAmount:Math.max(0, afmRoundMoney(left))};
 }
 
 function afmMigrateSettlementAllocations(state) {
@@ -696,7 +743,7 @@ function afmMigrateSettlementAllocations(state) {
       changed = true;
     } else if(payment.unallocatedAmount === undefined || payment.unallocatedAmount === null || payment.unallocatedAmount === '') {
       const allocated = payment.allocations.reduce((sum, allocation) => sum + (Number(allocation.amount) || 0), 0);
-      payment.unallocatedAmount = Math.max(0, Math.round(((Number(payment.amount) || 0) - allocated) * 100) / 100);
+      payment.unallocatedAmount = Math.max(0, afmRoundMoney((Number(payment.amount) || 0) - allocated));
       changed = true;
     }
   });
@@ -877,18 +924,6 @@ function loadState() {
   return readLegacyState() || defaultState();
 }
 let S = loadState();
-function save() {
-  try {
-    localStorage.setItem('afm2', JSON.stringify(S));
-  } catch(e) {
-    if(e.name==='QuotaExceededError'||e.name==='NS_ERROR_DOM_QUOTA_REACHED') {
-      toast('⚠️ Storage full — data not saved. Export your data to avoid loss.');
-    } else {
-      toast('⚠️ Save failed: '+e.message);
-    }
-  }
-}
-
 const AFM_MIRROR_MAX_CHARS = 3500000; // stay well under the ~5MB localStorage quota
 function _afmStamp(st) { return Date.parse(st && st.dataMeta && st.dataMeta.lastSavedAt) || 0; }
 
@@ -981,7 +1016,7 @@ function _afmWriteNow() {
 }
 
 let _afmSavePending = false;
-function saveIndexedDbBackedState() {
+function save() {
   S = afmPrepareFarmState(S);
   S.dataMeta.lastSavedAt = new Date().toISOString();
   if(typeof _cycleMatchCache !== 'undefined') _cycleMatchCache.clear();
@@ -992,7 +1027,6 @@ function saveIndexedDbBackedState() {
     AFM_CLOUD.scheduleSync(); // the upload itself inlines photos when it runs, so it always sends the latest state
   }
 }
-save = saveIndexedDbBackedState;
 
 // Flush a pending debounced save the moment the app is hidden or closed, so the last entry is never lost
 function _afmFlushPendingSave() {
@@ -1347,8 +1381,11 @@ function importData() {
 function resetToDefault() {
   if(!confirm('Reset ALL data to factory defaults?\n\nThis cannot be undone. Export first if you want a backup.')) return;
   S = defaultState();
+  afmInstallCropDefaults();
+  afmNormalizeSupportedCrops();
   save();
   showPage('dash');
+  renderCycles();
   toast('🔄 Reset to default data');
 }
 
@@ -1416,6 +1453,10 @@ function afmCollectIntegrityIssues(state) {
   });
   (state.dataMeta?.migrationWarnings||[]).forEach(w => {
     if(w?.reason) problems.push(`Migration review${w.collection ? ` · ${w.collection}` : ''}${w.recordId ? ` ${w.recordId}` : w.settlementId ? ` ${w.settlementId}` : ''}: ${w.reason}`);
+  });
+  (state.activities||[]).forEach(a => {
+    const why = afmBalanceUndeterminedReason(a);
+    if(why) problems.push(`Activity ${a.id}: ${why}; it is left out of partner balances until the payers are re-entered`);
   });
   return [...new Set(problems)];
 }
@@ -2029,6 +2070,13 @@ function showPageNow(p) {
 // ================================================================
 // HTML ESCAPE — FIX #26: prevent stored XSS in all innerHTML renders
 // ================================================================
+// A value as a JavaScript string literal that is safe inside a double-quoted HTML attribute: onclick="open(${jsq(id)})".
+// esc() alone is NOT enough inside a JS string: the browser turns &#39; back into ' before the script runs.
+function jsq(value) {
+  const literal = JSON.stringify(String(value === null || value === undefined ? '' : value));
+  return esc(literal.replace(/[\u2028\u2029]/g, c => '\\u' + c.charCodeAt(0).toString(16)));
+}
+
 function esc(str) {
   if(str===null||str===undefined) return '';
   return String(str)
@@ -2050,8 +2098,8 @@ function attachmentPreviewHtml(list, removeFn, activityId) {
   if(!list.length) return '<div style="font-size:12px;color:var(--g4);padding:4px 0">No photo attached.</div>';
   return list.map(att => `
     <div class="attachment-chip">
-      <img class="attachment-thumb" ${att.dataUrl?`src="${esc(att.dataUrl)}"`:'src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="'} ${att.storeKey?`data-attachment-key="${esc(att.storeKey)}"`:''} alt="${esc(att.name||'Attachment')}" onclick="event.stopPropagation();viewActivityAttachment('${activityId||''}','${att.id}')">
-      ${removeFn ? `<button class="attachment-remove" onclick="event.preventDefault();event.stopPropagation();${removeFn}('${att.id}')">x</button>` : ''}
+      <img class="attachment-thumb" ${att.dataUrl?`src="${esc(att.dataUrl)}"`:'src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="'} ${att.storeKey?`data-attachment-key="${esc(att.storeKey)}"`:''} alt="${esc(att.name||'Attachment')}" onclick="event.stopPropagation();viewActivityAttachment(${jsq(activityId||'')},${jsq(att.id)})">
+      ${removeFn ? `<button class="attachment-remove" onclick="event.preventDefault();event.stopPropagation();${removeFn}(${jsq(att.id)})">x</button>` : ''}
     </div>`).join('');
 }
 
@@ -2189,7 +2237,7 @@ function activityAttachmentStrip(a) {
   const atts = attachmentList(a);
   if(!atts.length) return '';
   return `<div class="activity-attachments">${atts.slice(0,4).map(att => `
-    <img class="attachment-thumb" ${att.dataUrl?`src="${esc(att.dataUrl)}"`:'src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="'} ${att.storeKey?`data-attachment-key="${esc(att.storeKey)}"`:''} alt="${esc(att.name||'Attachment')}" onclick="event.stopPropagation();viewActivityAttachment('${a.id}','${att.id}')">
+    <img class="attachment-thumb" ${att.dataUrl?`src="${esc(att.dataUrl)}"`:'src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="'} ${att.storeKey?`data-attachment-key="${esc(att.storeKey)}"`:''} alt="${esc(att.name||'Attachment')}" onclick="event.stopPropagation();viewActivityAttachment(${jsq(a.id)},${jsq(att.id)})">
   `).join('')}${atts.length>4?`<span style="font-size:12px;color:var(--g4);align-self:center">+${atts.length-4}</span>`:''}</div>`;
 }
 
@@ -2264,7 +2312,7 @@ function renderDashboardOps() {
   }
 
   el.innerHTML = items.slice(0,4).map(item => `
-    <div class="erp-list-item" onclick="showPage('${item.page}')">
+    <div class="erp-list-item" onclick="showPage(${jsq(item.page)})">
       <div>
         <div class="erp-list-title">${esc(item.title)}</div>
         <div class="erp-list-meta">${esc(item.meta || '')}</div>
@@ -2358,7 +2406,7 @@ function shareAmount(a, side) {
   const ownerPart = afmRoundMoney(amount * op / 100);
   if(side === 'owner') return ownerPart;
   // When the two percentages cover 100%, partner takes the remainder so owner + partner always equals the total
-  if(Math.abs(op + pp - 100) < 0.0001) return afmRoundMoney(amount) - ownerPart;
+  if(Math.abs(op + pp - 100) < 0.0001) return afmRoundMoney(afmRoundMoney(amount) - ownerPart);
   return afmRoundMoney(amount * pp / 100);
 }
 
@@ -2854,7 +2902,7 @@ function renderDash() {
       alertEl.innerHTML = '<div style="padding:10px 4px;font-size:13px;color:var(--g4)">✅ No alerts — all fields up to date.</div>';
     } else {
       const dotColor = {danger:'var(--rd)', '':'var(--am)', info:'var(--bl)'};
-      alertEl.innerHTML = alerts.map(a => `<div class="alert-item ${a.type}" style="cursor:pointer" onclick="applyAlertFilter('${a.page}','${a.filter}')"><div style="width:8px;height:8px;border-radius:50%;background:${dotColor[a.type]||dotColor['']};flex-shrink:0;margin-top:3px"></div><div><div class="alert-text">${a.text}</div><div class="alert-field">${a.sub}</div></div></div>`).join('');
+      alertEl.innerHTML = alerts.map(a => `<div class="alert-item ${a.type}" style="cursor:pointer" onclick="applyAlertFilter(${jsq(a.page)},${jsq(a.filter)})"><div style="width:8px;height:8px;border-radius:50%;background:${dotColor[a.type]||dotColor['']};flex-shrink:0;margin-top:3px"></div><div><div class="alert-text">${a.text}</div><div class="alert-field">${a.sub}</div></div></div>`).join('');
     }
   }
 
@@ -2867,7 +2915,7 @@ function renderDash() {
         const balance = calcPartnerBalance(p.id), abs = Math.abs(balance);
         const label = abs < 1 ? 'Settled' : balance > 0 ? `Owes you ${fmtRs(abs)}` : `You owe ${fmtRs(abs)}`;
         const color = abs < 1 ? 'var(--gm)' : balance > 0 ? 'var(--bl)' : 'var(--rd)';
-        return `<div onclick="event.stopPropagation();setSettlementPartner('${esc(p.id)}');showPage('settlement')" style="display:flex;justify-content:space-between;gap:8px;padding:5px 0;color:${color};font-size:12px"><b>${esc(p.name)}</b><span>${label}</span></div>`;
+        return `<div onclick="event.stopPropagation();setSettlementPartner(${jsq(p.id)});showPage('settlement')" style="display:flex;justify-content:space-between;gap:8px;padding:5px 0;color:${color};font-size:12px"><b>${esc(p.name)}</b><span>${label}</span></div>`;
       }).join('');
       balWidget.innerHTML = `<div style="background:var(--bll);border-radius:12px;padding:11px 14px"><div style="font-size:12px;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Partner Balances · tap a partner to settle</div>${rows}</div>`;
     } else {
@@ -3000,32 +3048,6 @@ function setGrainRate(keyEnc, v) {
   save(); renderSettlementPage(); renderDashIfActive();
 }
 
-function renderSettlementGrain() {
-  const el = document.getElementById('settlement-grain-list');
-  if(!el) return;
-  const items = registerCustodyItems();
-  const pn = esc(afmPartnerLabel());
-  if(!items.length) {
-    el.innerHTML = '<div style="text-align:center;padding:12px;font-size:13px;color:var(--g4)">No grain handed over yet. Set a sac allocation (Owner/Home or Partner) in the Harvest Register and it shows here.</div>';
-    return;
-  }
-  el.innerHTML = items.map(r => {
-    const note = r.covered
-      ? '<div style="font-size:12px;color:#856404;margin-top:4px">A Partner Split already covers this crop, so it is not counted a second time.</div>'
-      : (!r.rate ? '<div style="font-size:12px;color:#856404;margin-top:4px">Enter a rate per Maund to include this in the balance.</div>'
-        : (Math.abs(r.value) < 1 ? '<div style="font-size:12px;color:var(--g4);margin-top:4px">Balanced: both sides hold their share.</div>'
-          : r.value > 0 ? `<div style="font-size:12px;color:var(--bl);margin-top:4px">${pn} holds ${round1(r.excess)} Mnd extra = <b>${fmtRs(r.value)}</b> owed to you</div>`
-          : `<div style="font-size:12px;color:var(--rd);margin-top:4px">You hold ${round1(-r.excess)} Mnd extra = <b>${fmtRs(-r.value)}</b> owed to ${pn}</div>`));
-    return `<div class="settlement-item">
-      <div style="font-weight:600;font-size:13px">🌾 ${esc(r.label)}</div>
-      <div style="font-size:12px;color:var(--g4);margin-top:2px">Harvested ${round1(r.total)} Mnd - Sold ${round1(r.sold)} - Stored ${round1(r.stored)} - Unassigned ${round1(r.unassigned)}</div>
-      <div style="font-size:12px;margin-top:4px">You hold <b>${round1(r.ownerHeld)}</b> Mnd - ${pn} holds <b>${round1(r.partnerHeld)}</b> Mnd - ${pn} is entitled to ${round1(r.partnerEnt)} of the ${round1(r.distributed)} handed out (${100 - r.ownerPct}%)</div>
-      <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:12px;color:var(--g4)">Rate ${esc(afmCurrencyLabel())}/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${r.rate || ''}" placeholder="0" onchange="setGrainRate('${argEnc(r.key)}', this.value)"><span style="font-size:12px;color:var(--g4)">${r.rate ? r.rateSrc : ''}</span></div>
-      ${note}
-    </div>`;
-  }).join('');
-}
-
 function grainStockPanelHtml(cropFilter) {
   const rows = grainStockRows().filter(r => cropFilter === 'all' || r.crop === cropFilter);
   if(!rows.length) return '';
@@ -3071,12 +3093,12 @@ function calcPartnerBalance(partnerId) {
         const sideRatio = afmYieldPartnerRatio(d, pid, S);
         if(d.mainYield && d.mainYield.total > 0 && d.mainYield.agreedPrice > 0 && !d.mainYield.priceDisputed) {
           const partnerEntitled = d.mainYield.total * (100-op) / 100;
-          balance += Math.round(((d.mainYield.partnerTakes || 0) - partnerEntitled) * d.mainYield.agreedPrice * sideRatio);
+          balance += afmRoundMoney(((d.mainYield.partnerTakes || 0) - partnerEntitled) * d.mainYield.agreedPrice * sideRatio);
         }
         (d.byproducts || []).forEach(bp => {
           if(bp.total > 0 && bp.agreedPrice > 0 && !bp.priceDisputed) {
             const partnerEntitled = bp.total * (100-op) / 100;
-            balance += Math.round(((bp.partnerTakes || 0) - partnerEntitled) * bp.agreedPrice * sideRatio);
+            balance += afmRoundMoney(((bp.partnerTakes || 0) - partnerEntitled) * bp.agreedPrice * sideRatio);
           }
         });
       });
@@ -3211,7 +3233,7 @@ function renderSettlementPage() {
         }
         const bpLine = (d.byproducts||[]).length > 0
           ? `<div style="font-size:12px;color:var(--g4);margin-top:2px">By-products: ${d.byproducts.map(bp=>`${esc(bp.name)} ${bp.ownerTakes||0}+${Math.round((Number(bp.partnerTakes)||0)*partnerRatio*100)/100} ${esc(bp.unit||'')}`).join(', ')}</div>` : '';
-        return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">🌾 ${esc(d.crop||'Harvest')} · ${esc((d.fields||[]).join(', '))}</span><button onclick="deleteHarvestDist('${d.id}')" style="background:none;border:none;color:var(--rd);font-size:16px;cursor:pointer;padding:2px">🗑</button></div><div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(d.date)} · Total: ${my.total||0} ${esc(my.unit||'Maund')}</div><div style="font-size:12px;margin-top:4px">You took <b>${my.ownerTakes||0}</b> · ${esc(partnerName)} took <b>${selectedPartnerTakes}</b>${my.agreedPrice?` · Rate: ${fmtRs(my.agreedPrice)}/${esc(my.unit||'Mnd')}`:''}${my.priceDisputed?' <span style="color:#856404">(disputed)</span>':''}</div>${bpLine}${balLine}${d.notes?`<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(d.notes)}</div>`:''}</div>`;
+        return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">🌾 ${esc(d.crop||'Harvest')} · ${esc((d.fields||[]).join(', '))}</span><button onclick="deleteHarvestDist(${jsq(d.id)})" style="background:none;border:none;color:var(--rd);font-size:16px;cursor:pointer;padding:2px">🗑</button></div><div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(d.date)} · Total: ${my.total||0} ${esc(my.unit||'Maund')}</div><div style="font-size:12px;margin-top:4px">You took <b>${my.ownerTakes||0}</b> · ${esc(partnerName)} took <b>${selectedPartnerTakes}</b>${my.agreedPrice?` · Rate: ${fmtRs(my.agreedPrice)}/${esc(my.unit||'Mnd')}`:''}${my.priceDisputed?' <span style="color:#856404">(disputed)</span>':''}</div>${bpLine}${balLine}${d.notes?`<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(d.notes)}</div>`:''}</div>`;
       }).join('');
     }
   }
@@ -3228,7 +3250,7 @@ function renderSettlementPage() {
         const fromLabel = s.from === 'owner' ? `You → ${esc(paymentPartner)}` : `${esc(paymentPartner)} → You`;
         const allocations = (s.allocations || []).filter(a => Number(a.amount) > 0);
         const detail = `${allocations.length} item${allocations.length===1?'':'s'} allocated${Number(s.unallocatedAmount)>0?` · ${fmtRs(s.unallocatedAmount)} unallocated`:''}`;
-        return `<div class="sett-pay-card"><div><div style="font-size:13px;font-weight:600">${fromLabel} · ${fmtRs(s.amount)}</div><div style="font-size:12px;color:var(--g4)">${fmtDate(s.date)} · ${detail}${s.note?' · '+esc(s.note):''}</div></div><button onclick="deleteSettlement('${s.id}')" style="background:none;border:none;color:var(--rd);font-size:18px;cursor:pointer;padding:4px">🗑</button></div>`;
+        return `<div class="sett-pay-card"><div><div style="font-size:13px;font-weight:600">${fromLabel} · ${fmtRs(s.amount)}</div><div style="font-size:12px;color:var(--g4)">${fmtDate(s.date)} · ${detail}${s.note?' · '+esc(s.note):''}</div></div><button onclick="deleteSettlement(${jsq(s.id)})" style="background:none;border:none;color:var(--rd);font-size:18px;cursor:pointer;padding:4px">🗑</button></div>`;
       }).join('');
     }
   }
@@ -3585,11 +3607,8 @@ function harvestLedgerNote(log) {
   return bits.filter(Boolean).join(' - ');
 }
 
-// !! LEGACY "Other Harvest Logs" tab renderer. renderHarvestRegister is REASSIGNED further down (search
-// "renderHarvestRegister = function"); that later version is the one the Harvest Register page runs. This
-// original body only runs through _legacyHarvestRegisterRenderer() for the 'legacy' tab. To change the
-// main Harvest Register / Harvest Ledger UI, edit the later definition, not this one.
-function renderHarvestRegister() {
+// Renders the "Other Harvest Logs" (legacy) tab only. The Harvest Register page itself is renderHarvestRegister(), defined below.
+function renderLegacyHarvestLogs() {
   if(!S.harvestLogs) S.harvestLogs = [];
   const listEl = document.getElementById('hr-list');
   if(!listEl) return;
@@ -3664,8 +3683,8 @@ function renderHarvestRegister() {
       ${(moveText||handoff||l.vehicle||l.slipNo)?`<div style="font-size:12px;color:var(--g7);background:var(--g1);border-radius:7px;padding:7px 9px;margin-top:7px;line-height:1.5">${moveText?`<b>${esc(moveText)}</b>`:''}${handoff?`<br>${esc(handoff)}`:''}${l.vehicle?`<br>Vehicle: ${esc(l.vehicle)}`:''}${l.slipNo?` · Ref: ${esc(l.slipNo)}`:''}</div>`:''}
       ${l.note?`<div style="font-size:12px;color:var(--g4);margin-top:5px">${esc(l.note)}</div>`:''}
       <div style="display:flex;gap:6px;margin-top:8px">
-        <button class="edit-btn" onclick="openHarvestLogModal('${l.id}')">Edit</button>
-        <button class="del-btn" onclick="deleteHarvestLog('${l.id}')">Del</button>
+        <button class="edit-btn" onclick="openHarvestLogModal(${jsq(l.id)})">Edit</button>
+        <button class="del-btn" onclick="deleteHarvestLog(${jsq(l.id)})">Del</button>
       </div>
     </div>`;
   }).join('');
@@ -3821,9 +3840,8 @@ function deleteHarvestLog(id) {
   save(); renderHarvestRegister(); renderDashIfActive(); toast('Harvest log deleted');
 }
 
-// !! LEGACY summary text. copyHarvestRegisterSummary is REASSIGNED further down; this original only runs as
-// the empty-register fallback via _legacyHarvestRegisterSummary(). Edit the later definition for the main summary.
-function copyHarvestRegisterSummary() {
+// Summary text for the legacy "Other Harvest Logs" data. copyHarvestRegisterSummary() (defined below) falls back to this when the sac and cotton registers are empty.
+function legacyHarvestSummaryText() {
   const logs = (S.harvestLogs||[]).slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).slice(0, 40);
   if(!logs.length) { toast('No harvest logs to copy'); return; }
   let text = `Harvest Register - ${S.season||''}\n\n`;
@@ -3968,8 +3986,6 @@ function renderHarvestAnalytics() {
   `;
 }
 
-const _legacyHarvestRegisterRenderer = renderHarvestRegister;
-const _legacyHarvestRegisterSummary = copyHarvestRegisterSummary;
 let harvestRegisterTab = 'sacs';
 let _editSacHarvestId = null;
 let _editCottonPickingId = null;
@@ -4043,6 +4059,7 @@ function fieldOptions(selected) {
 }
 
 function cropOptions(selected) {
+  if(typeof FARM_ADVISOR !== 'undefined' && typeof FARM_ADVISOR.seedCrops === 'function') FARM_ADVISOR.seedCrops();
   return (S.crops || []).map(c => `<option value="${esc(c.name)}" ${selected === c.name ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 }
 
@@ -4158,7 +4175,7 @@ function renderHarvestTotals() {
     <div class="hr-stat"><div class="hr-stat-val">${round1(kgToMaund(totalKg))}</div><div class="hr-stat-lbl">Maund</div></div>
     <div class="hr-stat"><div class="hr-stat-val">${totalSacs ? round1(list.reduce((s,r)=>s+r.sacKg,0) / totalSacs) : 0}</div><div class="hr-stat-lbl">Avg Kg / Sac</div></div>`;
   const tabs = [['crop','Per Crop'],['series','Per Sac Code'],['field','Per Field'],['allocation','Per Allocation']];
-  if(seqEl) seqEl.innerHTML = `<div class="hr-tabs" style="padding-top:0">${tabs.map(([k,l]) => `<button class="hr-tab ${g===k?'active':''}" onclick="setHarvestTotalsGroup('${k}')">${l}</button>`).join('')}</div>`;
+  if(seqEl) seqEl.innerHTML = `<div class="hr-tabs" style="padding-top:0">${tabs.map(([k,l]) => `<button class="hr-tab ${g===k?'active':''}" onclick="setHarvestTotalsGroup(${jsq(k)})">${l}</button>`).join('')}</div>`;
   if(!list.length) {
     listEl.innerHTML = '<div style="text-align:center;padding:34px 16px;color:var(--g4)">No weights to total yet.</div>';
     return;
@@ -4196,67 +4213,6 @@ function renderHarvestTotals() {
 // ================================================================
 function harvestLedgerSource(a) {
   return a.source === 'harvestSac' || a.source === 'cottonPicking' ? a.source : 'manual';
-}
-
-function renderHarvestLedger() {
-  const feed = document.getElementById('hl-feed');
-  const sumEl = document.getElementById('hl-summary');
-  if(!feed) return;
-  const all = (S.activities || []).filter(a => a.type === 'Harvest');
-  const cropSel = document.getElementById('hl-crop-filter');
-  if(cropSel) {
-    const prev = cropSel.value || 'all';
-    const crops = [...new Set(all.map(a => a.crop).filter(Boolean))].sort();
-    cropSel.innerHTML = '<option value="all">All crops</option>' + crops.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-    cropSel.value = crops.includes(prev) ? prev : 'all';
-  }
-  const crop = cropSel?.value || 'all';
-  const src = document.getElementById('hl-source-filter')?.value || 'all';
-  const rows = all.filter(a => (crop === 'all' || a.crop === crop) && (src === 'all' || harvestLedgerSource(a) === src))
-    .sort((x, y) => (y.date || '').localeCompare(x.date || ''));
-  const mnd = a => Number(a.unit === 'Maund' ? a.amount : 0) || 0;
-  const total = rows.reduce((s, a) => s + mnd(a), 0);
-  const ownerM = rows.reduce((s, a) => s + mnd(a) * pctVal(a.ownerPct, 50) / 100, 0);
-  const partnerM = rows.reduce((s, a) => s + mnd(a) * pctVal(a.partnerPct, 100 - pctVal(a.ownerPct, 50)) / 100, 0);
-  const byCrop = {};
-  rows.forEach(a => { const k = a.crop || '(no crop)'; byCrop[k] = (byCrop[k] || 0) + mnd(a); });
-  const partnerName = esc(afmPartnerLabel());
-  const dists = (S.harvestDist || []).length;
-  if(sumEl) sumEl.innerHTML = `
-    <div class="hr-summary" style="padding:0 0 8px">
-      <div class="hr-stat"><div class="hr-stat-val">${rows.length}</div><div class="hr-stat-lbl">Entries</div></div>
-      <div class="hr-stat"><div class="hr-stat-val">${round1(total)}</div><div class="hr-stat-lbl">Total Maund</div></div>
-      <div class="hr-stat"><div class="hr-stat-val">${Math.round(total * 40).toLocaleString()}</div><div class="hr-stat-lbl">Kg</div></div>
-      <div class="hr-stat"><div class="hr-stat-val">${round1(ownerM)}</div><div class="hr-stat-lbl">Your Share Mnd</div></div>
-      <div class="hr-stat"><div class="hr-stat-val">${round1(partnerM)}</div><div class="hr-stat-lbl">${partnerName} Mnd</div></div>
-      <div class="hr-stat"><div class="hr-stat-val">${dists}</div><div class="hr-stat-lbl">Splits Logged</div></div>
-    </div>
-    ${grainStockPanelHtml(crop)}
-    ${Object.keys(byCrop).length > 1 ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${Object.entries(byCrop).sort((a,b)=>b[1]-a[1]).map(([k,v]) => `<span class="hr-badge hr-badge-kg">${esc(k)}: ${round1(v)} mnd</span>`).join('')}</div>` : ''}`;
-  if(!rows.length) {
-    feed.innerHTML = '<div style="text-align:center;padding:40px 20px;color:var(--g4)"><div style="font-size:40px">🌾</div><div style="font-size:14px;margin-top:8px">No harvest entries. Add sacs in Harvest Register or tap + here.</div></div>';
-    return;
-  }
-  const groups = {};
-  rows.forEach(a => { (groups[a.date] = groups[a.date] || []).push(a); });
-  let html = '';
-  Object.keys(groups).sort((a,b) => b.localeCompare(a)).forEach(date => {
-    const dayTotal = groups[date].reduce((s, a) => s + mnd(a), 0);
-    html += `<div class="day-label">${fmtDate(date)} - ${round1(dayTotal)} Mnd</div>`;
-    groups[date].forEach(a => {
-      const s = harvestLedgerSource(a);
-      const srcBadge = s === 'harvestSac' ? 'Sac register' : s === 'cottonPicking' ? 'Cotton picking' : 'Manual';
-      const oY = Math.round(mnd(a) * pctVal(a.ownerPct, 50)) / 100;
-      const pY = Math.round(mnd(a) * pctVal(a.partnerPct, 100 - pctVal(a.ownerPct, 50))) / 100;
-      const cyc = findCycleForActivity(a);
-      html += `<div class="card-sm" onclick="openHarvestLedgerEntry('${a.id}')">
-        <div class="act-header"><span class="act-badge bh">Harvest</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop ? `<span style="font-size:12px;color:var(--g4)">${esc(a.crop)}</span>` : ''}${cyc ? `<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm)">${esc(cyc.crop)} cycle</span>` : ''}</div>
-        <div class="act-amounts"><span class="act-total yield">${a.amount} ${esc(a.unit || 'Maund')}</span><div class="act-shares"><span class="sc2 so2">You ${oY} Mnd</span><span class="sc2 sp2">Partner ${pY} Mnd</span></div></div>
-        <div style="font-size:12px;color:var(--g4);margin-top:3px">${srcBadge}${a.note ? ' - ' + esc(a.note) : ''}</div>
-      </div>`;
-    });
-  });
-  feed.innerHTML = html;
 }
 
 function openHarvestLedgerEntry(id) {
@@ -4302,75 +4258,6 @@ function inferCycleId(fields, crop, date, explicitId, fieldIds) {
   return findCycleForActivity(probe)?.id || '';
 }
 
-function upsertHarvestActivityForSac(log) {
-  const amount = roundMaund(log.weightKg);
-  const explicitCycle = log.cycleAuto ? '' : (log.cycleId || '');
-  const cycleId = inferCycleId(log.fields, log.crop, log.date, explicitCycle, afmFieldIdsFor(log));
-  const op = arrangementOwnerPct(cycleId, log.fields, log.crop, log.date, afmFieldIdsFor(log));
-  const ledgerId = log.ledgerActivityId || uid();
-  const act = {
-    id: ledgerId,
-    type: 'Harvest',
-    fieldIds: afmFieldIdsFor(log),
-    fields: log.fields || [],
-    cropId: afmCropIdFor(log),
-    crop: log.crop || '',
-    cycleId,
-    amount,
-    unit: 'Maund',
-    date: log.date || todayStr(),
-    note: `Sac ${log.seq} - ${round1(log.weightKg)} kg - ${log.allocation || 'Unassigned'}${log.destination ? ' - ' + log.destination : ''}`,
-    ownerPct: op,
-    partnerPct: 100 - op,
-    allocation: log.allocation || 'Unassigned',
-    soldQty: log.allocation === 'Sale' ? amount : 0,
-    laborPartnerOnly: false,
-    laborOwnerOnly: false,
-    source: 'harvestSac',
-    sourceId: log.id,
-  };
-  syncCycleFromActivity(act);
-  if((S.activities || []).some(a => a.id === ledgerId)) S.activities = S.activities.map(a => a.id === ledgerId ? {...a, ...act, attachments: a.attachments} : a);
-  else S.activities.unshift(act);
-  log.ledgerActivityId = ledgerId;
-  log.cycleAuto = !explicitCycle;
-  log.cycleId = cycleId;
-}
-
-function upsertHarvestActivityForCotton(log) {
-  const ledgerId = log.ledgerActivityId || uid();
-  const explicitCycle = log.cycleAuto ? '' : (log.cycleId || '');
-  const cycleId = inferCycleId(log.fields, log.crop, log.date, explicitCycle, afmFieldIdsFor(log));
-  const cOp = arrangementOwnerPct(cycleId, log.fields, log.crop, log.date, afmFieldIdsFor(log));
-  log.cycleAuto = !explicitCycle;
-  const act = {
-    id: ledgerId,
-    type: 'Harvest',
-    fieldIds: afmFieldIdsFor(log),
-    fields: log.fields || [],
-    cropId: afmCropIdFor(log),
-    crop: log.crop || defaultCottonCrop(),
-    cycleId,
-    amount: roundMaund(log.weightKg),
-    unit: 'Maund',
-    date: log.date || todayStr(),
-    note: `Cotton picking - ${log.picker || 'Picker'} - ${round1(log.weightKg)} kg`,
-    ownerPct: cOp,
-    partnerPct: 100 - cOp,
-    allocation: 'Unassigned',
-    soldQty: 0,
-    laborPartnerOnly: false,
-    laborOwnerOnly: false,
-    source: 'cottonPicking',
-    sourceId: log.id,
-  };
-  syncCycleFromActivity(act);
-  if((S.activities || []).some(a => a.id === ledgerId)) S.activities = S.activities.map(a => a.id === ledgerId ? act : a);
-  else S.activities.unshift(act);
-  log.ledgerActivityId = ledgerId;
-  log.cycleId = cycleId;
-}
-
 function upsertCottonPaymentActivity(payment) {
   const ledgerId = payment.ledgerActivityId || uid();
   const fields = [...new Set((payment.records || []).flatMap(id => {
@@ -4402,7 +4289,7 @@ function upsertCottonPaymentActivity(payment) {
   payment.cycleId = cycleId;
 }
 
-renderHarvestRegister = function() {
+function renderHarvestRegister() {
   harvestEnsureStorage();
   setHarvestTabButtons();
   updateHarvestFilters();
@@ -4426,275 +4313,13 @@ renderHarvestRegister = function() {
     return;
   }
   if(harvestRegisterTab === 'legacy') {
-    _legacyHarvestRegisterRenderer();
+    renderLegacyHarvestLogs();
     setHarvestTabButtons();
     const seqEl = document.getElementById('hr-seq-strip');
     if(seqEl) seqEl.innerHTML = `<div class="hr-seq-strip"><div><div class="hr-seq-code">Other Harvest Logs</div><div class="hr-seq-sub">Movement and labour logs only. Yield counts from the Sac and Cotton registers or Add Activity → Harvest.</div></div><button class="btn-p" style="padding:8px 12px;font-size:12px" onclick="openHarvestLogModal()">+ Other Log</button></div>`;
     return;
   }
   renderSacRegister();
-};
-
-function renderSacRegister() {
-  const listEl = document.getElementById('hr-list');
-  const summaryEl = document.getElementById('hr-summary');
-  const seqEl = document.getElementById('hr-seq-strip');
-  if(!listEl) return;
-  const logs = filterByHarvestSelectors(S.harvestSacLogs || []).sort((a,b) => {
-    const d = (b.date || '').localeCompare(a.date || '');
-    if(d) return d;
-    return (b.createdAt || '').localeCompare(a.createdAt || '');
-  });
-  const totalKg = logs.reduce((s,l) => s + (Number(l.weightKg) || 0), 0);
-  const ownerKg = logs.filter(l => l.allocation === 'Owner/Home' || l.allocation === 'Send Home Pending').reduce((s,l) => s + (Number(l.weightKg) || 0), 0);
-  const partnerKg = logs.filter(l => l.allocation === 'Partner').reduce((s,l) => s + (Number(l.weightKg) || 0), 0);
-  const pendingHome = logs.filter(l => l.allocation === 'Send Home Pending' && !l.receiver).length;
-  const unassigned = logs.filter(l => !l.allocation || l.allocation === 'Unassigned').length;
-  if(summaryEl) summaryEl.innerHTML = `
-    <div class="hr-stat"><div class="hr-stat-val">${logs.length}</div><div class="hr-stat-lbl">Sacs</div></div>
-    <div class="hr-stat"><div class="hr-stat-val">${Math.round(totalKg).toLocaleString()}</div><div class="hr-stat-lbl">Kg</div></div>
-    <div class="hr-stat"><div class="hr-stat-val">${round1(kgToMaund(totalKg))}</div><div class="hr-stat-lbl">Maund</div></div>
-    <div class="hr-stat"><div class="hr-stat-val">${Math.round(ownerKg)}</div><div class="hr-stat-lbl">Owner/Home Kg</div></div>
-    <div class="hr-stat"><div class="hr-stat-val">${Math.round(partnerKg)}</div><div class="hr-stat-lbl">Partner Kg</div></div>
-    <div class="hr-stat ${(pendingHome || unassigned) ? 'hr-warn' : ''}"><div class="hr-stat-val">${pendingHome + unassigned}</div><div class="hr-stat-lbl">Need Follow-up</div></div>`;
-  const seq = S.harvestSacSeq || {prefixA:'ABCD', prefixB:'ABCD', nextNo:1};
-  if(seqEl) seqEl.innerHTML = `<div class="hr-seq-strip"><div><div class="hr-seq-code">${esc(sacCode(seq.prefixA, seq.prefixB, seq.nextNo))}</div><div class="hr-seq-sub">Next sac number. Change it in the sac form and numbering continues from there.</div></div><button class="btn-p" style="padding:8px 12px;font-size:12px" onclick="openSacHarvestModal()">+ New Sac</button></div>`;
-  if(!logs.length) {
-    listEl.innerHTML = '<div style="text-align:center;padding:34px 16px;color:var(--g4)"><div style="font-size:15px;font-weight:700;color:var(--g7)">No sac weights yet.</div><div style="font-size:13px;margin-top:6px">Tap + Sac, enter one weight, save and the next number is ready.</div></div>';
-    return;
-  }
-  listEl.innerHTML = logs.map(l => {
-    const kg = Number(l.weightKg) || 0;
-    const mnd = round1(kgToMaund(kg));
-    const allocation = l.allocation || 'Unassigned';
-    const pending = allocation === 'Send Home Pending' && !l.receiver;
-    const cycle = l.cycleId ? (S.cycles || []).find(c => c.id === l.cycleId) : null;
-    return `<div class="hr-card hr-card-sac">
-      <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-        <div style="min-width:0">
-          <div class="hr-code">${esc(l.seq || sacCode(l.seqPrefixA, l.seqPrefixB, l.seqNo))}</div>
-          <div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(l.date)} - ${esc(l.crop || '')} - ${esc((l.fields || []).join(', '))}</div>
-        </div>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end">
-          ${l.ledgerActivityId ? '<span class="hr-badge hr-badge-ledger">Yield ledger</span>' : ''}
-          ${pending ? '<span class="hr-badge hr-badge-warn">Home pending</span>' : ''}
-        </div>
-      </div>
-      <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px">
-        <span class="hr-badge hr-badge-kg">${round1(kg)} kg - ${mnd} mnd</span>
-        <span class="hr-badge ${allocationBadgeClass(allocation)}">${esc(allocation)}</span>
-        ${cycle ? `<span class="hr-badge">${esc(cycle.crop)} cycle</span>` : ''}
-      </div>
-      <div class="hr-card-grid">
-        <div class="hr-mini"><div class="hr-mini-val">${esc(l.destination || '-')}</div><div class="hr-mini-lbl">Destination</div></div>
-        <div class="hr-mini"><div class="hr-mini-val">${esc(l.receiver || '-')}</div><div class="hr-mini-lbl">Received By</div></div>
-      </div>
-      ${l.note ? `<div style="font-size:12px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
-      <div style="display:flex;gap:6px;margin-top:9px">
-        <button class="edit-btn" onclick="openSacHarvestModal('${l.id}')">Edit</button>
-        <button class="del-btn" onclick="deleteSacHarvest('${l.id}')">Del</button>
-      </div>
-    </div>`;
-  }).join('');
-}
-
-function renderCottonRegister() {
-  const listEl = document.getElementById('hr-list');
-  const summaryEl = document.getElementById('hr-summary');
-  const seqEl = document.getElementById('hr-seq-strip');
-  if(!listEl) return;
-  const logs = filterByHarvestSelectors(S.cottonPickings || []).sort((a,b) => (b.date || '').localeCompare(a.date || ''));
-  const payments = (S.cottonPickerPayments || []).slice().sort((a,b) => (b.date || '').localeCompare(a.date || ''));
-  const totalKg = logs.reduce((s,l) => s + (Number(l.weightKg) || 0), 0);
-  const unpaid = logs.filter(l => !l.paid);
-  const unpaidKg = unpaid.reduce((s,l) => s + (Number(l.weightKg) || 0), 0);
-  const unpaidRs = unpaid.reduce((s,l) => s + (Number(l.weightKg) || 0) * (Number(l.rateKg) || 0), 0);
-  if(summaryEl) summaryEl.innerHTML = `
-    <div class="hr-stat"><div class="hr-stat-val">${logs.length}</div><div class="hr-stat-lbl">Pickings</div></div>
-    <div class="hr-stat"><div class="hr-stat-val">${Math.round(totalKg).toLocaleString()}</div><div class="hr-stat-lbl">Kg</div></div>
-    <div class="hr-stat"><div class="hr-stat-val">${round1(kgToMaund(totalKg))}</div><div class="hr-stat-lbl">Maund</div></div>
-    <div class="hr-stat ${unpaid.length ? 'hr-warn' : ''}"><div class="hr-stat-val">${round1(unpaidKg)}</div><div class="hr-stat-lbl">Unpaid Kg</div></div>
-    <div class="hr-stat ${unpaidRs ? 'hr-warn' : ''}"><div class="hr-stat-val">${Math.round(unpaidRs).toLocaleString()}</div><div class="hr-stat-lbl">Unpaid Rs</div></div>
-    <div class="hr-stat"><div class="hr-stat-val">${payments.length}</div><div class="hr-stat-lbl">Payments</div></div>`;
-  if(seqEl) seqEl.innerHTML = `<div class="hr-seq-strip"><div><div class="hr-seq-code">Cotton Picking</div><div class="hr-seq-sub">Daily picker weights become crop yield. Payment batches become labor cost.</div></div><button class="btn-p" style="padding:8px 12px;font-size:12px" onclick="openCottonPickingModal()">+ Picking</button></div>`;
-
-  const pickerMap = {};
-  unpaid.forEach(l => {
-    const key = l.picker || 'Unknown';
-    if(!pickerMap[key]) pickerMap[key] = {picker:key, kg:0, rs:0, count:0};
-    pickerMap[key].kg += Number(l.weightKg) || 0;
-    pickerMap[key].rs += (Number(l.weightKg) || 0) * (Number(l.rateKg) || 0);
-    pickerMap[key].count += 1;
-  });
-  const pickerRows = Object.values(pickerMap).sort((a,b) => b.kg - a.kg).map(p => `
-    <div class="hr-picker-row">
-      <div><div class="hr-picker-name">${esc(p.picker)}</div><div class="hr-picker-sub">${p.count} unpaid entries - ${round1(p.kg)} kg - approx ${fmtRs(p.rs)}</div></div>
-      <button class="btn-p" style="padding:7px 12px;font-size:12px" onclick="openCottonPickerPaymentModal('${argEnc(p.picker)}', true)">Pay</button>
-    </div>`).join('');
-
-  if(!logs.length && !payments.length) {
-    listEl.innerHTML = '<div style="text-align:center;padding:34px 16px;color:var(--g4)"><div style="font-size:15px;font-weight:700;color:var(--g7)">No cotton picker weights yet.</div><div style="font-size:13px;margin-top:6px">Tap + Cotton at day end and enter each picker weight.</div></div>';
-    return;
-  }
-
-  const paymentRows = payments.slice(0, 12).map(p => `
-    <div class="hr-card hr-card-pay">
-      <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-        <div><div style="font-size:14px;font-weight:800;color:#856404">${esc(p.picker)} paid ${fmtRs(p.amount || 0)}</div><div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(p.date)} - ${fmtDate(p.fromDate)} to ${fmtDate(p.toDate)}</div></div>
-        <span class="hr-badge hr-badge-paid">Paid</span>
-      </div>
-      <div style="font-size:12px;color:var(--g7);margin-top:6px">${round1(p.totalKg)} kg${p.rateKg ? ' @ ' + esc(afmCurrencyLabel()) + ' ' + p.rateKg + '/kg' : ' mixed rates'} - ${(p.records || []).length} entries</div>
-      ${p.note ? `<div style="font-size:12px;color:var(--g4);margin-top:4px">${esc(p.note)}</div>` : ''}
-      <div style="display:flex;gap:6px;margin-top:8px"><button class="del-btn" onclick="deleteCottonPickerPayment('${p.id}')">Delete Payment</button></div>
-    </div>`).join('');
-
-  const logRows = logs.map(l => `
-    <div class="hr-card hr-card-cotton">
-      <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-        <div><div style="font-size:14px;font-weight:800;color:var(--g7)">${esc(l.picker || 'Picker')} - ${round1(l.weightKg)} kg</div><div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(l.date)} - ${esc((l.fields || []).join(', '))}</div></div>
-        <span class="hr-badge ${l.paid ? 'hr-badge-paid' : 'hr-badge-unpaid'}">${l.paid ? 'Paid' : 'Unpaid'}</span>
-      </div>
-      <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px">
-        <span class="hr-badge hr-badge-kg">${round1(kgToMaund(l.weightKg))} mnd</span>
-        <span class="hr-badge hr-badge-cost">${esc(afmCurrencyLabel())} ${Number(l.rateKg || 0)}/kg</span>
-        ${l.ledgerActivityId ? '<span class="hr-badge hr-badge-ledger">Yield ledger</span>' : ''}
-      </div>
-      ${l.note ? `<div style="font-size:12px;color:var(--g4);margin-top:6px">${esc(l.note)}</div>` : ''}
-      <div style="display:flex;gap:6px;margin-top:9px">
-        <button class="edit-btn" onclick="openCottonPickingModal('${l.id}')">Edit</button>
-        <button class="del-btn" onclick="deleteCottonPicking('${l.id}')">Del</button>
-      </div>
-    </div>`).join('');
-
-  listEl.innerHTML = `${pickerRows ? `<div style="margin-bottom:10px">${pickerRows}</div>` : ''}${paymentRows ? `<div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;margin:4px 0 7px">Recent Payments</div>${paymentRows}` : ''}<div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;margin:8px 0 7px">Picking Entries</div>${logRows}`;
-}
-
-function openSacHarvestModal(id) {
-  harvestEnsureStorage();
-  _editSacHarvestId = id || null;
-  const l = id ? (S.harvestSacLogs || []).find(x => x.id === id) : null;
-  const seq = S.harvestSacSeq || {prefixA:'ABCD', prefixB:'ABCD', nextNo:1};
-  const cropDefault = l?.crop || defaultSacCrop();
-  const prefixA = l?.seqPrefixA || seq.prefixA || 'ABCD';
-  const prefixB = l?.seqPrefixB || seq.prefixB || 'ABCD';
-  const seqNo = l?.seqNo || seq.nextNo || 1;
-  document.getElementById('generic-modal-title').textContent = l ? 'Edit Sac Weight' : 'Sac Calculator';
-  document.getElementById('generic-modal-body').innerHTML = `
-    <div class="frow">
-      <div class="fg"><label class="fl">Crop</label><select class="fsel" id="hs-crop">${cropOptions(cropDefault)}</select></div>
-      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="hs-date" value="${l?.date || todayStr()}"></div>
-    </div>
-    <div class="fg"><label class="fl">Field(s)</label><select class="fsel" id="hs-fields" multiple style="height:76px">${fieldOptions(l?.fields || [])}</select></div>
-    <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="hs-cycle">${cycleOptionsHtml(l?.cycleAuto ? '' : (l?.cycleId || ''))}</select></div>
-    <div style="background:var(--bll);border-radius:9px;padding:10px 12px;margin-bottom:10px">
-      <div style="font-size:12px;font-weight:800;color:var(--bl);margin-bottom:7px">Sac sequence</div>
-      <div class="frow">
-        <div class="fg"><label class="fl">First 4 letters</label><input class="fi" id="hs-prefix-a" maxlength="4" value="${esc(prefixA)}" oninput="hsPreviewSac()"></div>
-        <div class="fg"><label class="fl">Second 4 letters</label><input class="fi" id="hs-prefix-b" maxlength="4" value="${esc(prefixB)}" oninput="hsPreviewSac()"></div>
-      </div>
-      <div class="fg"><label class="fl">Start number</label><input class="fi" type="number" id="hs-seq-no" min="1" value="${seqNo}" oninput="hsPreviewSac()"></div>
-      <div id="hs-code-preview" style="font-size:18px;font-weight:900;color:var(--bl);letter-spacing:0;margin-top:4px"></div>
-    </div>
-    <div style="background:var(--gp);border-radius:9px;padding:10px 12px;margin-bottom:10px">
-      <div style="font-size:12px;font-weight:800;color:var(--gm);margin-bottom:7px">Weight and handover</div>
-      <div class="frow">
-        <div class="fg"><label class="fl">Sac weight (kg)</label><input class="fi" type="number" inputmode="decimal" id="hs-weight" value="${l?.weightKg || ''}" placeholder="e.g. 52.5" oninput="hsPreviewSac()" onkeydown="if(event.key==='Enter'){event.preventDefault();saveSacHarvest(true)}"></div>
-        <div class="fg"><label class="fl">Allocation</label><select class="fsel" id="hs-allocation">${SAC_ALLOCATIONS.map(a => `<option ${((l?.allocation) || 'Unassigned') === a ? 'selected' : ''}>${a}</option>`).join('')}</select></div>
-      </div>
-      <div id="hs-weight-preview" style="font-size:12px;color:var(--gm);margin-top:2px"></div>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Destination</label><input class="fi" id="hs-destination" value="${esc(l?.destination || '')}" placeholder="Home / store / partner / mandi"></div>
-      <div class="fg"><label class="fl">Received By</label><input class="fi" id="hs-receiver" value="${esc(l?.receiver || '')}" placeholder="Who confirmed receipt"></div>
-    </div>
-    <div class="fg"><label class="fl">Note</label><input class="fi" id="hs-note" value="${esc(l?.note || '')}" placeholder="promise, dispute, vehicle, slip..."></div>
-    <button class="btn-p mt8" onclick="saveSacHarvest(true)">Save and New Sac</button>
-    <button class="btn-s" onclick="saveSacHarvest(false)">Save and Close</button>
-    <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
-  document.getElementById('generic-modal').classList.remove('hidden');
-  hsPreviewSac();
-  setTimeout(() => document.getElementById('hs-weight')?.focus(), 60);
-}
-
-function hsPreviewSac() {
-  const a = cleanSacPart(document.getElementById('hs-prefix-a')?.value || '', '');
-  const b = cleanSacPart(document.getElementById('hs-prefix-b')?.value || '', '');
-  const n = parseInt(document.getElementById('hs-seq-no')?.value, 10) || 1;
-  const weight = parseFloat(document.getElementById('hs-weight')?.value) || 0;
-  const codeEl = document.getElementById('hs-code-preview');
-  const wtEl = document.getElementById('hs-weight-preview');
-  if(codeEl) codeEl.textContent = `${a || '____'}-${b || '____'}-${sacNoText(n)}`;
-  if(wtEl) wtEl.textContent = weight ? `${round1(weight)} kg = ${roundMaund(weight)} maund` : 'Enter the scale weight, then press Enter or Save and New Sac.';
-  const pa = document.getElementById('hs-prefix-a'); if(pa) pa.value = a;
-  const pb = document.getElementById('hs-prefix-b'); if(pb) pb.value = b;
-}
-
-function saveSacHarvest(addAnother) {
-  harvestEnsureStorage();
-  const fields = selectedValues('hs-fields');
-  const crop = document.getElementById('hs-crop')?.value || '';
-  const date = document.getElementById('hs-date')?.value || todayStr();
-  const prefixA = cleanSacPart(document.getElementById('hs-prefix-a')?.value || '', '');
-  const prefixB = cleanSacPart(document.getElementById('hs-prefix-b')?.value || '', '');
-  const seqNo = parseInt(document.getElementById('hs-seq-no')?.value, 10) || 0;
-  const weightKg = parseFloat(document.getElementById('hs-weight')?.value) || 0;
-  if(!fields.length) { toast('Select at least one field'); return; }
-  if(!validSacPart(prefixA) || !validSacPart(prefixB)) { toast('Sequence needs 4 letters in each alphabet part'); return; }
-  if(seqNo < 1) { toast('Enter sequence number'); return; }
-  if(weightKg <= 0) { toast('Enter sac weight in kg'); return; }
-  const seq = sacCode(prefixA, prefixB, seqNo);
-  const duplicate = (S.harvestSacLogs || []).find(x => x.id !== _editSacHarvestId && x.seq === seq);
-  if(duplicate) { toast('This sac sequence already exists'); return; }
-  const prev = _editSacHarvestId ? (S.harvestSacLogs || []).find(x => x.id === _editSacHarvestId) : null;
-  const rec = {
-    id: _editSacHarvestId || uid(),
-    date,
-    crop,
-    fields,
-    cycleId: document.getElementById('hs-cycle')?.value || '',
-    cycleAuto: !document.getElementById('hs-cycle')?.value,
-    seqPrefixA: prefixA,
-    seqPrefixB: prefixB,
-    seqNo,
-    seq,
-    weightKg,
-    allocation: document.getElementById('hs-allocation')?.value || 'Unassigned',
-    destination: document.getElementById('hs-destination')?.value.trim() || '',
-    receiver: document.getElementById('hs-receiver')?.value.trim() || '',
-    note: document.getElementById('hs-note')?.value.trim() || '',
-    ledgerActivityId: prev?.ledgerActivityId || '',
-    createdAt: prev?.createdAt || new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  };
-  upsertHarvestActivityForSac(rec);
-  if(_editSacHarvestId) S.harvestSacLogs = (S.harvestSacLogs || []).map(x => x.id === _editSacHarvestId ? rec : x);
-  else S.harvestSacLogs.unshift(rec);
-  // Only a NEW sac moves the counter. Editing an old sac must never rewind it.
-  const wasEdit = !!_editSacHarvestId;
-  if(!wasEdit) S.harvestSacSeq = {prefixA, prefixB, nextNo: seqNo + 1};
-  refreshCycleHarvestState();
-  save();
-  harvestRegisterTab = 'sacs';
-  renderHarvestRegister();
-  renderDashIfActive();
-  renderLedgerDerivedViewsIfActive();
-  if(addAnother) {
-    _editSacHarvestId = null;
-    document.getElementById('hs-prefix-a').value = S.harvestSacSeq.prefixA;
-    document.getElementById('hs-prefix-b').value = S.harvestSacSeq.prefixB;
-    document.getElementById('hs-seq-no').value = S.harvestSacSeq.nextNo;
-    document.getElementById('generic-modal-title').textContent = 'Sac Calculator';
-    document.getElementById('hs-weight').value = '';
-    document.getElementById('hs-note').value = '';
-    document.getElementById('hs-receiver').value = '';
-    hsPreviewSac();
-    setTimeout(() => document.getElementById('hs-weight')?.focus(), 30);
-    toast('Sac saved. Next number ready.');
-  } else {
-    closeGenericModal();
-    _editSacHarvestId = null;
-    toast('Sac saved');
-  }
 }
 
 function deleteSacHarvest(id) {
@@ -4713,91 +4338,6 @@ function deleteSacHarvest(id) {
 
 function pickerNameOptions() {
   return [...new Set((S.cottonPickings || []).map(x => x.picker).filter(Boolean))].sort();
-}
-
-function openCottonPickingModal(id) {
-  harvestEnsureStorage();
-  _editCottonPickingId = id || null;
-  const l = id ? (S.cottonPickings || []).find(x => x.id === id) : null;
-  const cropDefault = l?.crop || defaultCottonCrop();
-  const pickers = pickerNameOptions().map(p => `<option value="${esc(p)}"></option>`).join('');
-  const lastRate = l?.rateKg || (S.cottonPickings || []).filter(x => x.picker === l?.picker).slice(-1)[0]?.rateKg || '';
-  document.getElementById('generic-modal-title').textContent = l ? 'Edit Cotton Picking' : 'Cotton Daily Picking';
-  document.getElementById('generic-modal-body').innerHTML = `
-    <div class="frow">
-      <div class="fg"><label class="fl">Crop</label><select class="fsel" id="cp-crop">${cropOptions(cropDefault)}</select></div>
-      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="cp-date" value="${l?.date || todayStr()}"></div>
-    </div>
-    <div class="fg"><label class="fl">Field(s)</label><select class="fsel" id="cp-fields" multiple style="height:76px">${fieldOptions(l?.fields || [])}</select></div>
-    <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="cp-cycle">${cycleOptionsHtml(l?.cycleAuto ? '' : (l?.cycleId || ''))}</select></div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Picker Name</label><input class="fi" id="cp-picker" list="cp-picker-list" value="${esc(l?.picker || '')}" placeholder="Person name"></div>
-      <div class="fg"><label class="fl">Weight (kg)</label><input class="fi" type="number" inputmode="decimal" id="cp-weight" value="${l?.weightKg || ''}" placeholder="e.g. 38.5" onkeydown="if(event.key==='Enter'){event.preventDefault();saveCottonPicking(true)}"></div>
-      <datalist id="cp-picker-list">${pickers}</datalist>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Rate Rs/kg</label><input class="fi" type="number" id="cp-rate" value="${lastRate}" placeholder="payment rate"></div>
-      <div class="fg"><label class="fl">Paid?</label><select class="fsel" id="cp-paid"><option value="0" ${!l?.paid ? 'selected' : ''}>Unpaid</option><option value="1" ${l?.paid ? 'selected' : ''}>Paid outside app</option></select></div>
-    </div>
-    <div class="fg"><label class="fl">Note</label><input class="fi" id="cp-note" value="${esc(l?.note || '')}" placeholder="quality, field corner, dispute..."></div>
-    <button class="btn-p mt8" onclick="saveCottonPicking(true)">Save and New Picker</button>
-    <button class="btn-s" onclick="saveCottonPicking(false)">Save and Close</button>
-    <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
-  document.getElementById('generic-modal').classList.remove('hidden');
-  setTimeout(() => document.getElementById('cp-picker')?.focus(), 60);
-}
-
-function saveCottonPicking(addAnother) {
-  harvestEnsureStorage();
-  const fields = selectedValues('cp-fields');
-  const picker = document.getElementById('cp-picker')?.value.trim() || '';
-  const weightKg = parseFloat(document.getElementById('cp-weight')?.value) || 0;
-  if(!fields.length) { toast('Select at least one field'); return; }
-  if(!picker) { toast('Enter picker name'); return; }
-  if(weightKg <= 0) { toast('Enter picker weight in kg'); return; }
-  const prev = _editCottonPickingId ? (S.cottonPickings || []).find(x => x.id === _editCottonPickingId) : null;
-  const rec = {
-    id: _editCottonPickingId || uid(),
-    date: document.getElementById('cp-date')?.value || todayStr(),
-    crop: document.getElementById('cp-crop')?.value || defaultCottonCrop(),
-    fields,
-    cycleId: document.getElementById('cp-cycle')?.value || '',
-    cycleAuto: !document.getElementById('cp-cycle')?.value,
-    picker,
-    weightKg,
-    rateKg: parseFloat(document.getElementById('cp-rate')?.value) || 0,
-    paid: document.getElementById('cp-paid')?.value === '1' || !!prev?.paid,
-    paymentId: prev?.paymentId || '',
-    note: document.getElementById('cp-note')?.value.trim() || '',
-    ledgerActivityId: prev?.ledgerActivityId || '',
-    createdAt: prev?.createdAt || new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  };
-  if(prev && prev.paymentId && (Number(prev.weightKg) !== weightKg || prev.picker !== picker || Number(prev.rateKg || 0) !== Number(rec.rateKg || 0))) {
-    toast('This picking is already paid. Delete the picker payment first, then edit it.');
-    return;
-  }
-  upsertHarvestActivityForCotton(rec);
-  if(_editCottonPickingId) S.cottonPickings = (S.cottonPickings || []).map(x => x.id === _editCottonPickingId ? rec : x);
-  else S.cottonPickings.unshift(rec);
-  refreshCycleHarvestState();
-  save();
-  harvestRegisterTab = 'cotton';
-  renderHarvestRegister();
-  renderDashIfActive();
-  renderLedgerDerivedViewsIfActive();
-  if(addAnother) {
-    _editCottonPickingId = null;
-    document.getElementById('cp-picker').value = '';
-    document.getElementById('cp-weight').value = '';
-    document.getElementById('cp-note').value = '';
-    setTimeout(() => document.getElementById('cp-picker')?.focus(), 30);
-    toast('Picking saved. Next picker ready.');
-  } else {
-    closeGenericModal();
-    _editCottonPickingId = null;
-    toast('Cotton picking saved');
-  }
 }
 
 function deleteCottonPicking(id) {
@@ -4915,7 +4455,7 @@ function deleteCottonPickerPayment(id) {
   toast('Payment deleted');
 }
 
-copyHarvestRegisterSummary = function() {
+function copyHarvestRegisterSummary() {
   harvestEnsureStorage();
   const sacLogs = (S.harvestSacLogs || []).slice().sort((a,b) => (b.date || '').localeCompare(a.date || ''));
   const cotton = (S.cottonPickings || []).slice().sort((a,b) => (b.date || '').localeCompare(a.date || ''));
@@ -4931,12 +4471,12 @@ copyHarvestRegisterSummary = function() {
     text += `${fmtDate(l.date)} | ${l.picker} | ${(l.fields || []).join(', ')} | ${round1(l.weightKg)} kg | ${afmCurrencyLabel()} ${l.rateKg || 0}/kg | ${l.paid ? 'paid' : 'unpaid'}\n`;
   });
   if(!sacLogs.length && !cotton.length) {
-    _legacyHarvestRegisterSummary();
+    legacyHarvestSummaryText();
     return;
   }
   if(navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => toast('Harvest summary copied')).catch(() => fbCopy(text));
   else fbCopy(text);
-};
+}
 
 async function exportHarvestRegisterJPEG() {
   if(typeof html2canvas === 'undefined') {
@@ -5280,7 +4820,7 @@ function renderLedger(filter) {
         ? `<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--bll);color:var(--bl)">weather log</span>`
         : '';
       const inputDetailsBadge = typeof INPUT_PURCHASES!=='undefined' && ['Seed','Fertilizer','Spray'].includes(a.type)
-        ? `<button onclick="event.stopPropagation();INPUT_PURCHASES.openActivityDetails('${a.id}')" style="font-size:12px;padding:3px 7px;border-radius:10px;border:0;background:${a.inputPurchaseDetails?.status==='incomplete'?'var(--al)':'var(--bll)'};color:${a.inputPurchaseDetails?.status==='incomplete'?'#856404':'var(--bl)'};cursor:pointer">${a.inputPurchaseDetails?.status==='complete'?'purchase details':a.inputPurchaseDetails?'complete details':'＋ Add details'}</button>`
+        ? `<button onclick="event.stopPropagation();INPUT_PURCHASES.openActivityDetails(${jsq(a.id)})" style="font-size:12px;padding:3px 7px;border-radius:10px;border:0;background:${a.inputPurchaseDetails?.status==='incomplete'?'var(--al)':'var(--bll)'};color:${a.inputPurchaseDetails?.status==='incomplete'?'#856404':'var(--bl)'};cursor:pointer">${a.inputPurchaseDetails?.status==='complete'?'purchase details':a.inputPurchaseDetails?'complete details':'＋ Add details'}</button>`
         : '';
       const distBtn = (a.type==='Harvest' && isYield)
         ? `<div style="margin-top:6px"><button onclick="event.stopPropagation();openHarvestDistModal()" style="background:var(--gp);color:var(--gm);border:none;border-radius:7px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer">⚖️ Log Distribution</button></div>`
@@ -5376,10 +4916,10 @@ function editAct(id) {
         <div class="fg"><label class="fl">Outcome / Follow-up</label><input class="fi" id="ea-wx-outcome" value="${esc(a.weatherOutcome||'')}" placeholder="Result or next step"></div>
       </div>
     </div>
-    <button class="btn-p mt8" onclick="saveEditAct('${id}')">💾 Update Activity</button>
-    <button class="btn-s" onclick="repeatActivity('${id}')">Repeat as New Activity Today</button>
+    <button class="btn-p mt8" onclick="saveEditAct(${jsq(id)})">💾 Update Activity</button>
+    <button class="btn-s" onclick="repeatActivity(${jsq(id)})">Repeat as New Activity Today</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>
-    <button onclick="deleteAct('${id}')" style="width:100%;padding:11px;background:var(--rl);color:var(--rd);border:1.5px solid #f8bbd0;border-radius:var(--rs);font-size:14px;font-weight:600;cursor:pointer;margin-top:6px;font-family:var(--fn)">🗑 Delete Activity</button>`;
+    <button onclick="deleteAct(${jsq(id)})" style="width:100%;padding:11px;background:var(--rl);color:var(--rd);border:1.5px solid #f8bbd0;border-radius:var(--rs);font-size:14px;font-weight:600;cursor:pointer;margin-top:6px;font-family:var(--fn)">🗑 Delete Activity</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
   renderEditActivityAttachmentDraft();
 }
@@ -5618,7 +5158,7 @@ function renderActivityPayerAmounts() {
   const total=Number(document.getElementById('total-cost')?.value)||0;
   const action=actType==='Sale'?'received':'paid';
   host.innerHTML=`<div class="frow"><div class="fg"><label class="fl">You ${action} (${afmCurrencyLabel()})</label><input class="fi" type="number" min="0" step="any" id="act-payer-owner-amount" value="${esc(actPayerAmountsDraft.owner)}" oninput="setActivityPayerDraft('owner','',this.value)"></div><div class="fg"><label class="fl">Bill total</label><div class="fi" id="act-payer-total" style="background:var(--g1)">${afmCurrencyLabel()} ${total.toLocaleString()}</div></div></div>`+
-    (S.partners||[]).map((partner,index)=>`<div class="fg"><label class="fl">${esc(partner.name)} ${action} (${afmCurrencyLabel()})</label><input class="fi" type="number" min="0" step="any" id="act-payer-partner-${index}" data-partner-id="${esc(partner.id)}" value="${esc(actPayerAmountsDraft.partners[String(partner.id)]??'')}" oninput="setActivityPayerDraft('partner','${esc(partner.id)}',this.value)"></div>`).join('');
+    (S.partners||[]).map((partner,index)=>`<div class="fg"><label class="fl">${esc(partner.name)} ${action} (${afmCurrencyLabel()})</label><input class="fi" type="number" min="0" step="any" id="act-payer-partner-${index}" data-partner-id="${esc(partner.id)}" value="${esc(actPayerAmountsDraft.partners[String(partner.id)]??'')}" oninput="setActivityPayerDraft('partner',${jsq(partner.id)},this.value)"></div>`).join('');
 }
 
 function setActivityPayerDraft(type, partnerId, value) {
@@ -5829,7 +5369,7 @@ function renderActivityGuidance() {
   const soilText=row=>esc(row.soil?.label||'Soil profile not recorded');
   const cards=shown.map(({moment,field,soil})=>`<article class="act-kb-moment"><b>${esc(moment.title)}</b><small>${esc(field.name)} · ${soilText({soil})}</small><p><strong>Check:</strong> ${esc(moment.check||moment.trigger||'Inspect the crop before acting.')}</p>${moment.do?`<p><strong>Do:</strong> ${esc(moment.do)}</p>`:''}${moment.avoid?`<p class="act-kb-avoid"><strong>Avoid:</strong> ${esc(moment.avoid)}</p>`:''}</article>`).join('');
   const caution=type==='Spray'?'<span>Confirm diagnosis, local threshold and label before applying any product.</span>':'';
-  host.innerHTML=`<div class="act-kb-head"><div><span>Farm Intelligence · ${crop}</span><b>${stageName} · day ${day}</b></div><button type="button" onclick="openActivityKnowledgeGuide('${esc(cropId)}')">Full guide</button></div>${cards||'<p class="sub">No field moment matches this soil and region at the current stage. Open the full guide before changing the plan.</p>'}${caution}`;
+  host.innerHTML=`<div class="act-kb-head"><div><span>Farm Intelligence · ${crop}</span><b>${stageName} · day ${day}</b></div><button type="button" onclick="openActivityKnowledgeGuide(${jsq(cropId)})">Full guide</button></div>${cards||'<p class="sub">No field moment matches this soil and region at the current stage. Open the full guide before changing the plan.</p>'}${caution}`;
   host.classList.remove('hidden');
 }
 
@@ -5920,7 +5460,7 @@ function rebuildFieldChips() {
   const list = document.getElementById('field-select-list');
   list.innerHTML = S.fields.map(f => {
     const tags = [f.saline?'<span class="tag tag-red">Salinity recorded</span>':'', f.thaika?'<span class="fcht">Thaika</span>':''].filter(Boolean).join('');
-    return `<div class="fchip" data-fid="${esc(f.id)}" role="checkbox" tabindex="0" aria-checked="false" aria-label="Select ${esc(f.name)}" onclick="toggleField(this,'${esc(f.id)}',${Number(f.acres)||0})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleField(this,'${esc(f.id)}',${Number(f.acres)||0})}">
+    return `<div class="fchip" data-fid="${esc(f.id)}" role="checkbox" tabindex="0" aria-checked="false" aria-label="Select ${esc(f.name)}" onclick="toggleField(this,${jsq(f.id)},${Number(f.acres)||0})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleField(this,${jsq(f.id)},${Number(f.acres)||0})}">
       <div><div class="fchn">${f.saline?'⚠️ ':''}${esc(f.name)}</div><div class="fchm">${f.acres}ac · ${esc(f.location)} · ${esc(FARM_KB.soilProfile(f).label)}</div></div>
       <div style="display:flex;align-items:center;gap:4px">${tags}</div></div>`;
   }).join('');
@@ -6270,16 +5810,16 @@ function renderCycles() {
 
       <!-- Quick status advance + actions -->
       <div style="display:flex;gap:4px;margin-top:10px;flex-wrap:wrap">
-        ${curIdx<STATUS_ORDER.length-1?`<button onclick="advanceStatus('${c.id}')" style="flex:2;padding:8px;background:var(--gp);color:var(--gm);border:1.5px solid var(--gl);border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">→ ${STATUS_LABEL[STATUS_ORDER[curIdx+1]]}</button>`:''}
-        <button class="edit-btn" onclick="openCycleModal('${c.id}')" style="flex:1">✏️ Edit</button>
-        <button class="edit-btn" style="background:var(--gp);color:var(--gm)" onclick="cloneCycle('${c.id}')">🔁</button>
-        <button class="del-btn" onclick="deleteCycle('${c.id}')">🗑</button>
+        ${curIdx<STATUS_ORDER.length-1?`<button onclick="advanceStatus(${jsq(c.id)})" style="flex:2;padding:8px;background:var(--gp);color:var(--gm);border:1.5px solid var(--gl);border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">→ ${STATUS_LABEL[STATUS_ORDER[curIdx+1]]}</button>`:''}
+        <button class="edit-btn" onclick="openCycleModal(${jsq(c.id)})" style="flex:1">✏️ Edit</button>
+        <button class="edit-btn" style="background:var(--gp);color:var(--gm)" onclick="cloneCycle(${jsq(c.id)})">🔁</button>
+        <button class="del-btn" onclick="deleteCycle(${jsq(c.id)})">🗑</button>
       </div>
       <div style="display:flex;gap:4px;margin-top:5px">
-        <button onclick="generateCycleTasks('${c.id}')" style="flex:1;padding:8px;background:var(--bll);color:var(--bl);border:1.5px solid var(--bl);border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">📋 Generate Tasks</button>
-        <button onclick="renderCycleProfitability('${c.id}')" style="flex:1;padding:8px;background:var(--gp);color:var(--gd);border:1.5px solid var(--gl);border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">📊 Live P&L</button>
+        <button onclick="generateCycleTasks(${jsq(c.id)})" style="flex:1;padding:8px;background:var(--bll);color:var(--bl);border:1.5px solid var(--bl);border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">📋 Generate Tasks</button>
+        <button onclick="renderCycleProfitability(${jsq(c.id)})" style="flex:1;padding:8px;background:var(--gp);color:var(--gd);border:1.5px solid var(--gl);border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">📊 Live P&L</button>
       </div>
-      <button onclick="correctCycleObservedStage('${c.id}')" style="width:100%;margin-top:5px;padding:8px;background:#fff8e8;color:#805b13;border:1px solid #ead9a5;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">🧭 Correct to observed crop stage</button>
+      <button onclick="correctCycleObservedStage(${jsq(c.id)})" style="width:100%;margin-top:5px;padding:8px;background:#fff8e8;color:#805b13;border:1px solid #ead9a5;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">🧭 Correct to observed crop stage</button>
     </div>`;
   }).join('');
 }
@@ -6451,7 +5991,7 @@ function renderMandiPrices() {
     const q=typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.getKnowledgeQuote?MARKET_INTEL.getKnowledgeQuote(key.id):null;
     const value=q?.price?`${esc(afmCurrencyLabel())} ${Number(q.price).toLocaleString()}`:'No local quote';
     const market=q?.note||q?.date?`${q.note?esc(q.note)+' · ':''}${q.date?esc(q.date):''}${q.stale?' · update needed':''}`:'Price is entered in Local Market';
-    return `<div class="mandi-row"><div><div style="font-size:14px;font-weight:500">${esc(crop.emoji)} ${esc(crop.name)}</div><div style="font-size:12px;color:var(--g4)">${market}</div></div><div style="display:flex;align-items:center;gap:8px"><div style="text-align:right"><div style="font-size:15px;font-weight:700;color:var(--gm)">${value}</div><div style="font-size:12px;color:var(--g4)">${esc(q?.unit||'unit not set')}</div></div><button class="mandi-edit" onclick="editMandi(decodeURIComponent('${argEnc(crop.name)}'))">${q?.price?'Edit price':'Add price'}</button></div></div>`;
+    return `<div class="mandi-row"><div><div style="font-size:14px;font-weight:500">${esc(crop.emoji)} ${esc(crop.name)}</div><div style="font-size:12px;color:var(--g4)">${market}</div></div><div style="display:flex;align-items:center;gap:8px"><div style="text-align:right"><div style="font-size:15px;font-weight:700;color:var(--gm)">${value}</div><div style="font-size:12px;color:var(--g4)">${esc(q?.unit||'unit not set')}</div></div><button class="mandi-edit" onclick="editMandi(decodeURIComponent(${jsq(argEnc(crop.name))}))">${q?.price?'Edit price':'Add price'}</button></div></div>`;
   }).join('');
 }
 
@@ -6533,7 +6073,7 @@ function renderMgmtFields(locFilter) {
   const locationArgs = loc => encodeURIComponent(loc || '__unassigned__');
   const filterHtml = `<div class="loc-filters" id="mgmt-fields-loc-filters"><div class="lp ${_fieldLocFilter==='all'?'active':''}" onclick="renderMgmtFields('all')">All</div>${locations.map(loc=>{
     const value = loc || '__unassigned__';
-    return `<div class="lp ${_fieldLocFilter===value?'active':''}" onclick="renderMgmtFields(decodeURIComponent('${locationArgs(loc)}'))">${esc(loc || 'Unassigned')}</div>`;
+    return `<div class="lp ${_fieldLocFilter===value?'active':''}" onclick="renderMgmtFields(decodeURIComponent(${jsq(locationArgs(loc))}))">${esc(loc || 'Unassigned')}</div>`;
   }).join('')}</div>`;
   const soilBadge = soil => `<span class="bso">${esc(afmFieldSoilLabel(soil))}</span>`;
   const byLocation = {};
@@ -6547,7 +6087,7 @@ function renderMgmtFields(locFilter) {
       cards += `<div class="card">
         <div class="field-card-head">
           <div><div class="fcn">${esc(f.name)}</div><div class="fcl">${esc(f.location || 'Unassigned location')}</div></div>
-          <div style="text-align:right"><div class="fcs">${Number(f.acres)||0} Acres</div><div class="fbadges">${f.thaika?'<span class="bth">Thaika</span>':''}${soilBadge(FARM_KB.soilProfile(f).label)}</div><div style="display:flex;gap:5px;justify-content:flex-end;margin-top:7px"><button class="edit-btn" onclick="openFieldModal('${esc(f.id)}')">Edit</button><button class="del-btn" onclick="deleteField('${esc(f.id)}')">Del</button></div></div>
+          <div style="text-align:right"><div class="fcs">${Number(f.acres)||0} Acres</div><div class="fbadges">${f.thaika?'<span class="bth">Thaika</span>':''}${soilBadge(FARM_KB.soilProfile(f).label)}</div><div style="display:flex;gap:5px;justify-content:flex-end;margin-top:7px"><button class="edit-btn" onclick="openFieldModal(${jsq(f.id)})">Edit</button><button class="del-btn" onclick="deleteField(${jsq(f.id)})">Del</button></div></div>
         </div>
         <div class="field-stats-row">
           <div class="fst"><div class="fsv">${afmFmtK(f.costPerAcre, afmCurrencyLabel()+' ')}</div><div class="fsl">Cost/Acre</div></div>
@@ -6575,7 +6115,7 @@ function renderMgmtPartners() {
   const el = document.getElementById('mgmt-partners-list');
   el.innerHTML = S.partners.map(p => {
     const fNames = (p.assignedFields||[]).map(fid => {const f=getFieldById(fid);return f?f.name:'?';}).join(', ')||'No fields';
-    return `<div class="mgmt-item"><div class="mgmt-icon">🤝</div><div class="mgmt-info"><div class="mgmt-name">${esc(p.name)}</div><div class="mgmt-sub">Share: ${p.share}% · Fields: ${esc(fNames.substring(0,40))}${fNames.length>40?'...':''}</div></div><div class="mgmt-actions"><button class="edit-btn" onclick="openPartnerModal('${p.id}')">Edit</button><button class="del-btn" onclick="deletePartner('${p.id}')">Del</button></div></div>`;
+    return `<div class="mgmt-item"><div class="mgmt-icon">🤝</div><div class="mgmt-info"><div class="mgmt-name">${esc(p.name)}</div><div class="mgmt-sub">Share: ${p.share}% · Fields: ${esc(fNames.substring(0,40))}${fNames.length>40?'...':''}</div></div><div class="mgmt-actions"><button class="edit-btn" onclick="openPartnerModal(${jsq(p.id)})">Edit</button><button class="del-btn" onclick="deletePartner(${jsq(p.id)})">Del</button></div></div>`;
   }).join('');
 }
 
@@ -6593,7 +6133,7 @@ function renderMgmtCrops() {
     const kb=c.knowledgeId?FARM_KB.getCropRecord(c.knowledgeId):null;
     const schedule=kb?FARM_KB.scheduleFor(kb.id):null;
     const sub=kb?`${schedule?.season||'Region-aware'} · linked to sourced crop guidance`:'Custom crop · no in-house guidance linked';
-    return `<div class="mgmt-item"><div class="mgmt-icon">${esc(c.emoji||'🌱')}</div><div class="mgmt-info"><div class="mgmt-name">${esc(c.name)}</div><div class="mgmt-sub">${esc(sub)}</div></div><div class="mgmt-actions"><button class="edit-btn" onclick="openCropModal('${c.id}')">Edit</button><button class="del-btn" onclick="deleteCrop('${c.id}')">Del</button></div></div>`;
+    return `<div class="mgmt-item"><div class="mgmt-icon">${esc(c.emoji||'🌱')}</div><div class="mgmt-info"><div class="mgmt-name">${esc(c.name)}</div><div class="mgmt-sub">${esc(sub)}</div></div><div class="mgmt-actions"><button class="edit-btn" onclick="openCropModal(${jsq(c.id)})">Edit</button><button class="del-btn" onclick="deleteCrop(${jsq(c.id)})">Del</button></div></div>`;
   }).join('');
 }
 
@@ -6990,7 +6530,7 @@ function renderCropSuggestions(season) {
       const duration=schedule?.locallyApplicable&&schedule.duration?`${schedule.duration.min}–${schedule.duration.max} days`:'Not established for this region';
       const quote=typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.getKnowledgeQuote?MARKET_INTEL.getKnowledgeQuote(`output.crop.${c.knowledgeId}`):null;
       const price=quote?.price?`${esc(afmCurrencyLabel())} ${Number(quote.price).toLocaleString()} ${esc(quote.unit||'')}${quote.stale?' · update needed':''}`:'No matching local sale price';
-      return `<div class="card"><div class="crop-card-head"><div class="crop-name">${esc(c.emoji)} ${esc(c.name)}</div><span class="cfb cg">${esc(c.season||'Region-aware')}</span></div><div class="crop-details"><div><div class="cdl">Sow window</div><div class="cdv">${esc(sow)}</div></div><div><div class="cdl">Duration</div><div class="cdv">${esc(duration)}</div></div><div><div class="cdl">Price book</div><div class="cdv">${price}</div></div></div><div class="crop-soil-note">${esc(guide?.decision_focus||record?.coverage||'No crop-specific guidance has been added yet.')}</div><button class="btn-s" onclick="showPage('engine');FARM_ADVISOR.showTab('guide');FARM_ADVISOR.guide('crop:${esc(c.knowledgeId)}')">Open sourced crop guide</button></div>`;
+      return `<div class="card"><div class="crop-card-head"><div class="crop-name">${esc(c.emoji)} ${esc(c.name)}</div><span class="cfb cg">${esc(c.season||'Region-aware')}</span></div><div class="crop-details"><div><div class="cdl">Sow window</div><div class="cdv">${esc(sow)}</div></div><div><div class="cdl">Duration</div><div class="cdv">${esc(duration)}</div></div><div><div class="cdl">Price book</div><div class="cdv">${price}</div></div></div><div class="crop-soil-note">${esc(guide?.decision_focus||record?.coverage||'No crop-specific guidance has been added yet.')}</div><button class="btn-s" onclick="showPage('engine');FARM_ADVISOR.showTab('guide');FARM_ADVISOR.guide(${jsq('crop:' + c.knowledgeId)})">Open sourced crop guide</button></div>`;
     }).join('');
 }
 
@@ -7104,7 +6644,7 @@ let pestSelFields = {};
 
 function renderPestPage() {
   const cropOpts = S.crops.map(c=>`<option>${c.name}</option>`).join('');
-  const fieldChips = S.fields.map(f=>`<div class="fchip" data-fid="${f.id}" onclick="togglePestField(this,'${f.id}')" style="margin-bottom:5px"><span class="fchn">${esc(f.name)}</span><span class="fchm">${f.acres}ac · ${esc(f.location)}</span></div>`).join('');
+  const fieldChips = S.fields.map(f=>`<div class="fchip" data-fid="${f.id}" onclick="togglePestField(this,${jsq(f.id)})" style="margin-bottom:5px"><span class="fchn">${esc(f.name)}</span><span class="fchm">${f.acres}ac · ${esc(f.location)}</span></div>`).join('');
   document.getElementById('pest-page-content').innerHTML = `
     <div style="padding:0 12px">
       <div class="fg"><label class="fl">Crop</label><select class="fsel" id="pest-crop" onchange="loadPestDefaults()">${cropOpts}</select></div>
@@ -7215,7 +6755,7 @@ function renderFertPage() {
 }
 
 function _buildFertChips() {
-  return S.fields.map(f=>`<div class="fchip" data-fid="${f.id}" onclick="toggleFertField(this,'${f.id}')" style="margin-bottom:5px"><span class="fchn">${esc(f.name)}</span><span class="fchm">${f.acres}ac · ${esc(f.location)}</span></div>`).join('');
+  return S.fields.map(f=>`<div class="fchip" data-fid="${f.id}" onclick="toggleFertField(this,${jsq(f.id)})" style="margin-bottom:5px"><span class="fchn">${esc(f.name)}</span><span class="fchm">${f.acres}ac · ${esc(f.location)}</span></div>`).join('');
 }
 
 function toggleFertField(el, fid) {
@@ -7323,7 +6863,7 @@ function renderSavedFertPlans() {
   el.innerHTML = '<div class="st" style="padding:10px 12px 4px">Saved Plans</div>'
     +S.fertPlans.slice().reverse().map(p=>`<div class="card-sm" style="margin:0 12px 5px;display:flex;justify-content:space-between;align-items:center">
       <div><div style="font-size:13px;font-weight:600">${esc(p.crop)} — ${esc(afmFertPlanFieldNames(p).join(', ')||'Field removed')}</div><div style="font-size:12px;color:var(--g4)">${fmtDate(p.date)} · ${(p.rows||[]).length} stages · Total ${fmtRs((p.rows||[]).reduce((s,r)=>s+r.price,0))}/ac</div></div>
-      <button onclick="deleteFertPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
+      <button onclick="deleteFertPlan(${jsq(p.id)})" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
     </div>`).join('');
 }
 function deleteFertPlan(id) {
@@ -7386,7 +6926,7 @@ function renderIrrPage() {
 }
 
 function _buildIrrChips() {
-  return S.fields.map(f=>`<div class="fchip" data-fid="${f.id}" onclick="toggleIrrField(this,'${f.id}')" style="margin-bottom:5px"><span class="fchn">${esc(f.name)}</span><span class="fchm">${f.acres}ac · ${esc(f.location)}</span></div>`).join('');
+  return S.fields.map(f=>`<div class="fchip" data-fid="${f.id}" onclick="toggleIrrField(this,${jsq(f.id)})" style="margin-bottom:5px"><span class="fchn">${esc(f.name)}</span><span class="fchm">${f.acres}ac · ${esc(f.location)}</span></div>`).join('');
 }
 
 function toggleIrrField(el, fid) {
@@ -7494,7 +7034,7 @@ function renderSavedPestPlans() {
   el.innerHTML = '<div class="st" style="padding:10px 12px 4px">Saved Plans</div>'
     +(S.pestPlans||[]).slice().reverse().map(p=>`<div class="card-sm" style="margin:0 12px 5px;display:flex;justify-content:space-between;align-items:center">
       <div><div style="font-size:13px;font-weight:600">${esc(p.crop)} — ${esc((p.fields||[]).join(', '))}</div><div style="font-size:12px;color:var(--g4)">${fmtDate(p.date)} · ${(p.rows||[]).length} pests · Total ${fmtRs((p.rows||[]).reduce((s,r)=>s+r.price,0))}/ac</div></div>
-      <button onclick="deletePestPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
+      <button onclick="deletePestPlan(${jsq(p.id)})" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
     </div>`).join('');
 }
 function deletePestPlan(id) {
@@ -7509,7 +7049,7 @@ function renderSavedIrrPlans() {
   el.innerHTML = '<div class="st" style="padding:10px 12px 4px">Saved Plans</div>'
     +(S.irrPlans||[]).slice().reverse().map(p=>`<div class="card-sm" style="margin:0 12px 5px;display:flex;justify-content:space-between;align-items:center">
       <div><div style="font-size:13px;font-weight:600">${esc(p.crop)} — ${esc((p.fields||[]).join(', '))}</div><div style="font-size:12px;color:var(--g4)">Sow: ${fmtDate(p.sowDate)} · ${(p.rows||[]).length} events</div></div>
-      <button onclick="deleteIrrPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
+      <button onclick="deleteIrrPlan(${jsq(p.id)})" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
     </div>`).join('');
 }
 function deleteIrrPlan(id) {
@@ -7566,9 +7106,9 @@ function renderNotes() {
           <div style="font-size:12px;color:${c.text};opacity:.7;margin-top:1px">${esc(n.tag)} · ${fmtDate(localDateStr(new Date(n.ts)))}</div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0;margin-left:8px">
-          <button onclick="toggleNotePin('${n.id}')" style="background:none;border:none;cursor:pointer;font-size:16px;padding:2px" title="${n.pinned?'Unpin':'Pin'}">${n.pinned?'📌':'📍'}</button>
-          <button onclick="openNoteModal('${n.id}')" style="background:rgba(0,0,0,.08);border:none;cursor:pointer;font-size:12px;padding:3px 8px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
-          <button onclick="deleteNote('${n.id}')" style="background:rgba(0,0,0,.08);border:none;cursor:pointer;font-size:12px;padding:3px 8px;border-radius:6px;font-family:var(--fn);color:var(--rd);font-weight:600">Del</button>
+          <button onclick="toggleNotePin(${jsq(n.id)})" style="background:none;border:none;cursor:pointer;font-size:16px;padding:2px" title="${n.pinned?'Unpin':'Pin'}">${n.pinned?'📌':'📍'}</button>
+          <button onclick="openNoteModal(${jsq(n.id)})" style="background:rgba(0,0,0,.08);border:none;cursor:pointer;font-size:12px;padding:3px 8px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
+          <button onclick="deleteNote(${jsq(n.id)})" style="background:rgba(0,0,0,.08);border:none;cursor:pointer;font-size:12px;padding:3px 8px;border-radius:6px;font-family:var(--fn);color:var(--rd);font-weight:600">Del</button>
         </div>
       </div>
       <div style="font-size:13px;color:${c.text};line-height:1.6;white-space:pre-wrap">${esc(n.body)}</div>
@@ -7641,7 +7181,7 @@ function renderReminders() {
     if(daysLeft!==null&&!r.done) dueLabel=isOverdue?`<span style="color:var(--rd);font-weight:700">Overdue ${Math.abs(daysLeft)}d</span>`:daysLeft===0?`<span style="color:#856404;font-weight:700">Due today</span>`:`<span style="color:var(--g4)">Due in ${daysLeft}d</span>`;
     return`<div class="reminder-card ${isOverdue?'reminder-overdue':r.done?'reminder-done':''}" style="background:${r.done?'var(--g1)':isOverdue?'#fce4ec':ps.bg};border-left:4px solid ${r.done?'var(--g4)':isOverdue?'var(--rd)':ps.dot}">
       <div style="display:flex;align-items:flex-start;gap:10px">
-        <div onclick="toggleReminderDone('${r.id}')" style="width:22px;height:22px;border-radius:50%;border:2.5px solid ${r.done?'var(--gm)':'var(--g4)'};background:${r.done?'var(--gm)':'#fff'};flex-shrink:0;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-top:1px;transition:all .15s">${r.done?'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>':''}</div>
+        <div onclick="toggleReminderDone(${jsq(r.id)})" style="width:22px;height:22px;border-radius:50%;border:2.5px solid ${r.done?'var(--gm)':'var(--g4)'};background:${r.done?'var(--gm)':'#fff'};flex-shrink:0;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-top:1px;transition:all .15s">${r.done?'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>':''}</div>
         <div style="flex:1;min-width:0">
           <div style="font-size:14px;font-weight:${r.done?'400':'700'};text-decoration:${r.done?'line-through':'none'};color:${r.done?'var(--g4)':'var(--g7)'}">${esc(r.title)}</div>
           <div style="display:flex;align-items:center;gap:8px;margin-top:3px;flex-wrap:wrap">
@@ -7652,8 +7192,8 @@ function renderReminders() {
           ${r.note?`<div style="font-size:12px;color:var(--g4);margin-top:4px;line-height:1.5">${esc(r.note)}</div>`:''}
         </div>
         <div style="display:flex;gap:4px;flex-shrink:0">
-          <button onclick="openReminderModal('${r.id}')" style="background:rgba(0,0,0,.08);border:none;cursor:pointer;font-size:12px;padding:3px 8px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
-          <button onclick="deleteReminder('${r.id}')" style="background:none;border:none;cursor:pointer;font-size:14px;color:var(--g4);padding:0 2px">✕</button>
+          <button onclick="openReminderModal(${jsq(r.id)})" style="background:rgba(0,0,0,.08);border:none;cursor:pointer;font-size:12px;padding:3px 8px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
+          <button onclick="deleteReminder(${jsq(r.id)})" style="background:none;border:none;cursor:pointer;font-size:14px;color:var(--g4);padding:0 2px">✕</button>
         </div>
       </div>
     </div>`;
@@ -7971,7 +7511,7 @@ function renderTasksList() {
         :`<span style="font-size:12px;background:var(--bll);color:var(--bl);padding:2px 6px;border-radius:8px">Both</span>`;
       html+=`<div class="card-sm" style="margin-bottom:6px;border-left:3px solid ${isOverdue?'var(--rd)':isDueToday?'var(--am)':t.status==='done'?'var(--gl)':'var(--g2)'}">
         <div style="display:flex;align-items:flex-start;gap:8px">
-          <div onclick="cycleTaskStatus('${t.id}')" style="width:22px;height:22px;border-radius:50%;border:2.5px solid ${t.status==='done'?'var(--gm)':'var(--g4)'};background:${t.status==='done'?'var(--gm)':'#fff'};flex-shrink:0;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-top:1px">${t.status==='done'?'<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>':''}</div>
+          <div onclick="cycleTaskStatus(${jsq(t.id)})" style="width:22px;height:22px;border-radius:50%;border:2.5px solid ${t.status==='done'?'var(--gm)':'var(--g4)'};background:${t.status==='done'?'var(--gm)':'#fff'};flex-shrink:0;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-top:1px">${t.status==='done'?'<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>':''}</div>
           <div style="flex:1;min-width:0">
             <div style="font-size:13px;font-weight:${t.status==='done'?'400':'600'};text-decoration:${t.status==='done'?'line-through':'none'};color:${t.status==='done'?'var(--g4)':'var(--g7)'}">${esc(t.title)}</div>
             <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;align-items:center">
@@ -7984,8 +7524,8 @@ function renderTasksList() {
             <div style="font-size:12px;color:var(--g4);margin-top:2px">${t.livestockGroupName?`🐄 ${esc(t.livestockGroupName)}${t.livestockAnimalName?' · '+esc(t.livestockAnimalName):''}`:(Array.isArray(t.fields)?t.fields.map(esc).join(', '):esc(t.fields||''))}</div>
           </div>
           <div style="display:flex;gap:3px;flex-shrink:0">
-            <button onclick="openTaskModal('${t.id}')" style="background:var(--bll);color:var(--bl);border:none;cursor:pointer;font-size:12px;padding:3px 7px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
-            <button onclick="deleteTask('${t.id}')" style="background:none;border:none;cursor:pointer;font-size:13px;color:var(--g4);padding:0 2px">✕</button>
+            <button onclick="openTaskModal(${jsq(t.id)})" style="background:var(--bll);color:var(--bl);border:none;cursor:pointer;font-size:12px;padding:3px 7px;border-radius:6px;font-family:var(--fn);font-weight:600">Edit</button>
+            <button onclick="deleteTask(${jsq(t.id)})" style="background:none;border:none;cursor:pointer;font-size:13px;color:var(--g4);padding:0 2px">✕</button>
           </div>
         </div>
         ${(t.action||t.note||t.check||t.avoid||t.smallWin||t.trigger||taskSourceHtml||(t.mismatchReports||[]).length)?`<div style="margin:7px 0 0 30px;padding:8px 9px;background:#fbfcfa;border:1px solid var(--g2);border-radius:8px;font-size:12px;line-height:1.45">
@@ -7998,7 +7538,7 @@ function renderTasksList() {
           ${(t.mismatchReports||[]).length?`<div style="margin-top:5px;padding:6px;background:#fff8e8;border-radius:6px;color:#805b13"><b>Farmer correction recorded:</b> ${(t.mismatchReports||[]).map(item=>esc(item.reason||'Field differs from plan')).join(' · ')}</div>`:''}
           ${taskSourceHtml}
         </div>`:''}
-        ${t.cycleId||t.livestockGroupId?`<button onclick="reportTaskMismatch('${t.id}')" style="margin:6px 0 0 30px;background:#fff8e8;color:#805b13;border:1px solid #ead9a5;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">${t.livestockGroupId?'Report group mismatch':'Report field mismatch'}</button>`:''}
+        ${t.cycleId||t.livestockGroupId?`<button onclick="reportTaskMismatch(${jsq(t.id)})" style="margin:6px 0 0 30px;background:#fff8e8;color:#805b13;border:1px solid #ead9a5;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">${t.livestockGroupId?'Report group mismatch':'Report field mismatch'}</button>`:''}
       </div>`;
     });
   });
@@ -8147,7 +7687,7 @@ function openTaskModal(id) {
     +'<div class="frow"><div class="fg"><label class="fl">Status</label><select class="fsel" id="tk-status">'
     +Object.entries(TASK_STATUS_LABEL).map(([k,v])=>`<option value="${k}" ${(t?.status||'pending')===k?'selected':''}>${v}</option>`).join('')
     +'</select></div></div>'
-    +(id&&computeTaskCost(t)>0?`<button class="btn-s" onclick="pushTaskToLedger('${id}')" style="margin-bottom:6px">📋 Push Cost to Ledger</button>`:'')
+    +(id&&computeTaskCost(t)>0?`<button class="btn-s" onclick="pushTaskToLedger(${jsq(id)})" style="margin-bottom:6px">📋 Push Cost to Ledger</button>`:'')
     +`<button class="btn-p mt8" onclick="saveTaskModal()">💾 ${id?'Update':'Save'} Task</button>`
     +'<button class="btn-s" onclick="closeTaskModal()">Cancel</button>';
 
@@ -8356,7 +7896,7 @@ function cplRow(a, cid) {
   const isRev = a.type === 'Sale';
   const amt = isH ? `${round1(a.amount)} Mnd` : `${isRev ? '+' : '-'}${fmtRs(a.amount)}`;
   const side = isH ? esc(a.allocation || 'Unassigned') : `You ${fmtRs(shareAmount(a,'owner'))} - Partner ${fmtRs(shareAmount(a,'partner'))}${cplPaidLabel(a) ? ' - ' + cplPaidLabel(a) : ''}`;
-  return `<div class="cpl-row" onclick="cplGo('${cid}','txn','${a.id}')">
+  return `<div class="cpl-row" onclick="cplGo(${jsq(cid)},'txn',${jsq(a.id)})">
     <div class="cpl-top"><span class="act-badge ${BADGE[a.type]||'be'}">${esc(a.type)}</span><span class="cpl-date">${fmtDate(a.date)}</span><span class="cpl-amt ${isH ? 'hv' : (isRev ? 'pos' : 'neg')}">${amt}</span></div>
     ${a.note ? `<div class="cpl-note">${esc(a.note)}</div>` : ''}
     <div class="cpl-sub"><span>${esc((a.fields||[]).join(', '))}</span><span>${side}</span></div>
@@ -8401,7 +7941,7 @@ function cplRender(cycleId) {
   const p = getCycleProfitability(c);
   const data = cplCollect(c);
   const v = _cplCur.view, key = _cplCur.key;
-  const back = _cplNav.length ? `<button class="cpl-back" onclick="cplBack('${cycleId}')">← Back</button>` : '';
+  const back = _cplNav.length ? `<button class="cpl-back" onclick="cplBack(${jsq(cycleId)})">← Back</button>` : '';
   const crumb = (t) => `<div class="cpl-crumb">${back}<span>${esc(t)}</span></div>`;
   const body = document.getElementById('generic-modal-body');
   const title = document.getElementById('generic-modal-title');
@@ -8424,7 +7964,7 @@ function cplRender(cycleId) {
       (cats.map(([cat, amt]) => {
         const rows = data.cost.filter(a => costCategoryForActivity(a) === cat);
         const t = cplSides(rows);
-        return `<div class="cpl-row" onclick="cplGo('${cycleId}','cat','${cat}')"><div class="cpl-top"><span style="font-weight:700">${cat}</span><span class="cpl-date">${rows.length} entries</span><span class="cpl-amt neg">${fmtRs(amt)}</span></div><div class="cpl-sub"><span>${p.exp ? Math.round(amt / p.exp * 100) : 0}% of cost</span><span>You ${fmtRs(t.owner)} - Partner ${fmtRs(t.partner)}</span></div></div>`;
+        return `<div class="cpl-row" onclick="cplGo(${jsq(cycleId)},'cat',${jsq(cat)})"><div class="cpl-top"><span style="font-weight:700">${cat}</span><span class="cpl-date">${rows.length} entries</span><span class="cpl-amt neg">${fmtRs(amt)}</span></div><div class="cpl-sub"><span>${p.exp ? Math.round(amt / p.exp * 100) : 0}% of cost</span><span>You ${fmtRs(t.owner)} - Partner ${fmtRs(t.partner)}</span></div></div>`;
       }).join('') || '<div class="cpl-empty">No costs linked to this cycle.</div>');
   } else if(v === 'rev') {
     const t = cplSides(data.rev);
@@ -8438,7 +7978,7 @@ function cplRender(cycleId) {
   } else if(v === 'harvest') {
     html = crumb(`Harvest - ${data.harvest.length} entries`) +
       cplTiles([['Harvested', round1(p.harvestMnd) + ' Mnd', 'var(--bl)'], ['Sold', round1(p.soldMnd) + ' Mnd'], ['Unsold', round1(p.unsoldMnd) + ' Mnd'], ['You hold', round1(p.ownerHeldMnd) + ' Mnd'], ['Partner holds', round1(p.partnerHeldMnd) + ' Mnd'], ['Stored / open', round1(p.storedMnd) + ' / ' + round1(p.openMnd)]]) +
-      `<div class="cpl-rate"><label>Value unsold grain at ${esc(afmCurrencyLabel())}/Mnd</label><input class="fi" type="number" value="${Number(c.valuationRate) || ''}" placeholder="${p.valuationRate || '0'}" onchange="cplSetRate('${cycleId}', this.value)"><div class="cpl-hint">${p.valuationRate ? `${round1(p.unsoldMnd)} Mnd x ${fmtRs(p.valuationRate)} = ${fmtRs(p.unsoldValue)} (${p.valuationSrc})` : 'Enter a rate to value unsold grain in the net result.'}</div></div>` +
+      `<div class="cpl-rate"><label>Value unsold grain at ${esc(afmCurrencyLabel())}/Mnd</label><input class="fi" type="number" value="${Number(c.valuationRate) || ''}" placeholder="${p.valuationRate || '0'}" onchange="cplSetRate(${jsq(cycleId)}, this.value)"><div class="cpl-hint">${p.valuationRate ? `${round1(p.unsoldMnd)} Mnd x ${fmtRs(p.valuationRate)} = ${fmtRs(p.unsoldValue)} (${p.valuationSrc})` : 'Enter a rate to value unsold grain in the net result.'}</div></div>` +
       (data.harvest.map(a => cplRow(a, cycleId)).join('') || '<div class="cpl-empty">No harvest entries linked to this cycle.</div>');
   } else if(v === 'txn') {
     const a = (S.activities || []).find(x => x.id === key);
@@ -8458,14 +7998,14 @@ function cplRender(cycleId) {
       (a.note ? line('Note', esc(a.note)) : '') +
       (a.source ? line('Created from', esc(a.source === 'harvestSac' ? 'Sac register' : a.source === 'cottonPicking' ? 'Cotton picking' : a.source === 'cottonPickerPayment' ? 'Cotton picker payment' : a.source === 'tubewellLog' ? 'Tubewell log' : a.source === 'khata' ? 'Khata' : a.source)) : '') +
       (attachmentList(a).length ? line('Photos', attachmentList(a).length + ' attached') : '') +
-      `</div><button class="btn-p" onclick="cplEdit('${cycleId}','${a.id}')">${a.source === 'khata' ? 'Open in Khata' : (managed && a.source !== 'cottonPickerPayment' ? 'Open in Harvest Register' : 'Edit this entry')}</button>`;
+      `</div><button class="btn-p" onclick="cplEdit(${jsq(cycleId)},${jsq(a.id)})">${a.source === 'khata' ? 'Open in Khata' : (managed && a.source !== 'cottonPickerPayment' ? 'Open in Harvest Register' : 'Edit this entry')}</button>`;
   } else {
     const cats = Object.entries(p.catBreakdown).filter(([, x]) => x > 0).sort((x, y) => y[1] - x[1]);
     const maxCat = cats.reduce((m, [, x]) => Math.max(m, x), 1);
     const tasks = (S.tasks || []).filter(t => t.cycleId === cycleId);
     const tasksDone = tasks.filter(t => t.status === 'done').length;
-    const tile = (cls, label, val, sub, target, col) => `<div class="cpl-card ${cls}" onclick="cplGo('${cycleId}','${target}')"><div class="cpl-tl">${label}</div><div class="cpl-big" style="color:${col}">${val}</div><div class="cpl-tl">${sub}</div></div>`;
-    const stockBlock = p.harvestMnd > 0 ? `<div class="cpl-stock" onclick="cplGo('${cycleId}','harvest')">
+    const tile = (cls, label, val, sub, target, col) => `<div class="cpl-card ${cls}" onclick="cplGo(${jsq(cycleId)},${jsq(target)})"><div class="cpl-tl">${label}</div><div class="cpl-big" style="color:${col}">${val}</div><div class="cpl-tl">${sub}</div></div>`;
+    const stockBlock = p.harvestMnd > 0 ? `<div class="cpl-stock" onclick="cplGo(${jsq(cycleId)},'harvest')">
         <div style="display:flex;justify-content:space-between"><b>🌾 Grain and valuation</b><span class="cpl-link">Details ›</span></div>
         <div class="cpl-hint">Harvested ${round1(p.harvestMnd)} Mnd - Sold ${round1(p.soldMnd)} - Unsold ${round1(p.unsoldMnd)}</div>
         ${p.unsoldValue ? `<div class="cpl-hint">Unsold stock ~ ${fmtRs(p.unsoldValue)} at ${fmtRs(p.valuationRate)}/Mnd (${p.valuationSrc})</div><div style="font-size:13px;margin-top:4px">Net incl. unsold stock: <b style="color:${p.netInclStock >= 0 ? 'var(--gm)' : 'var(--rd)'}">${fmtRs(p.netInclStock)}</b> (${fmtRs(p.netPerAcreInclStock)}/ac)</div>` : (p.unsoldMnd > 0 ? '<div class="cpl-hint" style="color:#856404">Unsold grain is not valued yet. Tap to set a rate.</div>' : '')}
@@ -8478,15 +8018,15 @@ function cplRender(cycleId) {
         ${tile('cpl-b', 'Harvest', p.harvestMnd + ' Mnd', p.yieldPerAcre + ' Mnd/ac', 'harvest', 'var(--bl)')}
       </div>
       ${stockBlock}
-      <div class="cpl-partner" onclick="cplGo('${cycleId}','all')">
+      <div class="cpl-partner" onclick="cplGo(${jsq(cycleId)},'all')">
         <div style="font-size:12px;font-weight:700;color:#856404;margin-bottom:8px">🤝 Partner Settlement <span class="cpl-link">Transactions ›</span></div>
         <div class="cpl-grid" style="margin:0">
           <div class="cpl-mini"><div class="cpl-tl">Owner Net</div><b style="color:${p.ownerNet >= 0 ? 'var(--gm)' : 'var(--rd)'}">${fmtRs(p.ownerNet)}</b>${p.unsoldValue ? `<div class="cpl-tl">${fmtRs(p.ownerNetInclStock)} incl. stock</div>` : ''}</div>
           <div class="cpl-mini"><div class="cpl-tl">Partner Net</div><b style="color:${p.partnerNet >= 0 ? 'var(--gm)' : 'var(--rd)'}">${fmtRs(p.partnerNet)}</b>${p.unsoldValue ? `<div class="cpl-tl">${fmtRs(p.partnerNetInclStock)} incl. stock</div>` : ''}</div>
         </div>
       </div>
-      ${cats.length ? `<div style="margin:12px 0"><div class="cpl-h">Cost Breakdown <span class="cpl-link" onclick="cplGo('${cycleId}','cost')">By category ›</span></div>
-        ${cats.map(([cat, amt]) => `<div class="cpl-bar" onclick="cplGo('${cycleId}','cat','${cat}')"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:2px"><span>${cat} ›</span><span style="font-weight:600">${fmtRs(amt)}</span></div><div style="height:6px;background:var(--g2);border-radius:3px;overflow:hidden"><div style="height:100%;background:var(--gl);width:${Math.round(amt / maxCat * 100)}%;border-radius:3px"></div></div></div>`).join('')}</div>` : ''}
+      ${cats.length ? `<div style="margin:12px 0"><div class="cpl-h">Cost Breakdown <span class="cpl-link" onclick="cplGo(${jsq(cycleId)},'cost')">By category ›</span></div>
+        ${cats.map(([cat, amt]) => `<div class="cpl-bar" onclick="cplGo(${jsq(cycleId)},'cat',${jsq(cat)})"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:2px"><span>${cat} ›</span><span style="font-weight:600">${fmtRs(amt)}</span></div><div style="height:6px;background:var(--g2);border-radius:3px;overflow:hidden"><div style="height:100%;background:var(--gl);width:${Math.round(amt / maxCat * 100)}%;border-radius:3px"></div></div></div>`).join('')}</div>` : ''}
       ${tasks.length ? `<div style="background:var(--g1);border-radius:8px;padding:10px 12px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;font-size:12px"><span style="font-weight:600">Tasks: ${tasksDone}/${tasks.length} done</span><span style="color:var(--gl);cursor:pointer;font-weight:600" onclick="closeGenericModal();showPage('tasks')">View all →</span></div><div style="height:5px;background:var(--g2);border-radius:3px;overflow:hidden;margin-top:6px"><div style="height:100%;background:var(--gl);width:${Math.round(tasksDone / tasks.length * 100)}%;border-radius:3px"></div></div></div>` : ''}
       ${p.rev === 0 && p.exp === 0 && !p.harvestMnd ? `<div style="background:var(--al);border-radius:8px;padding:10px;font-size:12px;color:#856404;text-align:center">⚠️ No ledger entries linked to this cycle yet.<br>Use the + button and select this crop cycle to see live P&L.</div>` : ''}`;
   }
@@ -8517,7 +8057,7 @@ function renderAnalyticsEnhanced() {
         <div><div style="font-size:12px;font-weight:700;color:${roi>=0?'var(--gm)':'var(--rd)'}">${roi}%</div><div style="font-size:12px;color:var(--g4)">ROI</div></div>
         <div><div style="font-size:12px;font-weight:700;color:var(--bl)">${p.yieldPerAcre} Mnd</div><div style="font-size:12px;color:var(--g4)">/Acre</div></div>
       </div>
-      <button onclick="renderCycleProfitability('${c.id}')" style="width:100%;margin-top:8px;padding:7px;background:var(--gp);color:var(--gm);border:1.5px solid var(--gl);border-radius:7px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">📊 Full P&L →</button>
+      <button onclick="renderCycleProfitability(${jsq(c.id)})" style="width:100%;margin-top:8px;padding:7px;background:var(--gp);color:var(--gm);border:1.5px solid var(--gl);border-radius:7px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">📊 Full P&L →</button>
     </div>`;
   }).join('');
 }
@@ -8525,22 +8065,35 @@ function renderAnalyticsEnhanced() {
 // ================================================================
 // PER-FIELD P&L — full breakdown across all activities per field
 // ================================================================
+// Per-field money for the Field P&L. Every money entry lands somewhere: on its fields (split by acres, to the paisa), or in
+// `unallocated` when it covers the whole farm or names no field that exists. That keeps the table equal to the ledger.
+function afmFieldPLData(state) {
+  state = state || S;
+  const fields = state.fields || [];
+  const byField = new Map(fields.map(f => [String(f.id), {rev: 0, exp: 0}]));
+  const unallocated = {rev: 0, exp: 0, count: 0};
+  (state.activities || []).forEach(a => {
+    if(!afmIsMoneyActivity(a)) return;
+    const amount = Number(a.amount) || 0, side = a.type === 'Sale' ? 'rev' : 'exp';
+    const ids = afmFieldIdsFor(a, state).filter(id => byField.has(id));
+    if(!ids.length) { unallocated[side] += amount; unallocated.count++; return; }
+    const weights = ids.map(id => Number(fields.find(f => String(f.id) === id)?.acres) || 0);
+    const parts = afmSplitMoney(amount, weights.some(w => w > 0) ? weights : ids.map(() => 1));
+    ids.forEach((id, i) => { byField.get(id)[side] += parts[i]; });
+  });
+  byField.forEach(v => { v.rev = afmRoundMoney(v.rev); v.exp = afmRoundMoney(v.exp); });
+  unallocated.rev = afmRoundMoney(unallocated.rev); unallocated.exp = afmRoundMoney(unallocated.exp);
+  return {byField, unallocated};
+}
+
 function renderFieldPL() {
   const el = document.getElementById('an-field-pl');
   if(!el) return;
   if(!(S.fields||[]).length) { el.innerHTML='<div style="font-size:12px;color:var(--g4);padding:8px 0">No fields configured.</div>'; return; }
 
+  const plData = afmFieldPLData(S);
   const rows = S.fields.map(f => {
-      const acts = (S.activities||[]).filter(a => afmFieldIdsFor(a).includes(String(f.id)) && afmIsMoneyActivity(a));
-    // Prorate costs for multi-field activities by this field's acre share
-    let rev=0, exp=0;
-    acts.forEach(a => {
-      const activityFieldIds=afmFieldIdsFor(a);
-      const actAcres = activityFieldIds.reduce((t,id) => { const x=S.fields.find(x=>String(x.id)===id); return t+(x?Number(x.acres)||0:0); }, 0);
-      const share = actAcres>0 ? (Number(f.acres)||0)/actAcres : 1/(activityFieldIds.length||1);
-      if(a.type==='Sale') rev += (Number(a.amount)||0)*share;
-      else exp += (Number(a.amount)||0)*share;
-    });
+    const { rev, exp } = plData.byField.get(String(f.id)) || {rev: 0, exp: 0};
     // Yield from harvest logs linked to this field
     const hLogs = (S.harvestLogs||[]).filter(l => afmFieldIdsFor(l).includes(String(f.id)));
     const yieldKg = hLogs.reduce((s,l) => s + harvestTotalKg(l), 0);
@@ -8553,9 +8106,10 @@ function renderFieldPL() {
     return { f, rev, exp, net, acres, yieldMnd, netPerAcre, netPerKanal };
   }).sort((a,b) => b.net - a.net);
 
-  const totalRev = rows.reduce((s,r)=>s+r.rev,0);
-  const totalExp = rows.reduce((s,r)=>s+r.exp,0);
-  const totalNet = rows.reduce((s,r)=>s+r.net,0);
+  const un = plData.unallocated;
+  const totalRev = rows.reduce((s,r)=>s+r.rev,0) + un.rev;
+  const totalExp = rows.reduce((s,r)=>s+r.exp,0) + un.exp;
+  const totalNet = totalRev - totalExp;
 
   el.innerHTML = `
     <div style="overflow-x:auto;margin-bottom:4px">
@@ -8582,6 +8136,15 @@ function renderFieldPL() {
               <td style="padding:7px 4px;text-align:right;color:${r.netPerKanal>=0?'var(--gm)':'var(--rd)'}">${fmtRs(r.netPerKanal)}</td>
               <td style="padding:7px 8px;text-align:right;color:var(--bl)">${r.yieldMnd?r.yieldMnd+' Mnd':'—'}</td>
             </tr>`).join('')}
+          ${un.count ? `
+            <tr style="border-bottom:1px solid var(--g1)">
+              <td style="padding:7px 8px;font-weight:700;color:var(--g7)">Farm-wide &amp; unlinked<div style="font-size:12px;color:var(--g4);font-weight:400">${un.count} entr${un.count === 1 ? 'y' : 'ies'} not tied to one field</div></td>
+              <td style="padding:7px 4px;text-align:right;color:var(--g4)">—</td>
+              <td style="padding:7px 4px;text-align:right;color:var(--gd);font-weight:600">${fmtRs(Math.round(un.rev))}</td>
+              <td style="padding:7px 4px;text-align:right;color:var(--rd)">${fmtRs(Math.round(un.exp))}</td>
+              <td style="padding:7px 4px;text-align:right;font-weight:700;color:${un.rev-un.exp>=0?'var(--gm)':'var(--rd)'}">${fmtRs(Math.round(un.rev-un.exp))}</td>
+              <td colspan="2"></td>
+            </tr>` : ''}
         </tbody>
         <tfoot>
           <tr style="background:var(--g1);font-weight:700;font-size:12px">
@@ -8597,6 +8160,7 @@ function renderFieldPL() {
     </div>
     <div style="font-size:12px;color:var(--g4);margin-top:4px;line-height:1.6">
       Costs prorated by acre share when an activity covers multiple fields.
+      Farm-wide overhead and entries without a field are on their own line, so the total matches the ledger.
       Yield from Harvest Register logs linked to each field.
     </div>`;
 }
@@ -8898,11 +8462,11 @@ function renderInventory() {
       </div>`:''}
       ${item.notes?`<div style="font-size:12px;color:var(--g4);background:var(--g1);border-radius:6px;padding:5px 8px;margin-bottom:6px">${item.notes}</div>`:''}
       <div style="display:flex;gap:6px">
-        <button class="edit-btn" onclick="openInventoryModal('${item.id}')">✏️ Edit</button>
-        ${item.category!=='Equipment' ? `<button onclick="openRestockModal('${item.id}')" style="background:var(--bll);color:var(--bl);border:none;border-radius:6px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">➕ Restock</button>` : ''}
-        <button onclick="openInventoryHistory('${item.id}')" style="background:var(--g1);color:var(--g7);border:none;border-radius:6px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">📜</button>
-        <button onclick="adjustInventoryQty('${item.id}')" style="background:var(--gp);color:var(--gm);border:none;border-radius:6px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">± Qty</button>
-        <button class="del-btn" onclick="deleteInventoryItem('${item.id}')">🗑</button>
+        <button class="edit-btn" onclick="openInventoryModal(${jsq(item.id)})">✏️ Edit</button>
+        ${item.category!=='Equipment' ? `<button onclick="openRestockModal(${jsq(item.id)})" style="background:var(--bll);color:var(--bl);border:none;border-radius:6px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">➕ Restock</button>` : ''}
+        <button onclick="openInventoryHistory(${jsq(item.id)})" style="background:var(--g1);color:var(--g7);border:none;border-radius:6px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">📜</button>
+        <button onclick="adjustInventoryQty(${jsq(item.id)})" style="background:var(--gp);color:var(--gm);border:none;border-radius:6px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">± Qty</button>
+        <button class="del-btn" onclick="deleteInventoryItem(${jsq(item.id)})">🗑</button>
       </div>
     </div>`;
   }).join('');
@@ -9044,7 +8608,7 @@ function openRestockModal(id) {
     <div class="fg"><label class="fl">Supplier / Shop</label><input class="fi" id="rs-supplier" list="rs-supplier-dl" onfocus="khFillPartyDatalist('rs-supplier-dl')" value="${esc(item.supplier||'')}"><datalist id="rs-supplier-dl"></datalist></div>
     ${typeof khPurchaseBlockHtml === 'function' ? khPurchaseBlockHtml('rs') : ''}
     <div style="font-size:12px;color:var(--g4);margin-bottom:10px">The unit cost becomes a weighted average of old and new stock, so crops are charged a fair cost.</div>
-    <button class="btn-p" onclick="saveRestock('${id}')">✓ Add to stock</button>
+    <button class="btn-p" onclick="saveRestock(${jsq(id)})">✓ Add to stock</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
 }
@@ -9208,7 +8772,7 @@ function adjustInventoryQty(id) {
       <div class="fg"><label class="fl">Reason</label><input class="fi" id="adj-note" placeholder="Used on field, restocked..." style="padding:10px"></div>
     </div>
     <div style="font-size:12px;color:var(--g4);margin-bottom:10px">Enter negative to deduct (usage), positive to add (restock).</div>
-    <button class="btn-p" onclick="saveQtyAdjust('${id}')">✓ Adjust</button>
+    <button class="btn-p" onclick="saveQtyAdjust(${jsq(id)})">✓ Adjust</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
 }
@@ -9318,8 +8882,8 @@ function renderTubewellLogs() {
             </div>
           </div>
           <div style="display:flex;gap:5px;margin-top:6px">
-            <button class="edit-btn" style="font-size:12px;padding:4px 8px" onclick="openTubewellLogModal('${l.id}')">Edit</button>
-            <button class="del-btn" style="font-size:12px;padding:4px 8px" onclick="deleteTwLog('${l.id}')">Del</button>
+            <button class="edit-btn" style="font-size:12px;padding:4px 8px" onclick="openTubewellLogModal(${jsq(l.id)})">Edit</button>
+            <button class="del-btn" style="font-size:12px;padding:4px 8px" onclick="deleteTwLog(${jsq(l.id)})">Del</button>
           </div>
         </div>`;
       }).join('');
@@ -9358,7 +8922,7 @@ function renderTubewellStats() {
 function renderTubewellManage() {
   const el = document.getElementById('tw-manage-list'); if(!el) return;
   if(!S.tubewells.length) { el.innerHTML='<div style="text-align:center;padding:24px;color:var(--g4);font-size:13px">No tubewells registered yet.</div>'; return; }
-  el.innerHTML = S.tubewells.map(tw=>`<div class="mgmt-item"><div class="mgmt-icon">💧</div><div class="mgmt-info"><div class="mgmt-name">${esc(tw.name)}</div><div class="mgmt-sub">${esc(tw.location||'')} · ${tw.hp||'—'} HP · Flow: ${tw.flowRate||'—'} m³/h · Diesel: ${tw.dieselPerHr||'—'} L/h</div></div><div class="mgmt-actions"><button class="edit-btn" onclick="openTubewellModal('${tw.id}')">Edit</button><button class="del-btn" onclick="deleteTubewell('${tw.id}')">Del</button></div></div>`).join('');
+  el.innerHTML = S.tubewells.map(tw=>`<div class="mgmt-item"><div class="mgmt-icon">💧</div><div class="mgmt-info"><div class="mgmt-name">${esc(tw.name)}</div><div class="mgmt-sub">${esc(tw.location||'')} · ${tw.hp||'—'} HP · Flow: ${tw.flowRate||'—'} m³/h · Diesel: ${tw.dieselPerHr||'—'} L/h</div></div><div class="mgmt-actions"><button class="edit-btn" onclick="openTubewellModal(${jsq(tw.id)})">Edit</button><button class="del-btn" onclick="deleteTubewell(${jsq(tw.id)})">Del</button></div></div>`).join('');
 }
 
 function openTubewellModal(id) {
@@ -10053,8 +9617,8 @@ function renderCycleCostLog() {
       ${l.fields?`<div style="font-size:12px;color:var(--g4)">${esc(l.fields)}${l.crop?' - '+esc(l.crop):''}</div>`:''}
       ${l.note?`<div style="font-size:12px;color:var(--g4);font-style:italic">${esc(l.note)}</div>`:''}
       <div style="display:flex;gap:5px;margin-top:6px">
-        <button class="edit-btn" onclick="editAct('${l.id}')">✏️ Edit Ledger</button>
-        <button class="del-btn" onclick="deleteAct('${l.id}')">🗑</button>
+        <button class="edit-btn" onclick="editAct(${jsq(l.id)})">✏️ Edit Ledger</button>
+        <button class="del-btn" onclick="deleteAct(${jsq(l.id)})">🗑</button>
       </div>
     </div>`;
   }).join('');
@@ -10203,8 +9767,8 @@ function renderWxActionLog() {
       ${l.outcome?`<div style="font-size:12px;color:var(--g4);font-style:italic;margin-top:2px">${esc(l.outcome)}</div>`:''}
       ${l.cost?`<div style="font-size:12px;color:var(--rd);margin-top:2px">Cost: ${fmtRs(l.cost)}</div>`:''}
       <div style="display:flex;gap:5px;margin-top:6px">
-        <button class="edit-btn" onclick="editAct('${l.id}')">✏️ Edit Ledger</button>
-        <button class="del-btn" onclick="deleteAct('${l.id}')">🗑</button>
+        <button class="edit-btn" onclick="editAct(${jsq(l.id)})">✏️ Edit Ledger</button>
+        <button class="del-btn" onclick="deleteAct(${jsq(l.id)})">🗑</button>
       </div>
     </div>`;
   }).join('');
@@ -10285,7 +9849,7 @@ function deleteWxAction(id) {
 
 const PMD_CALENDAR = []; // Calendar advisories are projected from the current, region-scoped knowledge entries.
 
-function renderCropCalendar() {
+function renderCropCalendarNotes() {
   if(!S.cropCalendarEvents) S.cropCalendarEvents=[];
   const el = document.getElementById('cal-body');
   if(!el) return;
@@ -10357,8 +9921,8 @@ function renderCropCalendar() {
               <div style="font-size:12px;color:var(--g7);margin-top:3px;line-height:1.5">${esc(e.note)}</div>
             </div>
             ${e.source==='user'?`<div style="display:flex;gap:4px;flex-shrink:0">
-              <button class="edit-btn" style="font-size:12px;padding:3px 7px" onclick="openCalEventModal('${e.id}')">Edit</button>
-              <button class="del-btn" style="font-size:12px;padding:3px 7px" onclick="deleteCalEvent('${e.id}')">Del</button>
+              <button class="edit-btn" style="font-size:12px;padding:3px 7px" onclick="openCalEventModal(${jsq(e.id)})">Edit</button>
+              <button class="del-btn" style="font-size:12px;padding:3px 7px" onclick="deleteCalEvent(${jsq(e.id)})">Del</button>
             </div>`:''}
           </div>
         </div>`).join('')}
@@ -10386,7 +9950,7 @@ function openCalEventModal(id) {
     </select></div>
     <div class="fg"><label class="fl">Title</label><input class="fi" id="ce-title" value="${e?.title||''}" placeholder="e.g. Cotton sowing target"></div>
     <div class="fg"><label class="fl">Notes / Details</label><textarea class="fi" id="ce-note" rows="3" style="resize:none" placeholder="Action items, targets, reminders...">${e?.note||''}</textarea></div>
-    <button class="btn-p mt8" onclick="saveCalEvent('${id||''}')">💾 ${id?'Update':'Add'} Event</button>
+    <button class="btn-p mt8" onclick="saveCalEvent(${jsq(id||'')})">💾 ${id?'Update':'Add'} Event</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
 }
@@ -10516,15 +10080,6 @@ window.afmIsSupportedCrop = afmIsSupportedCrop;
 window.afmSupportedCropCatalog = afmSupportedCropCatalog;
 window.afmEnsureCropRecord = afmEnsureCropRecord;
 window.afmNormalizeSupportedCrops = afmNormalizeSupportedCrops;
-
-const _afmResetToDefault = resetToDefault;
-resetToDefault = function() {
-  _afmResetToDefault();
-  afmInstallCropDefaults();
-  afmNormalizeSupportedCrops();
-  renderDash();
-  renderCycles();
-};
 
 // AUDIT: record every delete on the farm-ledger side (Khata logs its own deletes)
 // Wraps each delete function: snapshot the record, run the original (it may be cancelled

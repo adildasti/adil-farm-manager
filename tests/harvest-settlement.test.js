@@ -11,7 +11,7 @@ const has = (src, names) => names.filter(n => new RegExp('function\\s+' + n + '\
 const have = names => has(appSrc, names);
 const haveHf = names => has(hfSrc, names);
 
-const APP = ['afmPartnerShareRows','afmClampPct','pctVal','afmHasAmbiguousPartnerAssignmentForActivity','afmFieldIdsFor','afmRefKey','afmPrimaryPartnerId','afmPartnerSplitCovers'];
+const APP = ['afmRoundMoney','afmCurrencyLabel','afmCurrencyFractionDigits','afmSplitMoney','afmPartnerShareRows','afmClampPct','pctVal','afmHasAmbiguousPartnerAssignmentForActivity','afmFieldIdsFor','afmRefKey','afmPrimaryPartnerId','afmPartnerSplitCovers'];
 function env(S) {
   const g = { S, HF_KG_PER_MND: 40, Map, Set,
     findCycleForActivity: a => (S.cycles || []).find(c => c.id === a.cycleId) || null,
@@ -77,7 +77,7 @@ test('lot split: taker owes the undelivered fixed kg, and positions net to zero'
 });
 
 // ---- sales ---------------------------------------------------------------------------------------------
-const SALE_APP = [...APP, 'afmIsMoneyActivity','afmActivityBalanceContribution','afmPartnerShareAmount','shareAmount','afmRoundMoney','afmSettlementPartnerId','afmAllocatedToActivity','afmSettlementItemsForPartner','afmSettlementAllocatedAmount','afmPlanSettlementAllocations'];
+const SALE_APP = [...APP, 'afmIsMoneyActivity','afmActivityBalanceContribution','afmBalanceUndeterminedReason','afmBalanceFromPayerAmounts','afmBalanceFromPaidBy','afmPartnerShareAmount','shareAmount','afmRoundMoney','afmSettlementPartnerId','afmAllocatedToActivity','afmSettlementItemsForPartner','afmSettlementAllocatedAmount','afmPlanSettlementAllocations'];
 function saleEnv() {
   let n = 0;
   const S = { partners: [{ id: 'p1', name: 'P1', share: 100, assignedFields: ['f1'] }], fields: [{ id: 'f1', name: 'F1' }], crops: [], cycles: [],
@@ -130,4 +130,42 @@ test('buyer-kept deduction lowers what the buyer owes and is stated on the Khata
   assert.equal(goods.amount, 48500);
   assert.match(goods.note, /kept by buyer/);
   assert.match(S.activities.find(a => a.type === 'Sale').note, /kept by buyer/);
+});
+
+// ---------------------------------------------------------------- one rounding policy (paisa, not whole rupees)
+function hfMoneyEnv(S) {
+  const g = { S, HF_KG_PER_MND: 40, Map, Set };
+  const app = load('app.js', ['afmRoundMoney', 'afmCurrencyLabel', 'afmCurrencyFractionDigits', 'afmSplitMoney'], { globals: g });
+  Object.assign(g, { afmRoundMoney: app.afmRoundMoney, afmCurrencyFractionDigits: app.afmCurrencyFractionDigits, afmSplitMoney: app.afmSplitMoney });
+  return load('harvest-flow.js', ['hfNetTransfers', 'hfSaleTransfers'], { globals: g });
+}
+const paisa = x => Math.round(x * 100);
+
+test('who-owes-whom keeps the paisa instead of rounding to whole rupees', () => {
+  const hf = hfMoneyEnv({});
+  const out = plain(hf.hfNetTransfers([{ parties: { owner: { value: 100.25 }, p1: { value: -100.25 } } }]));
+  assert.deepEqual(out, [{ from: 'owner', to: 'p1', amount: 100.25 }]);
+});
+
+test('netting three parties conserves every paisa (what is paid out equals what is received)', () => {
+  const hf = hfMoneyEnv({});
+  const out = plain(hf.hfNetTransfers([{ parties: { owner: { value: 300.1 }, p1: { value: -100.03 }, p2: { value: -200.07 } } }]));
+  assert.equal(out.reduce((s, t) => s + paisa(t.amount), 0), paisa(300.1));
+  assert.deepEqual(out.map(t => [t.from, t.to, t.amount]).sort(), [['owner', 'p1', 100.03], ['owner', 'p2', 200.07]]);
+});
+
+test('a sale split three ways: the shares owed to the other parties plus the collector\'s own share equal the sale', () => {
+  const S = { harvestSales: [{ id: 's1', amount: 1000.01, receivedBy: 'owner', shares: [
+    { partyId: 'owner', pct: 33.3334 }, { partyId: 'p1', pct: 33.3333 }, { partyId: 'p2', pct: 33.3333 }] }] };
+  const hf = hfMoneyEnv(S);
+  const rows = plain(hf.hfSaleTransfers());
+  const ownerOwn = paisa(1000.01) - rows.reduce((s, r) => s + paisa(r.amount), 0);
+  assert.equal(rows.length, 2);
+  assert.ok(ownerOwn > 33333 && ownerOwn <= 33334, 'the collector keeps the rest, not a rounding leftover: ' + ownerOwn);
+  assert.ok(rows.every(r => r.from === 'owner'));
+});
+
+test('sale transfers are not rounded to whole rupees', () => {
+  const S = { harvestSales: [{ id: 's1', amount: 1001, receivedBy: 'owner', shares: [{ partyId: 'owner', pct: 50 }, { partyId: 'p1', pct: 50 }] }] };
+  assert.equal(plain(hfMoneyEnv(S).hfSaleTransfers())[0].amount, 500.5);   // whole-rupee rounding made this 501
 });

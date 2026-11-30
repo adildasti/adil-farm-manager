@@ -1740,7 +1740,7 @@
       const stage = item.report?.current_stage?.name || 'Stage not recorded';
       const label = `${domain} · ${item.subject || item.crop || 'Farm outlook'} · ${stage}`;
       const id = escapeHtml(item.id);
-      return `<article class="ai-notebook-item"><div><strong>${escapeHtml(label)}</strong><span>${escapeHtml(new Date(item.generatedAt).toLocaleString())}</span></div><div class="ai-notebook-actions"><button type="button" onclick="AI_CROP_ENGINE.loadNotebookReport('${id}')">Open</button><button type="button" class="ai-notebook-remove" onclick="AI_CROP_ENGINE.removeNotebookReport('${id}')">Remove</button></div></article>`;
+      return `<article class="ai-notebook-item"><div><strong>${escapeHtml(label)}</strong><span>${escapeHtml(new Date(item.generatedAt).toLocaleString())}</span></div><div class="ai-notebook-actions"><button type="button" onclick="AI_CROP_ENGINE.loadNotebookReport(${jsq(id)})">Open</button><button type="button" class="ai-notebook-remove" onclick="AI_CROP_ENGINE.removeNotebookReport(${jsq(id)})">Remove</button></div></article>`;
     }).join('');
     return `<details class="ai-notebook"><summary>AI notebook · ${rows.length} saved report${rows.length === 1 ? '' : 's'}</summary><p>Stored on this device, separate from verified Farm Knowledge. Add any action to Farm Tasks only after reviewing it.</p>${items}${rows.length > 10 ? `<div class="ai-notebook-more">Showing the 10 most recent of ${rows.length} saved reports.</div>` : ''}</details>`;
   }

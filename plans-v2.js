@@ -277,7 +277,7 @@ function renderCropSeasonPlan() {
   // Field chips
   const fieldChips = S.fields.map(f => {
     const sel = _csp.selectedFields[f.id];
-    return `<div class="fchip${sel ? ' selected' : ''}" onclick="cspToggleField('${f.id}')" style="margin-bottom:5px">
+    return `<div class="fchip${sel ? ' selected' : ''}" onclick="cspToggleField(${jsq(f.id)})" style="margin-bottom:5px">
       <span class="fchn">${esc(f.name)}</span>
       <span class="fchm">${f.acres}ac · ${esc(f.location)}</span>
     </div>`;
@@ -536,7 +536,7 @@ function renderCropSeasonPlan() {
         <div style="font-size:12px;font-weight:800;color:var(--gm);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Market-linked feasibility · plan-editable prices</div>
         <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center">
           <div><b>Main crop sale · ${esc(outputEconomics.key?.title||_csp.crop+' sale price')}</b><div id="csp-output-price-status" style="font-size:12px;color:var(--g4);margin-top:3px"></div></div>
-          <button class="btn-s" onclick="MARKET_INTEL.openKnowledgePrice('${esc(CROP_SEASON_DATA[_csp.crop]?.outputPriceKey||'')}')">${outputEconomics.quote?.price?'Update quote':'Add quote'} in Market Prices</button>
+          <button class="btn-s" onclick="MARKET_INTEL.openKnowledgePrice(${jsq(CROP_SEASON_DATA[_csp.crop]?.outputPriceKey||'')})">${outputEconomics.quote?.price?'Update quote':'Add quote'} in Market Prices</button>
         </div>
         <div class="fg" style="margin:10px 0 4px"><label class="fl">Price used per ${esc(outputEconomics.unit)} (${esc(afmCurrencyLabel())}) · editable for this plan</label><input class="fi" id="csp-output-price" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(outputEconomics.hasOverride?_csp.outputPriceOverride:(outputEconomics.quote?.status==='current'?outputEconomics.quote.price:''))}" placeholder="Uses current Market Prices quote when left blank" oninput="_csp.outputPriceOverride=this.value;cspRefreshRevenueEstimate()"><button class="btn-s" style="margin-top:5px" onclick="cspUseMarketOutputPrice()">Use current Market Prices quote</button></div>
         <div class="fg" style="margin:10px 0 4px"><label class="fl">Expected main-harvest saleable yield per acre (${esc(outputEconomics.unit)})</label><input class="fi" type="number" inputmode="decimal" min="0" step="0.1" value="${esc(_csp.expectedYieldPerAc)}" placeholder="Enter your expected yield" oninput="_csp.expectedYieldPerAc=this.value;cspRefreshRevenueEstimate()"></div>
@@ -870,7 +870,7 @@ function renderSavedCspPlans() {
             ${(p.revenueRows||[]).length?`<div style="font-size:12px;color:var(--g4);margin-top:5px">${(p.revenueRows||[]).map(r=>`${esc(r.name)}: ${Number(r.quantityPerAc||0).toLocaleString()} ${esc(r.unit||'unit')}/ac × ${fmtRs(r._ratePerUnit||0)} = ${fmtRs((Number(r.quantityPerAc)||0)*(Number(r._ratePerUnit)||0))}/ac`).join('<br>')}</div>`:''}
             ${p.estimatedRevenuePerAc!=null?`<div style="font-size:12px;font-weight:700;color:var(--gm);margin-top:5px">Total expected revenue/ac ${fmtRs(p.estimatedRevenuePerAc)} · Partial margin/ac ${fmtRs(p.partialMarginPerAc)}${p.estimatedRevenueTotal!=null?` · Total revenue ${fmtRs(p.estimatedRevenueTotal)}`:''}</div>`:''}
           </div>
-          <button onclick="deleteCspPlan('${p.id}')" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
+          <button onclick="deleteCspPlan(${jsq(p.id)})" style="background:var(--rl);color:var(--rd);border:none;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-family:var(--fn);font-weight:600;flex-shrink:0;margin-left:8px">🗑</button>
         </div>
       </div>`).join('');
 }

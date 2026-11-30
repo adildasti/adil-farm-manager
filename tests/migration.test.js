@@ -12,7 +12,7 @@ const ctx = load('app.js', [
   'afmNormalizeRecordReferences','afmNormalizeReferences','afmRepairLinkedCycleIds','afmFieldIdsFor','afmCropIdFor',
   'afmRepairInventedFieldDefaults','afmMigrateInventedFieldDefaults','afmClampPct','afmIsMoneyActivity','pctVal','afmCurrencyLabel','afmCurrencyFractionDigits','afmRoundMoney','shareAmount',
   'afmMigrateFieldSoilProfiles',
-  'afmHasAmbiguousPartnerAssignmentForActivity','afmPartnerShareRows','afmPartnerShareAmount','afmPrimaryPartnerId','afmPartnerLabel','afmSettlementPartnerId','afmSettlementPartnerLabel','afmActivityBalanceContribution','afmYieldPartnerRatio','afmSettlementAllocatedAmount',
+  'afmHasAmbiguousPartnerAssignmentForActivity','afmPartnerShareRows','afmPartnerShareAmount','afmSplitMoney','afmPrimaryPartnerId','afmPartnerLabel','afmSettlementPartnerId','afmSettlementPartnerLabel','afmActivityBalanceContribution','afmBalanceUndeterminedReason','afmBalanceFromPayerAmounts','afmBalanceFromPaidBy','afmYieldPartnerRatio','afmSettlementAllocatedAmount',
   'afmAllocatedToActivity','afmSettlementItemsForPartner','afmPlanSettlementAllocations','afmMigrateSettlementAllocations','activityHasFieldOverlap','cycleMatchesActivity',
   'afmNormalizePartnerShares','afmNormalizePartnerFieldAssignments','afmPrepareFarmState','afmApplyIdentityMigration','grainStockRows',
   'afmCollectIntegrityIssues'
