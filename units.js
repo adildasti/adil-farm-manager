@@ -8,7 +8,8 @@
  * Stock, cost per unit, purchase ledger and price history always stay in the item's own base unit.
  * A unit chosen while entering a quantity is converted on save and kept only as a display label.
  * Built-in units keep their name and type, but a farm can change the size of one (a local bag may be 40 kg), stored in
- * S.unitOverrides. Custom units live in S.customUnits. Records keep the factor they were saved with, so changing a size
+ * S.unitOverrides. Any unit can be renamed: built-in names live in S.unitRenames, custom units keep the name on the unit itself and
+ * remember former names so older stock records still resolve. Custom units live in S.customUnits. Records keep the factor they were saved with, so changing a size
  * never rewrites history.
  */
 const UNITS = (() => {
@@ -43,18 +44,25 @@ const UNITS = (() => {
     s = stateOf(s); if (!s) return null;
     if (!Array.isArray(s.customUnits)) s.customUnits = [];
     if (!s.unitOverrides || typeof s.unitOverrides !== 'object' || Array.isArray(s.unitOverrides)) s.unitOverrides = {};
+    if (!s.unitRenames || typeof s.unitRenames !== 'object' || Array.isArray(s.unitRenames)) s.unitRenames = {};
     return s;
   }
   function getUnits(s) {
     const st = ensureState(s);
-    const builtin = BUILTIN.map(b => { const f = st && num(st.unitOverrides[b.id]); return f > 0 && !isBase(b) ? { ...b, factor: f, overridden: true } : b; });
+    const builtin = BUILTIN.map(b => {
+      const f = st && num(st.unitOverrides[b.id]), rn = st && String(st.unitRenames[b.id] ?? '').trim();
+      let u = f > 0 && !isBase(b) ? { ...b, factor: f, overridden: true } : b;
+      if (rn && rn !== b.name) u = { ...u, name: rn, renamed: true, defaultName: b.name };
+      return u;
+    });
     return [...builtin, ...(st ? st.customUnits : [])];
   }
   function isBase(u) { return u.factor === 1 && BASES[u.type] === u.id; }
   function getUnit(idOrName, s) {
     const key = norm(idOrName); if (!key) return null;
     const all = getUnits(s);
-    return all.find(u => u.id === idOrName) || all.find(u => norm(u.name) === key) || all.find(u => u.id === ALIASES[key]) || null;
+    return all.find(u => u.id === idOrName) || all.find(u => norm(u.name) === key) || all.find(u => u.id === ALIASES[key])
+      || all.find(u => Array.isArray(u.formerNames) && u.formerNames.some(n => norm(n) === key)) || null;
   }
 
   // ---- validation / add / edit / delete --------------------------------------------------------------
@@ -64,7 +72,7 @@ const UNITS = (() => {
     if (name.length > 30) return 'Unit name is too long (30 characters at most).';
     if (!TYPES.includes(type)) return 'Choose weight, volume or count.';
     if (!(factor > 0) || !Number.isFinite(factor)) return `Enter how many ${BASES[type]} one ${name} equals (more than zero).`;
-    if (getUnits(s).some(u => u.id !== selfId && (norm(u.name) === norm(name) || ALIASES[norm(name)] === u.id)))
+    if (getUnits(s).some(u => u.id !== selfId && (norm(u.name) === norm(name) || ALIASES[norm(name)] === u.id || (u.builtin && norm(u.id) === norm(name)) || (u.formerNames || []).some(n => norm(n) === norm(name)))))
       return `A unit called "${name}" already exists. Use a more specific name, such as "25 kg bag".`;
     return '';
   }
@@ -83,20 +91,52 @@ const UNITS = (() => {
     if ((st.activities || []).some(a => a.inventoryUse?.unitId === id)) where.push('stock use');
     return where;
   }
+  // Records keep a unit as display text ("bag"), with the factor stored beside it. On a rename, move that text everywhere it is shown
+  // so stock, purchases, stock use and Khata read the same. Market quote units (quoteUnit, marketUnit and price-book entries) are
+  // deliberately left alone: they are the key the app uses to match a purchase rate with a market quote.
+  function renameEverywhere(st, oldName, newName) {
+    const from = norm(oldName); if (!from || from === norm(newName)) return;
+    const swap = (o, k) => { if (o && typeof o[k] === 'string' && norm(o[k]) === from) o[k] = newName; };
+    (st.inventory || []).forEach(i => { swap(i, 'unit'); (i.moves || []).forEach(m => swap(m, 'enteredUnit')); });
+    (st.inputCatalog || []).forEach(c => {
+      if (!c.quoteUnit && norm(c.baseUnit) === from) c.quoteUnit = c.baseUnit;   // keep the quote key as it was
+      swap(c, 'baseUnit'); (c.units || []).forEach(u => swap(u, 'label'));
+    });
+    (st.inputPurchases || []).forEach(p => { swap(p, 'unitLabel'); swap(p, 'baseUnit'); });
+    (st.activities || []).forEach(a => {
+      if (a.inventoryUse) { swap(a.inventoryUse, 'unit'); swap(a.inventoryUse, 'enteredUnit'); }
+      if (a.inputPurchaseId || a.inputPurchaseDetails) { swap(a, 'itemUnit'); swap(a.inputPurchaseDetails, 'unit'); }
+    });
+    (st.khataEntries || []).forEach(e => { if (e.mode === 'goods') swap(e, 'unit'); });
+  }
   function updateUnit(id, patch, s) {
     const st = ensureState(s); const u = st.customUnits.find(x => x.id === id);
     const built = BUILTIN.find(b => b.id === id);
-    if (built) {   // only the size of a built-in can change, and never a base unit
-      if (isBase(built)) return { ok: false, error: `${built.name} is the base unit for ${built.type} and is fixed at 1.` };
-      const f = num(patch.factor); if (!(f > 0)) return { ok: false, error: `Enter how many ${BASES[built.type]} one ${built.name} equals (more than zero).` };
-      if (f === built.factor) delete st.unitOverrides[id]; else st.unitOverrides[id] = round(f);
+    const wantsName = patch.name !== undefined && patch.name !== null;
+    if (built) {   // name can always change; only the size of a non-base built-in can change
+      const current = getUnit(id, st), base = isBase(built);
+      const newName = wantsName ? String(patch.name).trim() : current.name;
+      let factor = current.factor;
+      if (!base && patch.factor !== undefined && patch.factor !== null) {
+        factor = num(patch.factor);
+        if (!(factor > 0)) return { ok: false, error: `Enter how many ${BASES[built.type]} one ${newName} equals (more than zero).` };
+      } else if (base && num(patch.factor) !== null && num(patch.factor) !== 1) return { ok: false, error: `${current.name} is the base unit for ${built.type} and is fixed at 1.` };
+      const error = check({ name: newName, type: built.type, factor }, st, id); if (error) return { ok: false, error };
+      if (!base) { if (factor === built.factor) delete st.unitOverrides[id]; else st.unitOverrides[id] = round(factor); }
+      if (newName !== current.name) renameEverywhere(st, current.name, newName);
+      if (newName === built.name) delete st.unitRenames[id]; else st.unitRenames[id] = newName;
       return { ok: true, unit: getUnit(id, st) };
     }
     if (!u) return { ok: false, error: 'Unit not found.' };
     const next = { name: patch.name ?? u.name, type: patch.type ?? u.type, factor: patch.factor ?? u.factor };
     const error = check(next, st, id); if (error) return { ok: false, error };
     if (next.type !== u.type && usageOf(id, st).length) return { ok: false, error: `This unit is already used in ${usageOf(id, st).join(', ')}, so its type cannot change.` };
-    u.name = String(next.name).trim(); u.type = next.type; u.factor = round(num(next.factor));
+    const oldName = u.name, newName = String(next.name).trim();
+    if (norm(oldName) !== norm(newName)) {
+      u.formerNames = [...new Set([...(u.formerNames || []), oldName])].filter(n => norm(n) !== norm(newName));
+      renameEverywhere(st, oldName, newName);
+    }
+    u.name = newName; u.type = next.type; u.factor = round(num(next.factor));
     return { ok: true, unit: u };
   }
   function deleteUnit(id, s) {
@@ -169,8 +209,8 @@ const UNITS = (() => {
   function settingsHtml() {
     const rows = TYPES.map(t => {
       const list = getUnits().filter(u => u.type === t).map(u => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--g1)">
-        <div><b>${escape(u.name)}</b><div class="sub">${line(u)}${u.builtin ? (u.overridden ? ' · built-in, size changed' : ' · built-in') : ''}</div></div>
-        <div style="display:flex;gap:6px">${isBase(u) ? '' : `<button class="edit-btn" onclick="UNITS.openModal(${quote(u.id)})">Edit</button>`}${u.builtin ? '' : `<button class="del-btn" onclick="UNITS.remove(${quote(u.id)})" aria-label="Delete unit">🗑</button>`}</div>
+        <div><b>${escape(u.name)}</b><div class="sub">${line(u)}${u.builtin ? ((u.overridden ? ' · built-in, size changed' : ' · built-in') + (u.renamed ? ` · renamed from ${escape(u.defaultName)}` : '')) : ''}</div></div>
+        <div style="display:flex;gap:6px"><button class="edit-btn" onclick="UNITS.openModal(${quote(u.id)})">Edit</button>${u.builtin ? '' : `<button class="del-btn" onclick="UNITS.remove(${quote(u.id)})" aria-label="Delete unit">🗑</button>`}</div>
       </div>`).join('');
       return `<div style="margin-top:10px"><div style="font-size:12px;font-weight:700;color:var(--g4);text-transform:uppercase">${TYPE_LABEL[t]} · base unit ${BASES[t]}</div>${list}</div>`;
     }).join('');
@@ -184,13 +224,14 @@ const UNITS = (() => {
     try { if (typeof renderInventory === 'function') renderInventory(); } catch (e) { console.error(e); }
   }
   function openModal(id) {
-    const u = id ? getUnits().find(x => x.id === id && !isBase(x)) : null;
-    const locked = !!u?.builtin;
+    const u = id ? getUnits().find(x => x.id === id) : null;
+    const locked = !!u?.builtin;            // type of a built-in never changes
+    const sizeLocked = !!u && isBase(u);    // base units stay at 1
     const body = document.getElementById('generic-modal-body'); if (!body) return;
     document.getElementById('generic-modal-title').textContent = u ? 'Edit unit' : 'Add unit';
-    body.innerHTML = `<div class="fg"><label class="fl">Unit name</label><input class="fi" id="un-name" ${locked ? 'disabled' : ''} value="${escape(u?.name || '')}" placeholder="e.g. 25 kg bag, tin, trolley"></div>
+    body.innerHTML = `<div class="fg"><label class="fl">Unit name</label><input class="fi" id="un-name" value="${escape(u?.name || '')}" placeholder="e.g. 25 kg bag, tin, trolley"></div>
       <div class="frow"><div class="fg"><label class="fl">Type</label><select class="fsel" id="un-type" ${locked ? 'disabled' : ''} onchange="UNITS.onTypeChange()">${TYPES.map(t => `<option value="${t}" ${(u?.type || 'weight') === t ? 'selected' : ''}>${TYPE_LABEL[t]}</option>`).join('')}</select></div>
-      <div class="fg"><label class="fl" id="un-factor-label">Equals how many kg</label><input class="fi" id="un-factor" type="number" inputmode="decimal" min="0" step="any" value="${u ? escape(u.factor) : ''}" oninput="UNITS.onTypeChange()"></div></div>
+      <div class="fg"><label class="fl" id="un-factor-label">Equals how many kg</label><input class="fi" id="un-factor" type="number" inputmode="decimal" min="0" step="any" ${sizeLocked ? 'disabled' : ''} value="${u ? escape(u.factor) : ''}" oninput="UNITS.onTypeChange()"></div></div>
       <div class="sub" id="un-preview"></div>
       <button class="btn-p mt8" onclick="UNITS.save(${quote(u?.id || '')})">💾 Save unit</button><button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
     document.getElementById('generic-modal').classList.remove('hidden'); onTypeChange();
@@ -203,7 +244,7 @@ const UNITS = (() => {
   }
   function save(id) {
     const input = { name: document.getElementById('un-name')?.value, type: document.getElementById('un-type')?.value, factor: document.getElementById('un-factor')?.value };
-    if (id && BUILTIN.some(b => b.id === id)) { input.name = undefined; input.type = undefined; }
+    if (id && BUILTIN.some(b => b.id === id)) { input.type = undefined; if (isBase(BUILTIN.find(b => b.id === id))) input.factor = undefined; }
     const r = id ? updateUnit(id, input) : addUnit(input);
     if (!r.ok) { if (typeof toast === 'function') toast('⚠️ ' + r.error); return; }
     window.save && window.save();
