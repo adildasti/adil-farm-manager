@@ -316,7 +316,7 @@
   </div>
   <div class="sh"><div class="st">Configuration</div></div>
   <div class="erp-hub-grid">
-    <button class="erp-hub-card" onclick="showPage('mgmt')"><span>Master Data</span><small>Manage fields, partners, crops, and farm records</small></button>
+    <button class="erp-hub-card" onclick="showPage('mgmt')"><span>Master Data</span><small>Manage fields, partners, crops, units, and farm records</small></button>
     <button class="erp-hub-card" onclick="showPage('inventory')"><span>Inventory</span><small>Inputs, stock levels, expiry, and usage</small></button>
     <button class="erp-hub-card" onclick="showPage('tubewell')"><span>Tubewells</span><small>Water assets, logs, and running stats</small></button>
     <button class="erp-hub-card" onclick="showPage('datasync')"><span>Data Sync</span><small>Backup, import, and offline data continuity</small></button>
@@ -478,11 +478,12 @@
 
 <!-- ===== MASTER DATA ===== -->
 <div class="page" id="page-mgmt">
-  <div class="ph"><div><div class="pt">Master Data</div><div class="erp-subtitle">Manage fields, partners, and crops in one place.</div></div></div>
+  <div class="ph"><div><div class="pt">Master Data</div><div class="erp-subtitle">Manage fields, partners, crops, and units in one place.</div></div></div>
   <div class="section-tabs">
     <div class="section-tab active" id="mgmt-tab-fields" onclick="renderMgmt('fields')">Fields</div>
     <div class="section-tab" id="mgmt-tab-partners" onclick="renderMgmt('partners')">Partners</div>
     <div class="section-tab" id="mgmt-tab-crops2" onclick="renderMgmt('crops2')">Crops</div>
+    <div class="section-tab" id="mgmt-tab-units" onclick="renderMgmt('units')">Units</div>
   </div>
   <div id="mgmt-content"></div>
   <div style="margin:0 12px 16px;background:#fff;border-radius:12px;padding:14px;border:1px solid var(--g2)">

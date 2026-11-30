@@ -6047,6 +6047,7 @@ function renderMgmt(section) {
   if(section==='fields') renderMgmtFields();
   else if(section==='partners') renderMgmtPartners();
   else if(section==='crops2') renderMgmtCrops();
+  else if(section==='units' && typeof UNITS!=='undefined') UNITS.renderSettings('mgmt-content');
 }
 
 // ================================================================
@@ -8507,7 +8508,7 @@ function openInventoryModal(id) {
         <div class="fg"><label class="fl">Stock/base unit</label><input class="fi" id="iv-unit" value="${item?.unit||''}" placeholder="kg / litre / bag / piece" onchange="afmRefreshIvUnitPicker()"><div class="sub">Existing stock stays in this unit.</div></div>
     </div>
       <div class="frow"><div class="fg"><label class="fl">Purchase pack label (optional)</label><input class="fi" id="iv-pack-label" value="${esc(item?.purchaseUnitLabel||item?.packLabel||'')}" placeholder="e.g. 50 kg bag"></div><div class="fg"><label class="fl">Base units per pack</label><input class="fi" type="number" min="0" step="any" id="iv-pack-factor" value="${item?.purchaseUnitFactor??item?.packFactor??''}" placeholder="e.g. 50"><div class="sub">Example: 1 bag = 50 kg. Leave both blank if purchases use the stock unit.</div></div></div>
-      <div class="fg"><label class="fl">More units for this item</label><div id="iv-units-host">${typeof UNITS!=='undefined'?UNITS.allowedPickerHtml(item?.unit||'',item?.allowedUnits):''}</div><div class="sub">Add or change units in Settings &rarr; Units &amp; conversions. Purchases, restocks and stock use convert to the stock unit automatically.</div></div>
+      <div class="fg"><label class="fl">More units for this item</label><div id="iv-units-host">${typeof UNITS!=='undefined'?UNITS.allowedPickerHtml(item?.unit||'',item?.allowedUnits):''}</div><div class="sub">Add or change units in Master Data &rarr; Units. Purchases, restocks and stock use convert to the stock unit automatically.</div></div>
     <div class="frow">
       <div class="fg"><label class="fl">Min Stock Alert</label><input class="fi" type="number" id="iv-minqty" value="${item?.minQty||''}" placeholder="e.g. 1"></div>
       <div class="fg"><label class="fl">Cost per Unit (Rs)</label><input class="fi" type="number" id="iv-cost" value="${item?.costPerUnit||''}" placeholder="e.g. 1200"></div>

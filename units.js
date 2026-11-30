@@ -160,7 +160,7 @@ const UNITS = (() => {
     return changed;
   }
 
-  // ---- Settings screen -------------------------------------------------------------------------------
+  // ---- Master Data > Units tab -------------------------------------------------------------------------------
   const escape = v => (typeof esc === 'function' ? esc(v) : String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const quote = v => (typeof jsq === 'function' ? jsq(v) : JSON.stringify(String(v ?? '')));
   const fmtFactor = n => Number(n).toLocaleString('en-US', { maximumFractionDigits: 6 });
@@ -174,13 +174,13 @@ const UNITS = (() => {
       </div>`).join('');
       return `<div style="margin-top:10px"><div style="font-size:12px;font-weight:700;color:var(--g4);text-transform:uppercase">${TYPE_LABEL[t]} · base unit ${BASES[t]}</div>${list}</div>`;
     }).join('');
-    return `<div class="settings-card"><div class="settings-card-title">📏 Units &amp; conversions</div>
+    return `<div class="settings-card" style="margin:0 12px 12px"><div class="settings-card-title">📏 Units &amp; conversions</div>
       <div class="sub">One farm-wide list. Pick any of these when you buy, restock or use stock. Everything is stored in the item's base unit, so quantities and prices stay consistent.</div>
       ${rows}<button class="btn-p mt8" onclick="UNITS.openModal()">＋ Add unit</button></div>`;
   }
-  function renderSettings(hostId = 'afm-units-settings') { const el = document.getElementById(hostId); if (el) el.innerHTML = settingsHtml(); }
+  function renderSettings(hostId = 'mgmt-content') { const el = document.getElementById(hostId); if (el) el.innerHTML = settingsHtml(); }
   function refreshViews() {
-    renderSettings();
+    if (document.getElementById('mgmt-tab-units')?.classList.contains('active')) renderSettings('mgmt-content');
     try { if (typeof renderInventory === 'function') renderInventory(); } catch (e) { console.error(e); }
   }
   function openModal(id) {
