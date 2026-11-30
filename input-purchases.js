@@ -245,8 +245,11 @@ const INPUT_PURCHASES = (() => {
     ensureState(state);
     const it = item(input.itemId, state);
     if (!it) return {ok:false, error:'Choose an input from the catalogue.'};
-    const u = unitFor(it, input.unitId);
+    let u = unitFor(it, input.unitId);
     if (!u) return {ok:false, error:'Choose a unit valid for this item.'};
+    // Editing a saved purchase in the same unit keeps the size it was saved with, so resizing a unit later never changes old purchases.
+    const prior = opts.id ? (state.inputPurchases || []).find(p => p.id === opts.id) : null;
+    if (prior && prior.unitId === u.id && Number(prior.unitFactor) > 0) u = {...u, factor:Number(prior.unitFactor)};
     const quantityUnknown = !!input.quantityUnknown;
     const calc = computeAmounts({...input, unitFactor:u.factor}, it);
     if (calc.error) return {ok:false, error:calc.error};

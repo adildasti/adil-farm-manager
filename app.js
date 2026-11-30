@@ -38,6 +38,8 @@ function defaultState() {
     inventory: [],
     inputCatalog: [],
     inputPurchases: [],
+    customUnits: [],
+    unitOverrides: {},
     priceRounds: [],
     priceRoundMeta: {enabled:false,startedAt:'',frequencyDays:7},
     priceItemFreshness: {},
@@ -5095,7 +5097,7 @@ function _cplReturnIfAny() {
 function deleteAct(id) {
   const target = S.activities.find(a => a.id === id);
   if(target && REGISTER_MANAGED_SOURCES.includes(target.source)) { toast(`This entry is managed by ${managedWhere(target.source)}. Delete it there so both stay in sync.`); return; }
-  const stockNote = target && target.inventoryUse ? `\n\n${target.inventoryUse.qty} ${target.inventoryUse.unit || ''} of ${target.inventoryUse.name} will go back into stock.` : '';
+  const stockNote = target && target.inventoryUse ? `\n\n${afmStockUseLabel(target.inventoryUse)} of ${target.inventoryUse.name} will go back into stock.` : '';
   if(!confirm('Delete this activity? This cannot be undone.' + stockNote)) return;
   if(target?.realizedSaleRate && typeof MARKET_INTEL!=='undefined') MARKET_INTEL.removeSourceQuote(target.id);
   if(target && target.inventoryUse) restoreInventory(target);
@@ -8002,7 +8004,7 @@ function cplRender(cycleId) {
       (isH ? line('Quantity', `${round1(a.amount)} Mnd (${Math.round(a.amount * 40 * 10) / 10} kg)`) + line('Where it is', esc(a.allocation || 'Unassigned')) + line('Sold', round1(a.soldQty || 0) + ' Mnd')
            : line('Amount', fmtRs(a.amount)) + line('Category', a.type === 'Sale' ? 'Revenue' : costCategoryForActivity(a)) + line('Your share', fmtRs(shareAmount(a, 'owner'))) + line('Partner share', fmtRs(shareAmount(a, 'partner'))) + (cplPaidLabel(a) ? line(a.type === 'Sale' ? 'Received by' : 'Paid by', cplPaidLabel(a)) : '')) +
       line('Split', lab) + line('Fields', esc((a.fields || []).join(', ') || '-')) + line('Crop', esc(a.crop || '-')) +
-      (a.inventoryUse ? line('Stock used', `${round1(a.inventoryUse.qty)} ${esc(a.inventoryUse.unit || '')} of ${esc(a.inventoryUse.name || 'item')} @ ${fmtRs(a.inventoryUse.unitCost || 0)}`) : '') +
+      (a.inventoryUse ? line('Stock used', `${esc(afmStockUseLabel(a.inventoryUse))} of ${esc(a.inventoryUse.name || 'item')} @ ${fmtRs(a.inventoryUse.unitCost || 0)}`) : '') +
       (a.note ? line('Note', esc(a.note)) : '') +
       (a.source ? line('Created from', esc(a.source === 'harvestSac' ? 'Sac register' : a.source === 'cottonPicking' ? 'Cotton picking' : a.source === 'cottonPickerPayment' ? 'Cotton picker payment' : a.source === 'tubewellLog' ? 'Tubewell log' : a.source === 'khata' ? 'Khata' : a.source)) : '') +
       (attachmentList(a).length ? line('Photos', attachmentList(a).length + ' attached') : '') +
@@ -8816,6 +8818,12 @@ function afmRefreshIvUnitPicker() {
   const existing = _editInvId ? (S.inventory||[]).find(x => x.id === _editInvId) : null;
   const same = existing && String(existing.unit||'').trim() === document.getElementById('iv-unit').value.trim();
   host.innerHTML = UNITS.allowedPickerHtml(document.getElementById('iv-unit').value.trim(), same ? existing.allowedUnits : undefined);
+}
+// "2 bag (100 kg)" when stock was used in a unit other than the stock unit, otherwise "100 kg".
+function afmStockUseLabel(u) {
+  if(!u) return '';
+  const base = `${Math.round((Number(u.qty)||0) * 1000) / 1000} ${u.unit || ''}`.trim();
+  return u.enteredUnit && u.enteredUnit !== u.unit && Number(u.enteredQty) > 0 ? `${Number(u.enteredQty)} ${u.enteredUnit} (${base})` : base;
 }
 // What the person typed in "Use from stock": the entered quantity, the chosen unit, and the quantity in the item's stock unit.
 function afmStockEntry(item) {
