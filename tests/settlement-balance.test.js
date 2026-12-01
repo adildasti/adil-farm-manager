@@ -210,3 +210,36 @@ test('balance-level closeout offsets preserve the owner-owes-partner sign', () =
   ctx.S = S;
   assert.equal(ctx.calcPartnerBalance('p1'), 0);
 });
+
+test('direct partner transfers apply equal and opposite balance effects without changing the farm total', () => {
+  const S = farm(P('p1', 50), P('p2', 50));
+  S.partnerAdjustments = [{id:'a1',partnerId:'p1',amount:1000},{id:'a2',partnerId:'p2',amount:-1000}];
+  S.settlements = [{id:'s1',partnerId:'p1',from:'partner',amount:400,allocations:[],partnerTransfer:{
+    fromId:'p1',toId:'p2',balanceEffects:{p1:-400,p2:400},
+  }}];
+  ctx.S = S;
+  assert.equal(ctx.calcPartnerBalance('p1'), 600);
+  assert.equal(ctx.calcPartnerBalance('p2'), -600);
+  assert.equal(ctx.calcPartnerBalance(), 0);
+  assert.equal(ctx.afmSettlementAllocatedAmount(S.settlements[0], 'p1', S), 0);
+  assert.deepEqual(Array.from(ctx.afmCollectIntegrityIssues(S)), []);
+});
+
+test('reversed partner transfers no longer affect either balance', () => {
+  const S = farm(P('p1', 50), P('p2', 50));
+  S.partnerAdjustments = [{id:'a1',partnerId:'p1',amount:1000},{id:'a2',partnerId:'p2',amount:-1000}];
+  S.settlements = [
+    {id:'s1',partnerId:'p1',from:'partner',amount:400,allocations:[],reversedBy:'s2',partnerTransfer:{balanceEffects:{p1:-400,p2:400}}},
+    {id:'s2',partnerId:'p1',from:'partner',amount:400,allocations:[],reversalOf:'s1',partnerTransfer:{balanceEffects:{}}},
+  ];
+  ctx.S = S;
+  assert.equal(ctx.calcPartnerBalance('p1'), 1000);
+  assert.equal(ctx.calcPartnerBalance('p2'), -1000);
+  assert.equal(ctx.calcPartnerBalance(), 0);
+});
+
+test('integrity checks validate both parties in a direct partner transfer', () => {
+  const S = farm(P('p1', 50), P('p2', 50));
+  S.settlements = [{id:'s1',partnerId:'p1',amount:100,partnerTransfer:{fromId:'p1',toId:'missing',balanceEffects:{}}}];
+  assert.ok(Array.from(ctx.afmCollectIntegrityIssues(S)).some(issue => issue.includes('partner transfer party not found "missing"')));
+});

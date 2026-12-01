@@ -18,7 +18,7 @@ Farm → Fields → Crop Cycles → Operations → Costs → Yield → Settlemen
 	
 💰 Know your real costs	Every expense is tied to a field and crop, so you see cost per acre and per crop.
 📈 See what you earned	Yield, sales and costs combine into profit by field, crop and season, with transaction-level drill-down from cycle reports.
-🤝 Settle fairly with partners	See net payable/receivable positions and who should pay whom; settle by cash, harvest lot or Khata, archive reconciled statements, and append linked corrections without overwriting history.
+🤝 Settle fairly with partners	Choose specific transactions and settle partially or in full by cash, harvest, Khata or a single split settlement; see partner net positions, archive reconciled statements, review payment and yield details, and reverse mistaken harvest transfers without deleting their history.
 📒 Never lose track of credit	Know who you owe and who owes you, with due and overdue amounts.
 🗓️ Know what to do and when	Tasks are placed on real dates from your actual sowing date.
 ⛅ Plan around the weather	Forecasts and weather alerts feed into your daily task list.

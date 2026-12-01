@@ -638,6 +638,10 @@ function afmPartnerLabel(partnerId) {
 }
 function afmSettlementPartnerLabel(settlement, state) {
   const partners = state?.partners || (typeof S !== 'undefined' ? S.partners : []) || [];
+  if(settlement?.partnerTransfer) {
+    const name = id => partners.find(p => String(p.id) === String(id))?.name || 'Partner';
+    return `${name(settlement.partnerTransfer.fromId)} → ${name(settlement.partnerTransfer.toId)}`;
+  }
   const partnerId = afmSettlementPartnerId(settlement, state);
   if(partnerId) return partners.find(p => String(p.id) === String(partnerId))?.name || 'Partner';
   return partners.length > 1 ? 'Needs partner assignment' : afmPartnerLabel();
@@ -708,6 +712,7 @@ function afmYieldPartnerRatio(distribution, partnerId, state) {
 
 function afmSettlementAllocatedAmount(payment, partnerId, state) {
   state = state || S;
+  if(payment?.reversedBy || payment?.reversalOf || payment?.partnerTransfer) return 0;
   const offsetPartnerId = payment?.balanceOffsetPartnerId || afmSettlementPartnerId(payment, state);
   if(!Array.isArray(payment?.allocations)) {
     const pid = afmSettlementPartnerId(payment, state);
@@ -722,9 +727,44 @@ function afmSettlementAllocatedAmount(payment, partnerId, state) {
   return allocations + offset;
 }
 
+function afmYieldMoneyContribution(distribution, partnerId, state) {
+  state = state || S;
+  if(!distribution || !distribution.offsetBalance) return 0;
+  const ownerPct = pctVal(distribution.ownerPct, 50);
+  const partnerRatio = afmYieldPartnerRatio(distribution, partnerId, state);
+  let amount = 0;
+  const main = distribution.mainYield || {};
+  if(main.total > 0 && main.agreedPrice > 0 && !main.priceDisputed) {
+    amount += afmRoundMoney(((main.partnerTakes || 0) - main.total * (100-ownerPct) / 100) * main.agreedPrice * partnerRatio);
+  }
+  (distribution.byproducts || []).forEach(item => {
+    if(item.total > 0 && item.agreedPrice > 0 && !item.priceDisputed) {
+      amount += afmRoundMoney(((item.partnerTakes || 0) - item.total * (100-ownerPct) / 100) * item.agreedPrice * partnerRatio);
+    }
+  });
+  return amount;
+}
+
+function afmAllocatedToSettlementItem(item, partnerId, from, excludePaymentId, state) {
+  state = state || S;
+  return (state.settlements || []).reduce((sum, payment) => {
+    if(String(payment.id) === String(excludePaymentId || '') || payment.reversedBy || payment.reversalOf || payment.partnerTransfer || payment.from !== from) return sum;
+    return sum + (payment.allocations || []).filter(allocation => {
+      const matches = item.activityId
+        ? String(allocation.activityId || '') === String(item.activityId)
+        : item.distributionId
+          ? String(allocation.distributionId || '') === String(item.distributionId)
+          : item.adjustmentId
+            ? String(allocation.adjustmentId || '') === String(item.adjustmentId)
+            : false;
+      return matches && String(allocation.partnerId || afmSettlementPartnerId(payment, state) || '') === String(partnerId || '');
+    }).reduce((n, allocation) => n + (Number(allocation.amount) || 0), 0);
+  }, 0);
+}
+
 function afmAllocatedToActivity(activityId, partnerId, from, excludePaymentId, state) {
   state = state || S;
-  return (state.settlements || []).reduce((sum, payment) => sum + (payment.id !== excludePaymentId && payment.from === from
+  return (state.settlements || []).reduce((sum, payment) => sum + (payment.id !== excludePaymentId && !payment.reversedBy && !payment.reversalOf && !payment.partnerTransfer && payment.from === from
     ? (payment.allocations || []).filter(a => String(a.activityId) === String(activityId) && String(a.partnerId || afmSettlementPartnerId(payment, state)) === String(partnerId || '')).reduce((n, a) => n + (Number(a.amount) || 0), 0)
     : 0), 0);
 }
@@ -742,21 +782,54 @@ function afmSettlementItemsForPartner(partnerId, excludePaymentId, state) {
       const settledAmount = afmAllocatedToActivity(activity.id, pid, from, excludePaymentId, state);
       const remainingAmount = Math.max(0, Math.abs(contribution) - settledAmount);
       result.push({...activity, activityId:activity.id, partnerId:pid, partnerName:(state.partners||[]).find(p => String(p.id) === pid)?.name || 'Partner', contribution,
-        settledAmount, remainingAmount, settlementFrom:from, settlementStatus:remainingAmount < 0.005 ? 'settled' : settledAmount > 0 ? 'partial' : 'open'});
+        itemKind:'activity', settledAmount, remainingAmount, settlementFrom:from, settlementStatus:remainingAmount < 0.005 ? 'settled' : settledAmount > 0 ? 'partial' : 'open'});
     });
+  });
+  (state.harvestDist || []).forEach(distribution => {
+    ids.forEach(pid => {
+      const contribution = afmYieldMoneyContribution(distribution, pid || undefined, state);
+      if(Math.abs(contribution) < 0.005) return;
+      const from = contribution > 0 ? 'partner' : 'owner';
+      const item = {distributionId:distribution.id, partnerId:pid};
+      const settledAmount = afmAllocatedToSettlementItem(item, pid, from, excludePaymentId, state);
+      const remainingAmount = Math.max(0, Math.abs(contribution) - settledAmount);
+      result.push({id:`yield:${distribution.id}:${pid}`, itemKind:'yield', distributionId:distribution.id,
+        type:'Yield distribution', crop:distribution.crop, fields:distribution.fields || [], date:distribution.date,
+        note:distribution.notes || '', partnerId:pid, partnerName:(state.partners||[]).find(p => String(p.id) === pid)?.name || 'Partner',
+        contribution, settledAmount, remainingAmount, settlementFrom:from,
+        settlementStatus:remainingAmount < 0.005 ? 'settled' : settledAmount > 0 ? 'partial' : 'open'});
+    });
+  });
+  (state.partnerAdjustments || []).filter(adjustment => !adjustment.voidedAt).forEach(adjustment => {
+    if(partnerId && String(adjustment.partnerId || '') !== String(partnerId)) return;
+    const pid = String(adjustment.partnerId || '');
+    const contribution = Number(adjustment.amount) || 0;
+    if(Math.abs(contribution) < 0.005) return;
+    const from = contribution > 0 ? 'partner' : 'owner';
+    const item = {adjustmentId:adjustment.id, partnerId:pid};
+    const settledAmount = afmAllocatedToSettlementItem(item, pid, from, excludePaymentId, state);
+    const remainingAmount = Math.max(0, Math.abs(contribution) - settledAmount);
+    result.push({id:`adjustment:${adjustment.id}`, itemKind:'adjustment', adjustmentId:adjustment.id,
+      type:'Balance correction', date:adjustment.date, note:adjustment.note || '', fields:[],
+      partnerId:pid, partnerName:(state.partners||[]).find(p => String(p.id) === pid)?.name || 'Partner',
+      contribution, settledAmount, remainingAmount, settlementFrom:from,
+      settlementStatus:remainingAmount < 0.005 ? 'settled' : settledAmount > 0 ? 'partial' : 'open'});
   });
   return result.sort((a,b) => (b.date || '').localeCompare(a.date || '') || String(a.id).localeCompare(String(b.id)));
 }
 
-function afmPlanSettlementAllocations(partnerId, from, amount, excludePaymentId, state) {
+function afmPlanSettlementAllocations(partnerId, from, amount, excludePaymentId, state, selectedItems) {
   state = state || S;
   let left = Math.max(0, Number(amount) || 0);
-  const candidates = afmSettlementItemsForPartner(partnerId, excludePaymentId, state).filter(r => r.settlementFrom === from && r.remainingAmount > 0).sort((a,b) => (a.date || '').localeCompare(b.date || ''));
+  const candidates = (selectedItems || afmSettlementItemsForPartner(partnerId, excludePaymentId, state))
+    .filter(r => r.settlementFrom === from && r.remainingAmount > 0)
+    .sort((a,b) => (a.date || '').localeCompare(b.date || ''));
   const allocations = [];
   candidates.forEach(row => {
     if(left <= 0.005) return;
     const applied = Math.min(left, row.remainingAmount);
-    allocations.push({activityId:row.activityId, partnerId:row.partnerId || partnerId || '', amount:afmRoundMoney(applied)});
+    allocations.push({...(row.activityId ? {activityId:row.activityId} : row.distributionId ? {distributionId:row.distributionId} : {adjustmentId:row.adjustmentId}),
+      partnerId:row.partnerId || partnerId || '', amount:afmRoundMoney(applied)});
     left = afmRoundMoney(left - applied);
   });
   return {allocations, unallocatedAmount:Math.max(0, afmRoundMoney(left))};
@@ -769,7 +842,10 @@ function afmMigrateSettlementAllocations(state) {
   (state.settlements || []).forEach(payment => {
     if(!payment.partnerId && state.partners?.length === 1) { payment.partnerId = state.partners[0].id; changed = true; }
     if(!Array.isArray(payment.allocations)) {
-      if(!payment.partnerId && state.partners?.length > 1) {
+      if(payment.harvestTransfer || payment.partnerTransfer || payment.reversalOf) {
+        payment.allocations = [];
+        payment.unallocatedAmount = 0;
+      } else if(!payment.partnerId && state.partners?.length > 1) {
         payment.allocations = [];
         payment.unallocatedAmount = Math.max(0, Number(payment.amount) || 0);
         state.dataMeta.migrationWarnings = state.dataMeta.migrationWarnings || [];
@@ -784,7 +860,8 @@ function afmMigrateSettlementAllocations(state) {
       changed = true;
     } else if(payment.unallocatedAmount === undefined || payment.unallocatedAmount === null || payment.unallocatedAmount === '') {
       const allocated = payment.allocations.reduce((sum, allocation) => sum + (Number(allocation.amount) || 0), 0);
-      payment.unallocatedAmount = Math.max(0, afmRoundMoney((Number(payment.amount) || 0) - allocated));
+      payment.unallocatedAmount = payment.harvestTransfer || payment.partnerTransfer || payment.reversalOf
+        ? 0 : Math.max(0, afmRoundMoney((Number(payment.amount) || 0) - allocated));
       changed = true;
     }
   });
@@ -1481,6 +1558,20 @@ function afmCollectIntegrityIssues(state) {
   });
   (state.settlements||[]).forEach(s => {
     if(s.partnerId && !partners.has(String(s.partnerId))) problems.push(`Settlement ${s.id}: linked partner not found`);
+    [s.harvestTransfer?.fromId,s.harvestTransfer?.toId].filter(id => id && id !== 'owner' && !partners.has(String(id)))
+      .forEach(id => problems.push(`Settlement ${s.id}: harvest transfer party not found "${id}"`));
+    if(s.reversalOf && !(state.settlements||[]).some(original => String(original.id) === String(s.reversalOf))) {
+      problems.push(`Settlement ${s.id}: reversed settlement not found`);
+    }
+    if(s.partnerTransfer) {
+      const {fromId,toId} = s.partnerTransfer;
+      if(!fromId || !toId || String(fromId) === String(toId)) problems.push(`Settlement ${s.id}: invalid partner transfer parties`);
+      [fromId,toId].filter(id => id && id !== 'owner' && !partners.has(String(id)))
+        .forEach(id => problems.push(`Settlement ${s.id}: partner transfer party not found "${id}"`));
+      if(!(Number(s.amount) > 0) || !Number.isFinite(Number(s.amount))) problems.push(`Settlement ${s.id}: invalid partner transfer amount`);
+      return;
+    }
+    if(s.reversalOf) return;
     let allocated = 0;
     (s.allocations||[]).forEach(a => {
       if(!(state.activities||[]).some(act => String(act.id) === String(a.activityId))) problems.push(`Settlement ${s.id}: allocated activity not found`);
@@ -1728,8 +1819,9 @@ function _settlementPayRows() {
     const partnerName = afmSettlementPartnerLabel(s);
     return {
       Date: s.date,
-      From: s.from==='owner'?`You → ${partnerName}`:`${partnerName} → You`,
+      From: s.partnerTransfer ? partnerName : s.from==='owner'?`You → ${partnerName}`:`${partnerName} → You`,
       Method: s.method || 'Cash / bank',
+      Status: s.reversedBy ? 'Reversed' : s.reversalOf ? `Reversal of ${s.reversalOf}` : '',
       ['Amount ('+afmCurrencyLabel()+')']: s.amount,
       ['Transaction Allocations ('+afmCurrencyLabel()+')']: (s.allocations || []).reduce((n, a) => n + (Number(a.amount) || 0), 0),
       ['Balance Offset ('+afmCurrencyLabel()+')']: Number(s.balanceOffsetAmount) || 0,
@@ -3246,6 +3338,11 @@ function calcPartnerBalance(partnerId) {
         balance += r.value * (100-r.ownerPct > 0 ? pct / (100-r.ownerPct) : 0);
       });
       (S.settlements || []).forEach(s => {
+        if(s.reversedBy || s.reversalOf) return;
+        if(s.partnerTransfer) {
+          balance += Number(s.partnerTransfer.balanceEffects?.[pid]) || 0;
+          return;
+        }
         if(String(afmSettlementPartnerId(s) || '') !== pid) return;
         const applied = afmSettlementAllocatedAmount(s, pid, S);
         if(s.from === 'partner') balance -= applied;
@@ -3268,6 +3365,7 @@ function calcPartnerBalance(partnerId) {
   });
   registerCustodyItems().forEach(r => { balance += r.value; });
   (S.settlements || []).forEach(s => {
+    if(s.reversedBy || s.reversalOf || s.partnerTransfer) return;
     const applied = afmSettlementAllocatedAmount(s, '', S);
     if(s.from === 'partner') balance -= applied;
     else if(s.from === 'owner') balance += applied;
@@ -3321,14 +3419,19 @@ function renderSettlementPage() {
         const ownerAmt = shareAmount(a, 'owner');
         const partnerAmt = afmPartnerShareAmount(a, selectedPartnerId);
         let balanceNote = '';
-        if(a.type === 'Sale') {
+        if(a.itemKind !== 'activity') {
+          balanceNote = a.settlementFrom === 'partner'
+            ? `<span style="color:var(--bl)">${esc(partnerName)} owes you ${fmtRs(a.remainingAmount)}</span>`
+            : `<span style="color:var(--rd)">You owe ${esc(partnerName)} ${fmtRs(a.remainingAmount)}</span>`;
+        } else if(a.type === 'Sale') {
            if(a.paidBy === 'owner') balanceNote = `<span style="color:var(--rd)">You hold ${esc(partnerName)}'s ${fmtRs(partnerAmt)}</span>`;
           else balanceNote = `<span style="color:var(--bl)">${esc(partnerName)} holds your ${fmtRs(ownerAmt)}</span>`;
         } else {
           if(a.paidBy === 'owner') balanceNote = `<span style="color:var(--bl)">${esc(a.partnerName)} owes you ${fmtRs(partnerAmt)}</span>`;
           else balanceNote = `<span style="color:var(--rd)">You owe ${esc(partnerName)} ${fmtRs(ownerAmt)}</span>`;
         }
-        const badge = a.paidBy === 'owner' ? '<span class="paid-badge paid-you">You paid</span>' : '<span class="paid-badge paid-partner">Partner paid</span>';
+        const badge = a.itemKind !== 'activity' ? `<span class="paid-badge paid-split">${a.itemKind === 'yield' ? 'Priced yield' : 'Correction'}</span>`
+          : a.paidBy === 'owner' ? '<span class="paid-badge paid-you">You paid</span>' : '<span class="paid-badge paid-partner">Partner paid</span>';
         const settled = a.settledAmount > 0 ? `<div style="font-size:12px;color:var(--gm);margin-top:4px">${a.settlementStatus==='settled'?'✅ Settled':'◐ Partially settled'} · ${fmtRs(a.settledAmount)} applied</div>` : '';
         return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">${esc(a.type)}${badge}</span><span style="font-size:13px;font-weight:700">Open ${fmtRs(a.remainingAmount)}</span></div><div style="font-size:12px;color:var(--g4);margin-top:2px">${esc((a.fields||[]).join(', '))} · ${fmtDate(a.date)} · ${esc(a.partnerName)}</div><div style="font-size:12px;margin-top:5px">${balanceNote}</div>${settled}</div>`;
       }).join('');
@@ -3347,6 +3450,11 @@ function renderSettlementPage() {
       yieldEl.innerHTML = dists.map(d => {
         const op = pctVal(d.ownerPct, 50);
         const my = d.mainYield || {};
+        const moneyItem = selectedPartnerId
+          ? afmSettlementItemsForPartner(selectedPartnerId).find(item => String(item.distributionId || '') === String(d.id))
+          : null;
+        const moneySettlementLine = moneyItem?.settledAmount > 0
+          ? `<div style="font-size:12px;color:var(--gm);margin-top:4px">${moneyItem.remainingAmount < 0.005?'✅ Money adjustment settled':'◐ Money adjustment partially settled'} · ${fmtRs(moneyItem.settledAmount)} applied</div>` : '';
         const partnerRatio = selectedPartnerId ? afmYieldPartnerRatio(d, selectedPartnerId, S) : 1;
         const selectedPartnerTakes = Math.round((Number(my.partnerTakes)||0) * partnerRatio * 100) / 100;
         let balImpact = 0;
@@ -3373,7 +3481,7 @@ function renderSettlementPage() {
         }
         const bpLine = (d.byproducts||[]).length > 0
           ? `<div style="font-size:12px;color:var(--g4);margin-top:2px">By-products: ${d.byproducts.map(bp=>`${esc(bp.name)} ${bp.ownerTakes||0}+${Math.round((Number(bp.partnerTakes)||0)*partnerRatio*100)/100} ${esc(bp.unit||'')}`).join(', ')}</div>` : '';
-        return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">🌾 ${esc(d.crop||'Harvest')} · ${esc((d.fields||[]).join(', '))}</span><button onclick="deleteHarvestDist(${jsq(d.id)})" style="background:none;border:none;color:var(--rd);font-size:16px;cursor:pointer;padding:2px">🗑</button></div><div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(d.date)} · Total: ${my.total||0} ${esc(my.unit||'Maund')}</div><div style="font-size:12px;margin-top:4px">You took <b>${my.ownerTakes||0}</b> · ${esc(partnerName)} took <b>${selectedPartnerTakes}</b>${my.agreedPrice?` · Rate: ${fmtRs(my.agreedPrice)}/${esc(my.unit||'Mnd')}`:''}${my.priceDisputed?' <span style="color:#856404">(disputed)</span>':''}</div>${bpLine}${balLine}${d.notes?`<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(d.notes)}</div>`:''}</div>`;
+        return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:13px">🌾 ${esc(d.crop||'Harvest')} · ${esc((d.fields||[]).join(', '))}</span><span style="font-size:12px;color:var(--g4)">${esc(d.cycleId ? 'Cycle linked' : '')}</span></div><div style="font-size:12px;color:var(--g4);margin-top:2px">${fmtDate(d.date)} · Total: ${my.total||0} ${esc(my.unit||'Maund')}</div><div style="font-size:12px;margin-top:4px">You took <b>${my.ownerTakes||0}</b> · ${esc(partnerName)} took <b>${selectedPartnerTakes}</b>${my.agreedPrice?` · Rate: ${fmtRs(my.agreedPrice)}/${esc(my.unit||'Mnd')}`:''}${my.priceDisputed?' <span style="color:#856404">(disputed)</span>':''}</div>${bpLine}${balLine}${moneySettlementLine}${d.notes?`<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(d.notes)}</div>`:''}<div class="settlement-actions"><button class="btn-s" onclick="openHarvestDistDetails(${jsq(d.id)})">Details</button><button class="btn-s" onclick="openHarvestDistModal(${jsq(d.id)})">Edit</button><button class="btn-s danger" onclick="deleteHarvestDist(${jsq(d.id)})">Delete</button></div></div>`;
       }).join('');
     }
   }
@@ -3387,12 +3495,26 @@ function renderSettlementPage() {
     } else {
       paymentsEl.innerHTML = pays.map(s => {
         const paymentPartner = afmSettlementPartnerLabel(s);
-        const fromLabel = s.from === 'owner' ? `You → ${esc(paymentPartner)}` : `${esc(paymentPartner)} → You`;
+        const fromLabel = s.partnerTransfer
+          ? `${s.reversalOf ? 'Reversal · ' : ''}${esc(pcoPartyName(s.partnerTransfer.fromId))} → ${esc(pcoPartyName(s.partnerTransfer.toId))}`
+          : s.from === 'owner' ? `You → ${esc(paymentPartner)}` : `${esc(paymentPartner)} → You`;
         const allocations = (s.allocations || []).filter(a => Number(a.amount) > 0);
-        const detail = `${allocations.length} item${allocations.length===1?'':'s'} allocated${Number(s.balanceOffsetAmount)>0?` · ${fmtRs(s.balanceOffsetAmount)} applied to overall balance`:Number(s.unallocatedAmount)>0?` · ${fmtRs(s.unallocatedAmount)} unallocated`:''}`;
+        const detail = s.reversalOf ? `Reversal of settlement ${esc(s.reversalOf)}`
+          : s.partnerTransfer ? 'Direct partner-to-partner settlement'
+          : `${allocations.length} item${allocations.length===1?'':'s'} allocated${Number(s.balanceOffsetAmount)>0?` · ${fmtRs(s.balanceOffsetAmount)} applied to overall balance`:Number(s.unallocatedAmount)>0?` · ${fmtRs(s.unallocatedAmount)} unallocated`:''}`;
+        const batchLabel = s.batchId ? ' · Part of split settlement' : '';
         const method = s.method ? ` · ${esc(s.method)}` : '';
-        const transfer = s.harvestTransfer ? ` · ${round1(s.harvestTransfer.kg)} kg from ${esc((S.harvestLots||[]).find(l=>String(l.id)===String(s.harvestTransfer.lotId))?.name||'harvest lot')}` : '';
-        return `<div class="sett-pay-card"><div><div style="font-size:13px;font-weight:600">${fromLabel} · ${fmtRs(s.amount)}${method}</div><div style="font-size:12px;color:var(--g4)">${fmtDate(s.date)} · ${detail}${transfer}${s.note?' · '+esc(s.note):''}</div></div>${s.method || s.correctionId ? '<span style="font-size:11px;color:var(--g4)">Linked record</span>' : `<button onclick="deleteSettlement(${jsq(s.id)})" style="background:none;border:none;color:var(--rd);font-size:18px;cursor:pointer;padding:4px">🗑</button>`}</div>`;
+        const transfer = s.harvestTransfer ? ` · ${round1(Math.abs(s.harvestTransfer.kg))} kg from ${esc((S.harvestLots||[]).find(l=>String(l.id)===String(s.harvestTransfer.lotId))?.name||'harvest lot')}` : '';
+        const reversed = s.reversedBy ? ' · Reversed' : s.reversalOf ? ' · Reversal' : '';
+        const editAction = s.harvestTransfer || s.reversedBy || s.reversalOf ? ''
+          : s.method || s.correctionId || s.partnerTransfer
+            ? `<button class="btn-s" onclick="pcoOpenSettlementEdit(${jsq(s.id)})">Edit</button>`
+            : `<button class="btn-s" onclick="openSettlementModal(${jsq(s.id)})">Edit</button>`;
+        const reverseAction = s.harvestTransfer && !s.reversedBy && !s.reversalOf
+          ? `<button class="btn-s danger" onclick="pcoReverseHarvestSettlement(${jsq(s.id)})">Reverse harvest</button>` : '';
+        const deleteAction = !s.method && !s.correctionId && !s.partnerTransfer && !s.harvestTransfer && !s.reversedBy && !s.reversalOf
+          ? `<button class="btn-s danger" onclick="deleteSettlement(${jsq(s.id)})">Delete</button>` : '';
+        return `<div class="sett-pay-card"><div class="sett-pay-content"><div style="font-size:13px;font-weight:600">${fromLabel} · ${fmtRs(s.amount)}${method}${reversed}</div><div style="font-size:12px;color:var(--g4)">${fmtDate(s.date)} · ${detail}${batchLabel}${transfer}${s.note?' · '+esc(s.note):''}</div></div><div class="settlement-actions"><button class="btn-s" onclick="openSettlementDetails(${jsq(s.id)})">Details</button>${editAction}${reverseAction}${deleteAction}</div></div>`;
       }).join('');
     }
   }
@@ -3400,6 +3522,66 @@ function renderSettlementPage() {
 }
 
 let _editSettId = null;
+function openSettlementDetails(id) {
+  const settlement = (S.settlements || []).find(s => String(s.id) === String(id));
+  if(!settlement) { toast('Settlement payment not found'); return; }
+  const partnerName = afmSettlementPartnerLabel(settlement);
+  const batchPayments = settlement.batchId
+    ? (S.settlements || []).filter(payment => String(payment.batchId) === String(settlement.batchId)) : [];
+  const direction = settlement.partnerTransfer
+    ? `${esc(pcoPartyName(settlement.partnerTransfer.fromId))} paid ${esc(pcoPartyName(settlement.partnerTransfer.toId))}`
+    : settlement.from === 'owner' ? `You paid ${esc(partnerName)}` : `${esc(partnerName)} paid you`;
+  const allocations = (settlement.allocations || []).map(allocation => {
+    const activity = (S.activities || []).find(a => String(a.id) === String(allocation.activityId));
+    const distribution = (S.harvestDist || []).find(d => String(d.id) === String(allocation.distributionId));
+    const adjustment = (S.partnerAdjustments || []).find(a => String(a.id) === String(allocation.adjustmentId));
+    const label = activity ? `${activity.type || 'Transaction'} · ${activity.note || activity.crop || activity.fields?.join(', ') || ''}`
+      : distribution ? `${distribution.crop || 'Crop'} yield distribution`
+        : adjustment ? `Balance correction · ${adjustment.note || ''}`
+          : `Unmatched allocation ${allocation.activityId || allocation.distributionId || allocation.adjustmentId || 'unknown'}`;
+    return `<div class="settlement-detail-row"><span>${esc(label)}</span><b>${fmtRs(allocation.amount)}</b></div>`;
+  }).join('') || '<div class="settlement-detail-muted">No transaction-level allocations.</div>';
+  const khataEntries = (S.khataEntries || []).filter(e => String(e.settlementId || '') === String(settlement.id)
+    || (settlement.khataEntryIds || []).some(entryId => String(entryId) === String(e.id)));
+  const harvest = settlement.harvestTransfer
+    ? `<div class="settlement-detail-row"><span>Harvest lot</span><b>${esc((S.harvestLots || []).find(l => String(l.id) === String(settlement.harvestTransfer.lotId))?.name || 'Lot not found')}</b></div><div class="settlement-detail-row"><span>Transferred</span><b>${round1(Math.abs(settlement.harvestTransfer.kg))} kg · ${fmtRs(settlement.amount)}</b></div><div class="settlement-detail-row"><span>Valuation rate</span><b>${fmtRs(settlement.harvestTransfer.rate)} / maund</b></div>`
+    : '';
+  const direct = settlement.partnerTransfer
+    ? `<div class="settlement-detail-row"><span>From</span><b>${esc(pcoPartyName(settlement.partnerTransfer.fromId))}</b></div><div class="settlement-detail-row"><span>To</span><b>${esc(pcoPartyName(settlement.partnerTransfer.toId))}</b></div>`
+    : '';
+  const khata = khataEntries.length
+    ? `<div class="settlement-detail-label">Linked Khata entries</div>${khataEntries.map(e => `<div class="settlement-detail-row"><span>${esc((S.khataParties || []).find(p => String(p.id) === String(e.partyId))?.name || 'Khata account')} · ${e.sign > 0 ? 'You gave' : 'You received'}</span><b>${fmtRs(e.amount)}</b></div>`).join('')}`
+    : '';
+  const batchSummary = batchPayments.length > 1
+    ? `<div class="settlement-detail-label">Split settlement · ${fmtRs(batchPayments.reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0))} total</div>${batchPayments.map(payment => `<div class="settlement-detail-row"><span>${esc(payment.method || 'Settlement')}${payment.harvestTransfer ? ` · ${round1(Math.abs(payment.harvestTransfer.kg))} kg` : ''}</span><b>${fmtRs(payment.amount)}</b></div>`).join('')}`
+    : '';
+  const reversal = settlement.reversedBy
+    ? `<div class="settlement-detail-warning">Reversed by settlement ${esc(settlement.reversedBy)}. Original record is retained.</div>`
+    : settlement.reversalOf
+      ? `<div class="settlement-detail-warning">Reversal of settlement ${esc(settlement.reversalOf)}.</div>` : '';
+  const canEdit = !settlement.harvestTransfer && !settlement.reversedBy && !settlement.reversalOf;
+  const editAction = canEdit
+    ? `<button class="btn-p" onclick="${settlement.method || settlement.correctionId || settlement.partnerTransfer ? `pcoOpenSettlementEdit(${jsq(settlement.id)})` : `openSettlementModal(${jsq(settlement.id)})`}">Edit payment</button>` : '';
+  const reverseAction = settlement.harvestTransfer && !settlement.reversedBy && !settlement.reversalOf
+    ? `<button class="btn-s danger" onclick="pcoReverseHarvestSettlement(${jsq(settlement.id)})">Reverse harvest transfer</button>` : '';
+  document.getElementById('generic-modal-title').textContent = 'Settlement Payment Details';
+  document.getElementById('generic-modal-body').innerHTML = `
+    <div class="settlement-detail-card"><div class="settlement-detail-heading">${direction}</div>
+      <div class="settlement-detail-row"><span>Date</span><b>${esc(fmtDate(settlement.date))}</b></div>
+      <div class="settlement-detail-row"><span>Method</span><b>${esc(settlement.method || 'Manual payment')}</b></div>
+      <div class="settlement-detail-row"><span>Amount</span><b>${fmtRs(settlement.amount)}</b></div>
+      ${Number(settlement.balanceOffsetAmount) ? `<div class="settlement-detail-row"><span>Balance adjustment</span><b>${fmtRs(settlement.balanceOffsetAmount)}</b></div>` : ''}
+      ${Number(settlement.unallocatedAmount) ? `<div class="settlement-detail-row"><span>Unallocated</span><b>${fmtRs(settlement.unallocatedAmount)}</b></div>` : ''}
+      ${direct}${harvest}${batchSummary}
+      <div class="settlement-detail-label">Transaction allocations</div>${allocations}
+      ${khata}
+      ${settlement.correctionId ? `<div class="settlement-detail-row"><span>Linked correction</span><b>${esc(settlement.correctionId)}</b></div>` : ''}
+      ${settlement.note ? `<div class="settlement-detail-label">Note</div><div class="settlement-detail-muted">${esc(settlement.note)}</div>` : ''}
+      ${reversal}
+    </div>${editAction}${reverseAction}<button class="btn-s" onclick="closeGenericModal()">Close</button>`;
+  document.getElementById('generic-modal').classList.remove('hidden');
+}
+
 function openSettlementModal(id) {
   _editSettId = id || null;
   const s = id ? (S.settlements||[]).find(x=>x.id===id) : null;
@@ -3485,35 +3667,45 @@ function deleteSettlement(id) {
 // YIELD DISTRIBUTION
 // ================================================================
 let _hdBpCount = 0;
+let _editHarvestDistId = '';
 
-function openHarvestDistModal() {
+function openHarvestDistModal(id) {
+  const existing = id ? (S.harvestDist || []).find(d => String(d.id) === String(id)) : null;
+  if(id && !existing) { toast('Yield distribution not found'); return; }
+  _editHarvestDistId = existing ? String(existing.id) : '';
   _hdBpCount = 0;
   const partnerName = afmPartnerLabel();
   const today = todayStr();
-  const cropOpts = S.crops.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-  const fieldOpts = S.fields.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
-  document.getElementById('generic-modal-title').textContent = '🌾 Log Yield Distribution';
+  const cropId = existing?.cropId || afmCropIdFor(existing || {});
+  const selectedFieldIds = new Set((existing?.fieldIds || []).map(String));
+  if(existing && !selectedFieldIds.size) (existing.fields || []).forEach(name => {
+    const field = (S.fields || []).find(f => String(f.name) === String(name));
+    if(field) selectedFieldIds.add(String(field.id));
+  });
+  const cropOpts = S.crops.map(c=>`<option value="${esc(c.id)}" ${String(c.id)===String(cropId)?'selected':''}>${esc(c.name)}</option>`).join('');
+  const fieldOpts = S.fields.map(f=>`<option value="${esc(f.id)}" ${selectedFieldIds.has(String(f.id))?'selected':''}>${esc(f.name)}</option>`).join('');
+  document.getElementById('generic-modal-title').textContent = existing ? 'Edit Yield Distribution' : '🌾 Log Yield Distribution';
   document.getElementById('generic-modal-body').innerHTML = `
     <div class="frow">
       <div class="fg"><label class="fl">Crop</label><select class="fsel" id="hd-crop" onchange="hdCalcShares()">${cropOpts}</select></div>
-      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="hd-date" value="${today}"></div>
+      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="hd-date" value="${esc(existing?.date || today)}"></div>
     </div>
     <div class="fg"><label class="fl">Field(s)</label><select class="fsel" id="hd-fields" multiple style="height:72px" onchange="hdCalcShares()">${fieldOpts}</select></div>
     <button class="btn-s" style="width:100%;margin:0 0 6px" onclick="hdPrefillFromRegister()">⬇ Fill from Harvest Register</button>
     <div style="background:var(--gp);border-radius:9px;padding:12px;margin:10px 0 4px">
       <div style="font-weight:700;font-size:13px;color:var(--gm);margin-bottom:8px">📦 Main Yield</div>
       <div class="frow">
-        <div class="fg"><label class="fl">Total Yield</label><input class="fi" type="number" id="hd-total" placeholder="0" oninput="hdCalcShares()"></div>
-        <div class="fg"><label class="fl">Unit</label><select class="fsel" id="hd-unit"><option>Maund</option><option>Kg</option><option>Bag</option></select></div>
+        <div class="fg"><label class="fl">Total Yield</label><input class="fi" type="number" id="hd-total" value="${existing?.mainYield?.total ?? ''}" placeholder="0" oninput="hdCalcShares()"></div>
+        <div class="fg"><label class="fl">Unit</label><select class="fsel" id="hd-unit">${['Maund','Kg','Bag'].map(unit=>`<option ${String(existing?.mainYield?.unit || 'Maund')===unit?'selected':''}>${unit}</option>`).join('')}</select></div>
       </div>
       <div class="frow">
-        <div class="fg"><label class="fl">🧑 You take</label><input class="fi" type="number" id="hd-owner" placeholder="0" oninput="hdCalcShares()"></div>
-        <div class="fg"><label class="fl">🤝 ${esc(partnerName)} takes</label><input class="fi" type="number" id="hd-partner" placeholder="0" oninput="hdCalcShares()"></div>
+        <div class="fg"><label class="fl">🧑 You take</label><input class="fi" type="number" id="hd-owner" value="${existing?.mainYield?.ownerTakes ?? ''}" placeholder="0" oninput="hdCalcShares()"></div>
+        <div class="fg"><label class="fl">🤝 ${esc(partnerName)} takes</label><input class="fi" type="number" id="hd-partner" value="${existing?.mainYield?.partnerTakes ?? ''}" placeholder="0" oninput="hdCalcShares()"></div>
       </div>
       <div id="hd-share-info" style="font-size:12px;color:var(--g4);margin-top:3px"></div>
       <div class="frow" style="margin-top:8px">
-        <div class="fg"><label class="fl">Agreed Rate (Rs/unit)</label><input class="fi" type="number" id="hd-price" placeholder="0" oninput="hdCalcShares()"></div>
-        <div class="fg" style="display:flex;align-items:flex-end;padding-bottom:4px"><label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px"><input type="checkbox" id="hd-disputed" style="width:16px;height:16px" onchange="hdCalcShares()"> Price disputed?</label></div>
+        <div class="fg"><label class="fl">Agreed Rate (Rs/unit)</label><input class="fi" type="number" id="hd-price" value="${existing?.mainYield?.agreedPrice ?? ''}" placeholder="0" oninput="hdCalcShares()"></div>
+        <div class="fg" style="display:flex;align-items:flex-end;padding-bottom:4px"><label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px"><input type="checkbox" id="hd-disputed" ${existing?.mainYield?.priceDisputed?'checked':''} style="width:16px;height:16px" onchange="hdCalcShares()"> Price disputed?</label></div>
       </div>
       <div id="hd-balance-preview" style="font-size:12px;margin-top:6px;padding:7px 10px;border-radius:7px;display:none"></div>
     </div>
@@ -3527,8 +3719,38 @@ function openHarvestDistModal() {
       </label>
     </div>
     <div class="fg"><label class="fl">Notes</label><input class="fi" id="hd-notes" placeholder="Any disagreement, arrangement..."></div>
-    <button class="btn-p mt8" onclick="saveHarvestDist()">💾 Save Distribution</button>
+    <button class="btn-p mt8" onclick="saveHarvestDist()">💾 ${existing?'Update':'Save'} Distribution</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
+  document.getElementById('generic-modal').classList.remove('hidden');
+  document.getElementById('hd-offset').checked = existing ? existing.offsetBalance !== false : true;
+  document.getElementById('hd-notes').value = existing?.notes || '';
+  (existing?.byproducts || []).forEach(bp => hdAddByproduct(bp));
+  hdCalcShares();
+}
+
+function openHarvestDistDetails(id) {
+  const d = (S.harvestDist || []).find(item => String(item.id) === String(id));
+  if(!d) { toast('Yield distribution not found'); return; }
+  const main = d.mainYield || {};
+  const partnerName = afmPartnerLabel();
+  const byproducts = (d.byproducts || []).map(bp => `<div class="settlement-detail-row"><span>${esc(bp.name)} · ${esc(bp.unit || '')}<small>Total ${bp.total || 0} · You ${bp.ownerTakes || 0} · ${esc(partnerName)} ${bp.partnerTakes || 0}${bp.priceDisputed?' · Price disputed':''}</small></span><b>${bp.agreedPrice ? `${fmtRs(bp.agreedPrice)} / unit` : 'No rate'}</b></div>`).join('')
+    || '<div class="settlement-detail-muted">No by-products recorded.</div>';
+  document.getElementById('generic-modal-title').textContent = 'Yield Distribution Details';
+  document.getElementById('generic-modal-body').innerHTML = `
+    <div class="settlement-detail-card">
+      <div class="settlement-detail-heading">${esc(d.crop || 'Harvest')} · ${esc((d.fields || []).join(', ') || 'No fields selected')}</div>
+      <div class="settlement-detail-row"><span>Date</span><b>${esc(fmtDate(d.date))}</b></div>
+      <div class="settlement-detail-row"><span>Cycle</span><b>${esc(d.cycleId ? (S.cycles || []).find(c => String(c.id) === String(d.cycleId))?.name || d.cycleId : 'Not linked')}</b></div>
+      <div class="settlement-detail-row"><span>Main yield total</span><b>${main.total || 0} ${esc(main.unit || 'Maund')}</b></div>
+      <div class="settlement-detail-row"><span>You took</span><b>${main.ownerTakes || 0} ${esc(main.unit || 'Maund')}</b></div>
+      <div class="settlement-detail-row"><span>${esc(partnerName)} took</span><b>${main.partnerTakes || 0} ${esc(main.unit || 'Maund')}</b></div>
+      <div class="settlement-detail-row"><span>Agreed rate</span><b>${main.agreedPrice ? `${fmtRs(main.agreedPrice)} / ${esc(main.unit || 'Maund')}` : 'Not set'}${main.priceDisputed?' · Disputed':''}</b></div>
+      <div class="settlement-detail-label">By-products</div>${byproducts}
+      <div class="settlement-detail-row"><span>Balance calculation</span><b>${d.offsetBalance ? 'Included' : 'Excluded'}</b></div>
+      ${d.notes ? `<div class="settlement-detail-label">Notes</div><div class="settlement-detail-muted">${esc(d.notes)}</div>` : ''}
+    </div>
+    <button class="btn-p" onclick="openHarvestDistModal(${jsq(d.id)})">Edit distribution</button>
+    <button class="btn-s" onclick="closeGenericModal()">Close</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
 }
 
@@ -3572,38 +3794,43 @@ function hdCalcShares() {
   } else if(prevEl) { prevEl.style.display = 'none'; }
 }
 
-function hdAddByproduct() {
+function hdAddByproduct(existing) {
   _hdBpCount++;
   const i = _hdBpCount;
   const partnerName = afmPartnerLabel();
+  const units = ['Trolley','Bundle','Maund','Kg','Bag'];
+  if(existing?.unit && !units.includes(existing.unit)) units.push(existing.unit);
   const div = document.createElement('div');
   div.id = `hd-bp-${i}`;
+  div.dataset.byproductId = existing?.id || '';
   div.style.cssText = 'background:var(--g1);border-radius:9px;padding:10px;margin-bottom:8px;position:relative';
   div.innerHTML = `
     <button onclick="document.getElementById('hd-bp-${i}').remove()" style="position:absolute;top:6px;right:8px;background:none;border:none;color:var(--rd);font-size:16px;cursor:pointer">✕</button>
     <div class="frow">
-      <div class="fg"><label class="fl">By-product</label><input class="fi" id="hd-bp-name-${i}" placeholder="Wheat Straw / Mung Husk..."></div>
-      <div class="fg"><label class="fl">Unit</label><select class="fsel" id="hd-bp-unit-${i}"><option>Trolley</option><option>Bundle</option><option>Maund</option><option>Kg</option><option>Bag</option></select></div>
+      <div class="fg"><label class="fl">By-product</label><input class="fi" id="hd-bp-name-${i}" value="${esc(existing?.name || '')}" placeholder="Wheat Straw / Mung Husk..."></div>
+      <div class="fg"><label class="fl">Unit</label><select class="fsel" id="hd-bp-unit-${i}">${units.map(unit=>`<option ${String(existing?.unit || 'Trolley')===unit?'selected':''}>${esc(unit)}</option>`).join('')}</select></div>
     </div>
     <div class="frow">
-      <div class="fg"><label class="fl">Total</label><input class="fi" type="number" id="hd-bp-total-${i}" placeholder="0"></div>
-      <div class="fg"><label class="fl">🧑 You take</label><input class="fi" type="number" id="hd-bp-owner-${i}" placeholder="0"></div>
+      <div class="fg"><label class="fl">Total</label><input class="fi" type="number" id="hd-bp-total-${i}" value="${existing?.total ?? ''}" placeholder="0"></div>
+      <div class="fg"><label class="fl">🧑 You take</label><input class="fi" type="number" id="hd-bp-owner-${i}" value="${existing?.ownerTakes ?? ''}" placeholder="0"></div>
     </div>
     <div class="frow">
-      <div class="fg"><label class="fl">🤝 ${esc(partnerName)} takes</label><input class="fi" type="number" id="hd-bp-partner-${i}" placeholder="0"></div>
-      <div class="fg"><label class="fl">Rate (Rs/unit)</label><input class="fi" type="number" id="hd-bp-price-${i}" placeholder="0 if given free"></div>
+      <div class="fg"><label class="fl">🤝 ${esc(partnerName)} takes</label><input class="fi" type="number" id="hd-bp-partner-${i}" value="${existing?.partnerTakes ?? ''}" placeholder="0"></div>
+      <div class="fg"><label class="fl">Rate (Rs/unit)</label><input class="fi" type="number" id="hd-bp-price-${i}" value="${existing?.agreedPrice ?? ''}" placeholder="0 if given free"></div>
     </div>
-    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;margin-top:4px"><input type="checkbox" id="hd-bp-disputed-${i}" style="width:15px;height:15px"> Rate disputed?</label>`;
+    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;margin-top:4px"><input type="checkbox" id="hd-bp-disputed-${i}" ${existing?.priceDisputed?'checked':''} style="width:15px;height:15px"> Rate disputed?</label>`;
   document.getElementById('hd-bp-list').appendChild(div);
 }
 
 function saveHarvestDist() {
   const total = parseFloat(document.getElementById('hd-total').value)||0;
   if(!total) { toast('⚠️ Enter total yield'); return; }
+  const previous = _editHarvestDistId ? (S.harvestDist || []).find(d => String(d.id) === String(_editHarvestDistId)) : null;
+  if(_editHarvestDistId && !previous) { toast('Yield distribution no longer exists'); return; }
   const fieldIds = Array.from(document.getElementById('hd-fields').selectedOptions).map(o=>o.value);
   const fields = fieldIds.map(id => S.fields.find(f => String(f.id) === String(id))?.name).filter(Boolean);
-  const cropId = document.getElementById('hd-crop').value || '';
-  const crop = S.crops.find(c => String(c.id) === String(cropId))?.name || '';
+  const cropId = document.getElementById('hd-crop').value || previous?.cropId || '';
+  const crop = S.crops.find(c => String(c.id) === String(cropId))?.name || previous?.crop || '';
   const date = document.getElementById('hd-date').value||todayStr();
   const cycle = findCycleForActivity({fieldIds, fields, cropId, crop, date});
   // Collect byproducts
@@ -3612,7 +3839,7 @@ function saveHarvestDist() {
     const nameEl = document.getElementById(`hd-bp-name-${i}`);
     if(!nameEl) continue;
     byproducts.push({
-      id: uid(),
+      id: document.getElementById(`hd-bp-${i}`)?.dataset.byproductId || uid(),
       name: nameEl.value.trim()||'By-product',
       unit: document.getElementById(`hd-bp-unit-${i}`)?.value||'Bundle',
       total: parseFloat(document.getElementById(`hd-bp-total-${i}`)?.value)||0,
@@ -3622,15 +3849,17 @@ function saveHarvestDist() {
       priceDisputed: document.getElementById(`hd-bp-disputed-${i}`)?.checked||false,
     });
   }
-  const rec = {
-    id: uid(),
+  const rec = Object.assign({}, previous || {}, {
+    id: previous?.id || uid(),
+    createdAt: previous?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
     date,
     cropId,
     crop,
     fieldIds,
     fields,
-    cycleId:cycle?.id || '',
-    ownerPct: arrangementOwnerPct(cycle?.id, fields, crop, date),
+    cycleId:cycle?.id || previous?.cycleId || '',
+    ownerPct: arrangementOwnerPct(cycle?.id || previous?.cycleId, fields, crop, date),
     mainYield: {
       total,
       unit: document.getElementById('hd-unit').value,
@@ -3642,11 +3871,19 @@ function saveHarvestDist() {
     byproducts,
     offsetBalance: document.getElementById('hd-offset').checked,
     notes: document.getElementById('hd-notes').value.trim(),
-  };
+  });
   if(!S.harvestDist) S.harvestDist=[];
-  S.harvestDist.push(rec);
+  if(previous) {
+    const before = JSON.parse(JSON.stringify(previous));
+    S.harvestDist = S.harvestDist.map(d => String(d.id) === String(previous.id) ? rec : d);
+    if(typeof recordAuditTrail === 'function') recordAuditTrail('harvestDist', rec.id, 'edit', before, rec);
+  } else {
+    S.harvestDist.push(rec);
+    if(typeof recordAuditTrail === 'function') recordAuditTrail('harvestDist', rec.id, 'create', null, rec);
+  }
+  _editHarvestDistId = '';
   save(); closeGenericModal(); renderSettlementPage(); renderDash();
-  toast('✅ Yield distribution saved');
+  toast(previous ? '✅ Yield distribution updated' : '✅ Yield distribution saved');
 }
 
 function deleteHarvestDist(id) {
@@ -4938,6 +5175,14 @@ function renderLedger(filter) {
   const feed = document.getElementById('timeline-feed');
   if(!filtered.length) { feed.innerHTML = '<div style="text-align:center;padding:40px 20px;color:var(--g4)"><div style="font-size:40px">📋</div><div style="font-size:14px;margin-top:8px">No activities. Tap + to add.</div></div>'; return; }
   const groups = {};
+  const settlementRowsByActivity = new Map();
+  (S.partners || []).forEach(partner => {
+    afmSettlementItemsForPartner(partner.id).forEach(item => {
+      if(!item.activityId) return;
+      if(!settlementRowsByActivity.has(String(item.activityId))) settlementRowsByActivity.set(String(item.activityId), []);
+      settlementRowsByActivity.get(String(item.activityId)).push(item);
+    });
+  });
   filtered.forEach(a => { if(!groups[a.date]) groups[a.date]=[]; groups[a.date].push(a); });
   let html = '';
   Object.keys(groups).sort((a,b) => b.localeCompare(a)).forEach(date => {
@@ -4958,6 +5203,12 @@ function renderLedger(filter) {
       const paidBadge = (!isYield && a.amount > 0 && a.paidBy && a.type !== 'Irrigation')
         ? (a.paidBy==='owner' ? `<span class="paid-badge paid-you">💳 You paid</span>` : a.paidBy==='partner' ? `<span class="paid-badge paid-partner">💳 Partner paid</span>` : `<span class="paid-badge paid-split">⚖️ Split</span>`)
         : '';
+      const settlementRows = settlementRowsByActivity.get(String(a.id)) || [];
+      const settledAmount = settlementRows.reduce((sum,item)=>sum+item.settledAmount,0);
+      const outstandingAmount = settlementRows.reduce((sum,item)=>sum+item.remainingAmount,0);
+      const settlementBadge = settlementRows.length && outstandingAmount < 0.005
+        ? '<span class="paid-badge paid-you">✅ Settled</span>'
+        : settledAmount > 0 ? `<span class="paid-badge paid-partner">◐ Settled ${fmtRs(settledAmount)}</span>` : '';
       const linkedCycle = findCycleForActivity(a);
       const cycleBadge = linkedCycle ? `<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--gp);color:var(--gm)">${esc(linkedCycle.crop)} cycle</span>` : '';
       const wxBadge = (a.weatherTrigger || a.weatherActionType || a.type === 'Weather Action')
@@ -4978,7 +5229,7 @@ function renderLedger(filter) {
       const itemLine = itemInfo ? `<div class="act-item-line" style="font-size:12px;color:var(--g7);margin-top:4px;font-weight:600">${itemInfo.fromStock?'📦 From stock: ':'📦 '}${esc(afmActivityItemText(itemInfo))}</div>` : '';
       const autoNote = itemInfo&&itemInfo.qty!==null ? `${itemInfo.name} · ${itemInfo.qty} ${itemInfo.unit}`.trim() : '';
       const noteLine = a.note && a.note.trim()!==autoNote ? `<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(a.note)}</div>` : '';
-      html += `<div class="card-sm" data-id="${a.id}"><div class="act-header"><span class="act-badge ${badge}">${esc(a.type)}</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop?`<span style="font-size:12px;color:var(--g4)">${esc(a.crop)}</span>`:''}${cycleBadge}${wxBadge}${inputDetailsBadge}${lineDetailsBtn}</div><div class="act-amounts"><span class="act-total${isYield?' yield':''}">${amt}</span>${paidBadge}<div class="act-shares">${shares}</div></div>${itemLine}${noteLine}${attStrip}${distBtn}</div>`;
+      html += `<div class="card-sm" data-id="${a.id}"><div class="act-header"><span class="act-badge ${badge}">${esc(a.type)}</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop?`<span style="font-size:12px;color:var(--g4)">${esc(a.crop)}</span>`:''}${cycleBadge}${wxBadge}${inputDetailsBadge}${lineDetailsBtn}</div><div class="act-amounts"><span class="act-total${isYield?' yield':''}">${amt}</span>${paidBadge}${settlementBadge}<div class="act-shares">${shares}</div></div>${itemLine}${noteLine}${attStrip}${distBtn}</div>`;
     });
   });
   feed.innerHTML = html;
@@ -6767,6 +7018,10 @@ function deletePartner(id) {
   });
   (S.harvestDist||[]).forEach(d => { if(afmYieldPartnerRatio(d,target,S) > 0) linkedRows.add(`harvestDist:${d.id||''}`); });
   (S.settlements||[]).forEach(s => { if(!afmSettlementPartnerId(s,S) && (S.partners||[]).length>1) linkedRows.add(`settlements:${s.id||''}`); });
+  (S.settlements||[]).forEach(s => {
+    const parties = [s.partnerTransfer?.fromId, s.partnerTransfer?.toId, s.harvestTransfer?.fromId, s.harvestTransfer?.toId];
+    if(parties.some(pid => String(pid || '') === target)) linkedRows.add(`settlements:${s.id||''}`);
+  });
   (S.livestock?.groups||[]).forEach(group => { if(containsPartnerRef(group)) linkedRows.add(`livestock-groups:${group.id||''}`); });
   (S.livestock?.events||[]).forEach(event => { if(containsPartnerRef(event)) linkedRows.add(`livestock-events:${event.id||''}`); });
   const refs = linkedRows.size;

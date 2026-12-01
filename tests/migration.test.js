@@ -99,6 +99,20 @@ test('single-partner legacy payments migrate into item allocations', () => {
   assert.equal(ctx.afmSettlementAllocatedAmount(state.settlements[0],'p1',state),75);
 });
 
+test('harvest and reversal settlements migrate without being flagged as unallocated cash', () => {
+  const state = {
+    partners:[{id:'p1',name:'Amina',share:100}],
+    settlements:[
+      {id:'harvest',partnerId:'p1',from:'partner',amount:100,harvestTransfer:{lotId:'lot1',kg:1}},
+      {id:'reversal',partnerId:'p1',from:'partner',amount:100,reversalOf:'harvest',harvestTransfer:{lotId:'lot1',kg:-1}},
+    ],
+    dataMeta:{migrations:{}}
+  };
+  assert.equal(ctx.afmMigrateSettlementAllocations(state),true);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.settlements.map(payment => payment.allocations))),[[],[]]);
+  assert.deepEqual(state.settlements.map(payment => payment.unallocatedAmount),[0,0]);
+});
+
 test('partner balances split across all partners and partial settlements close only allocated amounts', () => {
   const state = {
     fields:[{id:'f1',name:'North'}],
