@@ -478,6 +478,35 @@ function afmMigrateInventedFieldDefaults(state) {
 }
 
 // Imported backups and all local commits pass through this normalizer, so linked entities stay addressable by ID.
+// A ledger entry and its purchase record point at each other. Older versions could leave a link broken (entry deleted but purchase kept,
+// a purchase deleted from one side, or an entry repeated so two entries shared one purchase), which later showed the same buy twice.
+// This only removes the broken or surplus link; no entry, purchase or stock quantity is deleted or changed.
+function afmRepairPurchaseLinks(state) {
+  if(!state || !Array.isArray(state.activities)) return;
+  const purchases = Array.isArray(state.inputPurchases) ? state.inputPurchases : [];
+  const byId = new Map(purchases.map(p => [p.id, p]));
+  const repaired = [];
+  const unlink = (a, why) => { delete a.inputPurchaseId; delete a.inputPurchaseDetails; repaired.push({recordId:a.id||'', collection:'activities', entity:'inputPurchaseId', reason:why}); };
+  const claimed = new Map();
+  state.activities.forEach(a => {
+    if(!a || !a.inputPurchaseId) return;
+    const purchase = byId.get(a.inputPurchaseId);
+    if(!purchase) { unlink(a, 'Linked purchase record no longer exists; the entry was kept as a plain cost.'); return; }
+    if(!claimed.has(purchase.id)) claimed.set(purchase.id, []);
+    claimed.get(purchase.id).push(a);
+  });
+  claimed.forEach((entries, purchaseId) => {
+    if(entries.length < 2) return;
+    const purchase = byId.get(purchaseId);
+    const keep = entries.find(a => a.id === purchase.activityId) || entries[entries.length - 1];   // newest entries come first, so the last one is the original
+    entries.forEach(a => { if(a !== keep) unlink(a, 'Shared a purchase record with another entry; the extra entry was kept as a plain cost so the buy is counted once.'); });
+  });
+  if(repaired.length) {
+    state.dataMeta = state.dataMeta && typeof state.dataMeta === 'object' ? state.dataMeta : {};
+    state.dataMeta.repairLog = (state.dataMeta.repairLog || []).concat(repaired.map(r => ({...r, at:new Date().toISOString()}))).slice(-500);
+  }
+}
+
 function afmPrepareFarmState(state) {
   state = normalizeStateShape(state);
   afmMigrateFieldSoilProfiles(state);
@@ -489,6 +518,7 @@ function afmPrepareFarmState(state) {
   afmNormalizeReferences(state);
   afmNormalizePartnerFieldAssignments(state);
   afmRepairLinkedCycleIds(state, idRepairs);
+  afmRepairPurchaseLinks(state);
   afmNormalizePartnerShares(state);
   afmMigrateSettlementAllocations(state);
   return state;
@@ -4831,7 +4861,7 @@ function renderLedger(filter) {
       const wxBadge = (a.weatherTrigger || a.weatherActionType || a.type === 'Weather Action')
         ? `<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--bll);color:var(--bl)">weather log</span>`
         : '';
-      const inputDetailsBadge = typeof INPUT_PURCHASES!=='undefined' && ['Seed','Fertilizer','Spray'].includes(a.type)
+      const inputDetailsBadge = typeof INPUT_PURCHASES!=='undefined' && ['Seed','Fertilizer','Spray'].includes(a.type) && !a.inventoryUse   // stock-use entries already have their item
         ? `<button onclick="event.stopPropagation();INPUT_PURCHASES.openActivityDetails(${jsq(a.id)})" style="font-size:12px;padding:3px 7px;border-radius:10px;border:0;background:${a.inputPurchaseDetails?.status==='incomplete'?'var(--al)':'var(--bll)'};color:${a.inputPurchaseDetails?.status==='incomplete'?'#856404':'var(--bl)'};cursor:pointer">${a.inputPurchaseDetails?.status==='complete'?'purchase details':a.inputPurchaseDetails?'complete details':'＋ Add details'}</button>`
         : '';
       const needsLineDetails = !isYield && a.amount>0 && !(a.itemName||a.item||a.qty) && !REGISTER_MANAGED_SOURCES.includes(a.source) && !a.finance && afmActivityTakesLineItem(a.type,a);
@@ -4842,7 +4872,11 @@ function renderLedger(filter) {
         ? `<div style="margin-top:6px"><button onclick="event.stopPropagation();openHarvestDistModal()" style="background:var(--gp);color:var(--gm);border:none;border-radius:7px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer">⚖️ Log Distribution</button></div>`
         : '';
       const attStrip = activityAttachmentStrip(a);
-      html += `<div class="card-sm" data-id="${a.id}"><div class="act-header"><span class="act-badge ${badge}">${esc(a.type)}</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop?`<span style="font-size:12px;color:var(--g4)">${esc(a.crop)}</span>`:''}${cycleBadge}${wxBadge}${inputDetailsBadge}${lineDetailsBtn}</div><div class="act-amounts"><span class="act-total${isYield?' yield':''}">${amt}</span>${paidBadge}<div class="act-shares">${shares}</div></div>${a.note?`<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(a.note)}</div>`:''}${attStrip}${distBtn}</div>`;
+      const itemInfo = afmActivityItemInfo(a);
+      const itemLine = itemInfo ? `<div class="act-item-line" style="font-size:12px;color:var(--g7);margin-top:4px;font-weight:600">${itemInfo.fromStock?'📦 From stock: ':'📦 '}${esc(afmActivityItemText(itemInfo))}</div>` : '';
+      const autoNote = itemInfo&&itemInfo.qty!==null ? `${itemInfo.name} · ${itemInfo.qty} ${itemInfo.unit}`.trim() : '';
+      const noteLine = a.note && a.note.trim()!==autoNote ? `<div style="font-size:12px;color:var(--g4);margin-top:3px">${esc(a.note)}</div>` : '';
+      html += `<div class="card-sm" data-id="${a.id}"><div class="act-header"><span class="act-badge ${badge}">${esc(a.type)}</span><span class="act-fields">${esc((a.fields||[]).join(', '))}</span>${a.crop?`<span style="font-size:12px;color:var(--g4)">${esc(a.crop)}</span>`:''}${cycleBadge}${wxBadge}${inputDetailsBadge}${lineDetailsBtn}</div><div class="act-amounts"><span class="act-total${isYield?' yield':''}">${amt}</span>${paidBadge}<div class="act-shares">${shares}</div></div>${itemLine}${noteLine}${attStrip}${distBtn}</div>`;
     });
   });
   feed.innerHTML = html;
@@ -4865,6 +4899,39 @@ function filterLedger(el, type) {
     el.classList.add('active');
   }
   renderLedger(type);
+}
+
+// Entries whose money comes from somewhere else. A purchase-linked cost mirrors its purchase record, and stock used from a costed
+// store takes its cost and payers from that stock. Their amount, date and payers are changed at the source; editing them here
+// would be silently overwritten the next time the source is saved (or would leave the two disagreeing).
+function afmEditManagedBy(a) {
+  const purchase = a && a.inputPurchaseId ? (S.inputPurchases||[]).find(p => p.id === a.inputPurchaseId) : null;
+  if(purchase && !purchase.legacyBackfill && purchase.destination === 'field_now') return 'purchase';
+  if(a && a.inventoryUse && (a.inventoryUse.fundingMixConsumed||[]).length) return 'stock';
+  return '';
+}
+function afmEditManagedNote(a) {
+  const by = afmEditManagedBy(a);
+  if(by === 'purchase') return 'The amount, date and who paid come from the purchase record. Open the purchase below to change them.';
+  if(by === 'stock') return 'The cost and who paid come from the stock this entry used, so they stay fixed here.';
+  return '';
+}
+
+// Read-only item details for entries whose item, quantity and rate live in a purchase record or in stock (the editable item fields
+// are hidden for those so the Purchases report never counts the same buy twice).
+function afmEditItemDetailsBox(a) {
+  if(afmActivityTakesLineItem(a.type,a)) return '';
+  const info=afmActivityItemInfo(a); if(!info) return '';
+  const row=(label,value)=>value?`<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0"><span style="color:var(--g4)">${label}</span><b style="text-align:right">${esc(String(value))}</b></div>`:'';
+  const pr=info.purchase, cur=afmCurrencyLabel();
+  const money=n=>`${cur} ${afmRoundMoney(n).toLocaleString()}`;
+  const title=info.fromStock?'Stock used for this entry':'Purchase details';
+  const paid=pr?(pr.ownerPaidAmount!=null||pr.ownerCreditAmount!=null)?[pr.ownerPaidAmount>0?`You paid ${money(pr.ownerPaidAmount)}`:'',pr.ownerCreditAmount>0?`Your supplier credit ${money(pr.ownerCreditAmount)}`:'',...(pr.partnerContributions||[]).filter(x=>x.amount>0).map(x=>`${x.partnerName||'Partner'} paid ${money(x.amount)}`)].filter(Boolean).join(' · '):'':'';
+  const button=pr?`<button type="button" class="btn-s" style="margin-top:8px" onclick="closeGenericModal();INPUT_PURCHASES.editPurchase(${jsq(pr.id)})">✏️ Open purchase to change item, quantity or rate</button>`:'';
+  const hint=pr?(afmEditManagedBy(a)?'Item, quantity, rate, amount, date and who paid are edited in the purchase.':'Item, quantity and rate are edited in the purchase.'):'';
+  return `<div style="background:var(--g1);border-radius:9px;padding:10px;margin:4px 0 10px;font-size:13px"><div class="fl" style="margin-bottom:4px">📦 ${title}</div>
+    ${row('Item',info.name)}${row('Quantity',info.qty!==null?`${Number(info.qty.toFixed(3)).toLocaleString()} ${info.unit}`.trim():'')}${row(info.fromStock?'Cost per unit':'Rate',info.rate!==null?`${money(info.rate)}${info.unit?' per '+info.unit:''}`:'')}${row('Supplier',info.supplier)}${row('Bill total',pr?.total>0?money(pr.total):'')}${row('Who paid',paid)}${row('Date bought',pr?.date||'')}${row('Status',pr?.status==='incomplete'?'Incomplete — details missing':'')}
+    ${hint?`<div class="sub" style="margin-top:6px">${hint}</div>`:''}${button}</div>`;
 }
 
 function editAct(id, focusItem) {
@@ -4905,9 +4972,10 @@ function editAct(id, focusItem) {
       <div class="frow"><div class="fg"><label class="fl" for="ea-expense-rate">Rate per unit</label><input class="fi" type="number" min="0" step="any" id="ea-expense-rate" value="${esc(a.enteredUnitRate??a.baseUnitRate??'')}" oninput="syncEditExpenseLineTotal()"></div><div class="fg"><label class="fl" for="ea-expense-supplier">Supplier / payee</label><input class="fi" id="ea-expense-supplier" value="${esc(a.supplier||a.supplierName||'')}"></div></div>
       <div class="sub">Change the bill total directly, or enter quantity and rate to calculate it.</div>
     </div>
-    <div class="fg"><label class="fl">${isH?'Amount (Maund)':`Amount (${esc(afmCurrencyLabel())})`}</label><input class="fi" type="number" id="ea-amount" value="${a.amount}" placeholder="0" oninput="markEditExpenseTotalManual()"></div>
+    <div class="fg"><label class="fl">${isH?'Amount (Maund)':`Amount (${esc(afmCurrencyLabel())})`}</label><input class="fi" type="number" id="ea-amount" value="${a.amount}" placeholder="0" ${afmEditManagedBy(a)?'readonly':''} oninput="markEditExpenseTotalManual();eaPayerSync()">${afmEditManagedBy(a)?`<div class="sub" style="margin-top:3px">${esc(afmEditManagedNote(a))}</div>`:''}</div>
     <div class="fg"><label class="fl">Unit</label><select class="fsel" id="ea-unit"><option value="money" ${afmIsMoneyActivity(a)?'selected':''}>${esc(afmCurrencyLabel())}</option><option value="Maund" ${a.unit==='Maund'?'selected':''}>Maund</option></select></div>
-    <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="ea-date" value="${a.date}"></div>
+    <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="ea-date" value="${a.date}" ${afmEditManagedBy(a)?'readonly':''}></div>
+    ${afmEditItemDetailsBox(a)}
     <div class="fg"><label class="fl">Note</label><input class="fi" id="ea-note" value="${esc(a.note||'')}" placeholder="optional"></div>
     <div class="attachment-box">
       <div class="attachment-head"><span>Reference Photos</span><small>Receipts, purchase slips, dispute proof</small></div>
@@ -4924,7 +4992,7 @@ function editAct(id, focusItem) {
     </div>
     <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:pointer"><input type="checkbox" id="ea-lp" ${a.laborPartnerOnly?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:13px;color:#880e4f">Partner Labor (deduct from partner share only)</span></label>
     <label style="display:flex;align-items:center;gap:8px;margin-bottom:12px;cursor:pointer"><input type="checkbox" id="ea-lo" ${a.laborOwnerOnly?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:13px;color:var(--gm)">Owner Labor (deduct from owner share only)</span></label>
-    ${!isH ? `<div class="fg"><label class="fl">${a.type==='Sale'?'Who received it?':'Who actually paid?'}</label><div class="pb-row"><button class="pb-btn ${(a.paidBy||'owner')==='owner'?'selected':''}" data-val="owner" onclick="eaPaidBy(this,'owner')">🧑 You</button><button class="pb-btn ${a.paidBy==='partner'?'selected':''}" data-val="partner" onclick="eaPaidBy(this,'partner')">🤝 Partner</button><button class="pb-btn ${a.paidBy==='split'?'selected':''}" data-val="split" onclick="eaPaidBy(this,'split')">⚖️ Split amounts</button></div>${(S.partners||[]).length?`<select class="fsel ${a.paidBy==='partner'?'':'hidden'}" style="margin-top:8px" id="ea-paid-partner"><option value="">Select partner</option>${S.partners.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(a.paidByPartnerId||a.partnerId||afmPrimaryPartnerId())?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`:''}<div id="ea-payer-amounts" class="${a.paidBy==='split'?'':'hidden'}" style="margin-top:8px;background:var(--g1);padding:8px;border-radius:8px"><div class="sub">Actual payer amounts are separate from the cost share percentages.</div><div class="frow"><div class="fg"><label class="fl">You ${a.type==='Sale'?'received':'paid'} (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="any" id="ea-payer-owner" value="${esc((a.payerContributions||[]).find(row=>row.type==='owner')?.amount??'')}"></div><div class="fg"><label class="fl">Bill amount</label><div class="fi">${esc(afmCurrencyLabel())} ${Number(a.amount||0).toLocaleString()}</div></div></div>${(S.partners||[]).map((p,i)=>`<div class="fg"><label class="fl">${esc(p.name)} ${a.type==='Sale'?'received':'paid'} (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="any" id="ea-payer-partner-${i}" data-partner-id="${esc(p.id)}" value="${esc((a.payerContributions||[]).find(row=>row.type==='partner'&&String(row.partnerId)===String(p.id))?.amount??'')}"></div>`).join('')}</div></div>` : ''}
+    ${!isH && !afmEditManagedBy(a) ? `<div class="fg"><label class="fl">${a.type==='Sale'?'Who received the money?':'Who paid?'}</label><div class="pb-row"><button class="pb-btn ${(a.paidBy||'owner')==='owner'?'selected':''}" data-val="owner" onclick="eaPaidBy(this,'owner')">${afmPayerLabels(a.type==='Sale').owner}</button><button class="pb-btn ${a.paidBy==='partner'?'selected':''}" data-val="partner" onclick="eaPaidBy(this,'partner')">${afmPayerLabels(a.type==='Sale').partner}</button><button class="pb-btn ${a.paidBy==='split'?'selected':''}" data-val="split" onclick="eaPaidBy(this,'split')">${afmPayerLabels(a.type==='Sale').split}</button></div>${(S.partners||[]).length?`<select class="fsel ${a.paidBy==='partner'?'':'hidden'}" style="margin-top:8px" id="ea-paid-partner"><option value="">Select partner</option>${S.partners.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(a.paidByPartnerId||a.partnerId||afmPrimaryPartnerId())?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`:''}<div id="ea-payer-amounts" class="${a.paidBy==='split'?'':'hidden'}" style="margin-top:8px;background:var(--g1);padding:8px;border-radius:8px"><div class="sub">Actual payer amounts are separate from the cost share percentages.</div><div class="frow"><div class="fg"><label class="fl">You ${a.type==='Sale'?'received':'paid'} (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="any" id="ea-payer-owner" value="${esc((a.payerContributions||[]).find(row=>row.type==='owner')?.amount??'')}" oninput="eaPayerSync('owner')"></div><div class="fg"><label class="fl">Bill amount</label><div class="fi">${esc(afmCurrencyLabel())} ${Number(a.amount||0).toLocaleString()}</div></div></div>${(S.partners||[]).map((p,i)=>`<div class="fg"><label class="fl">${esc(p.name)} ${a.type==='Sale'?'received':'paid'} (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="any" id="ea-payer-partner-${i}" data-partner-id="${esc(p.id)}" value="${esc((a.payerContributions||[]).find(row=>row.type==='partner'&&String(row.partnerId)===String(p.id))?.amount??'')}" oninput="eaPayerSync('partner')"></div>`).join('')}</div></div>` : ''}
     <div style="background:var(--bll);border-radius:9px;padding:10px 12px;margin:8px 0 12px">
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--bl);font-weight:700">
         <input type="checkbox" id="ea-wx-enabled" ${wxOn?'checked':''} onchange="toggleEditWeatherFields()" style="width:18px;height:18px;accent-color:var(--bl)"> Track in weather action log
@@ -4957,6 +5025,28 @@ function toggleEditExpenseScope(value) {
 // Only real cost entries qualify: sales have their own sold-quantity fields, harvest is a yield, owner/partner labor is a share
 // deduction, and an entry paid from stock or already tied to a purchase record takes its details from that record (otherwise the
 // Purchases report would count the same buy twice).
+// What a ledger entry bought or used: item, quantity, rate and supplier, read from the entry itself, its linked purchase record,
+// or the stock it was taken from. Returns null when the entry has no item details at all.
+function afmActivityItemInfo(a) {
+  const purchase=a.inputPurchaseId?(S.inputPurchases||[]).find(x=>x.id===a.inputPurchaseId):null;
+  const use=a.inventoryUse||null;
+  const catalogItem=typeof INPUT_PURCHASES!=='undefined'?INPUT_PURCHASES.item(a.itemId||purchase?.itemId||''):null;
+  const name=String(a.itemName||a.item||purchase?.itemName||catalogItem?.name||use?.name||'').trim();
+  const qtyRaw=a.qty ?? purchase?.quantity ?? use?.qty ?? null;
+  const qty=qtyRaw!==null&&qtyRaw!==''&&Number(qtyRaw)>0?Number(qtyRaw):null;
+  if(!name&&qty===null) return null;
+  const unit=qty!==null?String(a.itemUnit||purchase?.unitLabel||use?.unit||''):'';
+  const rateRaw=a.enteredUnitRate ?? (purchase?purchase.rate:null) ?? (use?use.unitCost:null) ?? null;
+  const rate=rateRaw!==null&&rateRaw!==''&&Number(rateRaw)>0?Number(rateRaw):null;
+  return {name,qty,unit,rate,supplier:String(a.supplier||purchase?.supplierName||''),purchase,use,fromStock:!!use&&!purchase};
+}
+function afmActivityItemText(info) {
+  if(!info) return '';
+  const qty=info.qty!==null?`${Number(info.qty.toFixed(3)).toLocaleString()}${info.unit?' '+info.unit:''}`:'';
+  const rate=info.rate!==null?`${afmCurrencyLabel()} ${afmRoundMoney(info.rate).toLocaleString()}${info.unit?' per '+info.unit:''}`:'';
+  return [info.name||'Item',qty,rate,info.supplier].filter(Boolean).join(' · ');
+}
+
 const LINE_ITEM_TYPES = ['Seed','Fertilizer','Spray','Irrigation','Labor (Shared)','Expense'];
 function afmActivityTakesLineItem(type, activity) {
   if(!LINE_ITEM_TYPES.includes(type)) return false;
@@ -4993,10 +5083,24 @@ function syncEditExpenseLineTotal() {
   else total.readOnly=false;
 }
 
+// Jointly paid in the edit form: type one amount, the other fills from the bill total (owner is the remainder with several partners).
+let eaPayerAnchor='partner';
+function eaPayerSync(anchor) {
+  if(anchor) eaPayerAnchor=anchor;
+  const total=Math.max(0,Number(document.getElementById('ea-amount')?.value)||0);
+  const ownerEl=document.getElementById('ea-payer-owner'); if(!ownerEl) return;
+  const partnerEls=[...document.querySelectorAll('#ea-payer-amounts [id^="ea-payer-partner-"]')];
+  const fmt=n=>String(afmRoundMoney(Math.max(0,n)));
+  const ownerVal=Number(ownerEl.value)||0, partnerSum=partnerEls.reduce((n,el)=>n+(Number(el.value)||0),0);
+  if(partnerEls.length===1) { if(eaPayerAnchor==='owner') partnerEls[0].value=fmt(total-ownerVal); else ownerEl.value=fmt(total-partnerSum); }
+  else if(eaPayerAnchor!=='owner') ownerEl.value=fmt(total-partnerSum);
+}
+
 function eaPaidBy(el, val) {
   document.querySelectorAll('#generic-modal-body .pb-btn').forEach(b => b.classList.remove('selected'));
   el.classList.add('selected');
   document.getElementById('ea-payer-amounts')?.classList.toggle('hidden',val!=='split');
+  if(val==='split') { const ownerEl=document.getElementById('ea-payer-owner'); if(ownerEl&&!ownerEl.value&&![...document.querySelectorAll('#ea-payer-amounts [id^="ea-payer-partner-"]')].some(x=>x.value)) eaPayerAnchor='partner'; eaPayerSync(); }
   const partner=document.getElementById('ea-paid-partner');
   if(partner) partner.classList.toggle('hidden',val!=='partner');
 }
@@ -5021,8 +5125,9 @@ function saveEditAct(id) {
   const isLO = document.getElementById('ea-lo')?.checked || false;
   const op = afmClampPct(document.getElementById('ea-owner').value, 50);
   const pp = 100-op;
-  const _eaUnit = document.getElementById('ea-unit').value;
-  let _eaAmt = parseFloat(document.getElementById('ea-amount').value);
+  const managedBy = afmEditManagedBy(prev);
+  const _eaUnit = managedBy ? (prev.unit || 'money') : document.getElementById('ea-unit').value;
+  let _eaAmt = managedBy ? Number(prev.amount) : parseFloat(document.getElementById('ea-amount').value);
   const expenseQtyRaw=document.getElementById('ea-expense-qty')?.value||'';
   const expenseQty=expenseQtyRaw===''?0:Number(expenseQtyRaw);
   const expenseRateRaw=document.getElementById('ea-expense-rate')?.value||'';
@@ -5049,9 +5154,9 @@ function saveEditAct(id) {
   if(!Number.isFinite(_eaAmt) || _eaAmt < 0) { toast('⚠️ Enter a valid amount (not negative)'); return; }
   if(_eaAmt === 0 && !['Irrigation','Weather Action'].includes(type)) { toast('⚠️ Enter amount'); return; }
   const wxEnabled = document.getElementById('ea-wx-enabled')?.checked || type === 'Weather Action';
-  const paidBy=document.querySelector('#generic-modal-body .pb-btn.selected')?.dataset.val||'owner';
+  const paidBy=managedBy?prev.paidBy:(document.querySelector('#generic-modal-body .pb-btn.selected')?.dataset.val||'owner');
   let payerContributions=null;
-  if(_eaUnit==='money'&&_eaAmt>0&&afmIsMoneyActivity({type:document.getElementById('ea-type').value,amount:_eaAmt,unit:_eaUnit})) {
+  if(!managedBy&&_eaUnit==='money'&&_eaAmt>0&&afmIsMoneyActivity({type:document.getElementById('ea-type').value,amount:_eaAmt,unit:_eaUnit})) {
     if(paidBy==='split') {
       const ownerPaid=Math.max(0,Number(document.getElementById('ea-payer-owner')?.value)||0), rows=ownerPaid?[{type:'owner',amount:ownerPaid}]:[];
       (S.partners||[]).forEach((partner,index)=>{ const value=Math.max(0,Number(document.getElementById(`ea-payer-partner-${index}`)?.value)||0); if(value>0) rows.push({type:'partner',partnerId:String(partner.id),amount:value}); });
@@ -5077,15 +5182,16 @@ function saveEditAct(id) {
     farmWide:isFarmWide,
     amount: _eaAmt,
     unit: _eaUnit,
-    date: document.getElementById('ea-date').value||todayStr(),
+    date: managedBy ? prev.date : (document.getElementById('ea-date').value||todayStr()),
     note: document.getElementById('ea-note').value.trim(),
+    noteAuto: document.getElementById('ea-note').value.trim()===String(prev.note||'').trim() ? prev.noteAuto : false,
     ownerPct: isLO?100:(isLP?0:op),
     partnerPct: isLO?0:(isLP?100:pp),
     partnerShares: [],
     laborPartnerOnly: isLP,
     laborOwnerOnly: isLO,
     paidBy,
-    paidByPartnerId: document.getElementById('ea-paid-partner')?.value || prev.paidByPartnerId || afmPrimaryPartnerId(),
+    paidByPartnerId: managedBy ? (prev.paidByPartnerId||'') : (document.getElementById('ea-paid-partner')?.value || prev.paidByPartnerId || afmPrimaryPartnerId()),
     weatherTrigger: wxEnabled ? (document.getElementById('ea-wx-trigger')?.value || '') : '',
     weatherActionType: wxEnabled ? (document.getElementById('ea-wx-action-type')?.value || '') : '',
     weatherConditions: wxEnabled ? (document.getElementById('ea-wx-conditions')?.value.trim() || '') : '',
@@ -5152,7 +5258,14 @@ function deleteAct(id) {
   const target = S.activities.find(a => a.id === id);
   if(target && REGISTER_MANAGED_SOURCES.includes(target.source)) { toast(`This entry is managed by ${managedWhere(target.source)}. Delete it there so both stay in sync.`); return; }
   const stockNote = target && target.inventoryUse ? `\n\n${afmStockUseLabel(target.inventoryUse)} of ${target.inventoryUse.name} will go back into stock.` : '';
-  if(!confirm('Delete this activity? This cannot be undone.' + stockNote)) return;
+  // An entry that came from a purchase record takes that record with it (its supplier credit, price quote and details), otherwise they are left behind.
+  const linkedPurchase = target && target.inputPurchaseId ? (S.inputPurchases||[]).find(p => p.id === target.inputPurchaseId) : null;
+  const purchaseNote = linkedPurchase ? `\n\nIts purchase record (${linkedPurchase.itemName}) and any supplier credit in Khata are removed too.` : '';
+  if(!confirm('Delete this activity? This cannot be undone.' + stockNote + purchaseNote)) return;
+  if(linkedPurchase && typeof INPUT_PURCHASES!=='undefined') {
+    const dropped = INPUT_PURCHASES.dropPurchase(linkedPurchase.id, {keepLedger:false});
+    if(dropped && dropped.ok === false) { toast(`⚠️ ${dropped.error}`); return; }
+  }
   if(target?.realizedSaleRate && typeof MARKET_INTEL!=='undefined') MARKET_INTEL.removeSourceQuote(target.id);
   if(target && target.inventoryUse) restoreInventory(target);
   S.activities = S.activities.filter(a => a.id !== id);
@@ -5171,11 +5284,19 @@ function repeatActivity(id) {
     sourceId: undefined,
     attachments: attachmentList(a).map(att => ({...att, id:uid(), createdAt:new Date().toISOString()})),
   };
-  if(!clone.note) clone.note = 'Repeated from '+fmtDate(a.date);
+  if(!clone.note || clone.noteAuto) { clone.note = 'Repeated from '+fmtDate(a.date); delete clone.noteAuto; }
+  // The copy is its own cost. It must never share the original's purchase record (one purchase, one ledger entry), and it starts with no stock bookkeeping of its own.
+  delete clone.inputPurchaseId; delete clone.inputPurchaseDetails;
   if(a.inventoryUse) {
     const item = (S.inventory || []).find(i => i.id === a.inventoryUse.itemId);
     clone.inventoryUse = item ? {...a.inventoryUse} : undefined;
-    if(item && item.qty !== null && item.qty !== undefined && item.qty < a.inventoryUse.qty && !confirm(`Only ${item.qty} ${item.unit || ''} of ${item.name} is in stock. Repeat anyway?`)) return;
+    if(clone.inventoryUse) delete clone.inventoryUse.fundingMixConsumed;
+    if(item) {
+      const left = item.qty !== null && item.qty !== undefined ? ` (${item.qty} ${item.unit || ''} in stock)` : '';
+      if(!confirm(`Repeating this takes another ${afmStockUseLabel(a.inventoryUse)} of ${item.name} out of stock${left}. Continue?`)) return;
+    } else {
+      delete clone.inventoryUse;
+    }
   }
   S.activities.unshift(clone);
   if(clone.inventoryUse) consumeInventory((S.inventory || []).find(i => i.id === clone.inventoryUse.itemId), clone.inventoryUse.qty, clone);
@@ -5187,8 +5308,20 @@ function repeatActivity(id) {
 // ADD ACTIVITY MODAL
 // ================================================================
 let actType = null, selFields = {}, actPaidBy = 'owner';
+let _lastActivitySave = {sig:'', at:0, id:''};
 let _actShareTouched = false;
 let actPayerAmountsDraft = {owner:'', partners:{}};
+
+// "Owner paid / Partner paid / Jointly paid" (a sale reads "received").
+function afmPayerLabels(isSale) {
+  const verb=isSale?'received':'paid';
+  return {owner:`🧑 Owner ${verb}`,partner:`🤝 Partner ${verb}`,split:`⚖️ Jointly ${verb}`};
+}
+function afmSetPayerButtonLabels(isSale) {
+  const labels=afmPayerLabels(isSale);
+  document.querySelectorAll('#paid-by-row .pb-btn').forEach(b=>{ b.textContent=labels[b.dataset.val]||b.textContent; });
+  const label=document.getElementById('paid-by-label'); if(label) label.textContent=isSale?'Who received the money?':'Who paid?';
+}
 
 function selectPaidBy(el, val) {
   actPaidBy = val;
@@ -5218,13 +5351,36 @@ function renderActivityPayerAmounts() {
   if(actPaidBy!=='split') return;
   const total=Number(document.getElementById('total-cost')?.value)||0;
   const action=actType==='Sale'?'received':'paid';
+  if(!actPayerAmountsDraft.owner && !Object.values(actPayerAmountsDraft.partners).some(Boolean)) actPayerAnchor='partner';
   host.innerHTML=`<div class="frow"><div class="fg"><label class="fl">You ${action} (${afmCurrencyLabel()})</label><input class="fi" type="number" min="0" step="any" id="act-payer-owner-amount" value="${esc(actPayerAmountsDraft.owner)}" oninput="setActivityPayerDraft('owner','',this.value)"></div><div class="fg"><label class="fl">Bill total</label><div class="fi" id="act-payer-total" style="background:var(--g1)">${afmCurrencyLabel()} ${total.toLocaleString()}</div></div></div>`+
     (S.partners||[]).map((partner,index)=>`<div class="fg"><label class="fl">${esc(partner.name)} ${action} (${afmCurrencyLabel()})</label><input class="fi" type="number" min="0" step="any" id="act-payer-partner-${index}" data-partner-id="${esc(partner.id)}" value="${esc(actPayerAmountsDraft.partners[String(partner.id)]??'')}" oninput="setActivityPayerDraft('partner',${jsq(partner.id)},this.value)"></div>`).join('');
+  afmAutoFillPayerAmounts();
+}
+
+// Jointly paid: type one person's amount and the rest is filled in from the bill total.
+// With one partner the other box mirrors it; with several partners the owner's box is the remainder unless the owner typed it.
+let actPayerAnchor = 'partner';
+function afmAutoFillPayerAmounts() {
+  if(actPaidBy!=='split') return;
+  const total=Math.max(0,Number(document.getElementById('total-cost')?.value)||0);
+  const partners=S.partners||[];
+  const ownerEl=document.getElementById('act-payer-owner-amount');
+  const partnerEls=partners.map((p,i)=>document.getElementById(`act-payer-partner-${i}`));
+  const totalEl=document.getElementById('act-payer-total'); if(totalEl) totalEl.textContent=`${afmCurrencyLabel()} ${total.toLocaleString()}`;
+  if(!ownerEl) return;
+  const fmt=n=>String(afmRoundMoney(Math.max(0,n)));
+  const ownerVal=Number(ownerEl.value)||0, partnerSum=partnerEls.reduce((n,el)=>n+(Number(el?.value)||0),0);
+  if(partners.length===1 && partnerEls[0]) {
+    if(actPayerAnchor==='owner') partnerEls[0].value=fmt(total-ownerVal); else ownerEl.value=fmt(total-partnerSum);
+  } else if(actPayerAnchor!=='owner') ownerEl.value=fmt(total-partnerSum);
+  actPayerAmountsDraft.owner=ownerEl.value;
+  partners.forEach((p,i)=>{ if(partnerEls[i]) actPayerAmountsDraft.partners[String(p.id)]=partnerEls[i].value; });
 }
 
 function setActivityPayerDraft(type, partnerId, value) {
-  if(type==='owner') actPayerAmountsDraft.owner=value;
-  else actPayerAmountsDraft.partners[String(partnerId)]=value;
+  if(type==='owner') { actPayerAmountsDraft.owner=value; actPayerAnchor='owner'; }
+  else { actPayerAmountsDraft.partners[String(partnerId)]=value; actPayerAnchor='partner'; }
+  afmAutoFillPayerAmounts();
   updateSettlementPreview();
 }
 
@@ -5248,6 +5404,7 @@ function readActivityPayerContributions(total) {
 }
 
 function updateSettlementPreview() {
+  afmAutoFillPayerAmounts();
   const total = parseFloat(document.getElementById('total-cost')?.value)||0;
   const spEl = document.getElementById('settlement-preview');
   if(!spEl) return;
@@ -5445,7 +5602,7 @@ function openAddActivity(type) {
   const expenseScope=document.getElementById('act-expense-scope');if(expenseScope)expenseScope.value='field';
   const expenseTotal=document.getElementById('total-cost');if(expenseTotal)expenseTotal.readOnly=false;
   actPaidBy = 'owner';
-  actPayerAmountsDraft = {owner:'', partners:{}};
+  actPayerAmountsDraft = {owner:'', partners:{}}; actPayerAnchor = 'partner';
   _actShareTouched = false;
   try { refreshStockUseSection(); } catch(_) {}
   document.querySelectorAll('.fchip').forEach(c => c.classList.remove('selected'));
@@ -5494,6 +5651,7 @@ function selectActType(t) {
   document.getElementById('act-share-title').textContent=isH?'Harvest share':isSale?'Revenue share':'Expense share';
   document.getElementById('act-share-hint').textContent=isH?'How recorded yield is divided between the owner and partners.':isSale?'How sale value is divided; separate from who received the cash.':'How this cost is shared; separate from who paid the bill.';
   document.getElementById('amount-cost-label').textContent=isSale?'Sale amount':isExpense?'Bill total':'Total Amount';
+  afmSetPayerButtonLabels(isSale);
   document.getElementById('activity-weather-toggle-wrap')?.classList.toggle('hidden',!['Spray','Irrigation','Weather Action'].includes(t));
   document.getElementById('labor-partner-note').classList.toggle('hidden',!isLP&&!isLO);
   if(isLO) document.getElementById('labor-partner-note').innerHTML='⚠️ This labor cost is <strong>deducted from owner\'s share only</strong>. Partner\'s 50% produce share is not affected.';
@@ -5542,7 +5700,7 @@ function toggleField(el, fid, acres) {
 
 function calcDistribution() {
   const total = parseFloat(document.getElementById('total-cost')?.value)||0;
-  const payerTotal=document.getElementById('act-payer-total'); if(payerTotal) payerTotal.textContent=`${afmCurrencyLabel()} ${total.toLocaleString()}`;
+  afmAutoFillPayerAmounts();   // keeps "Jointly paid" amounts in step with the bill total, even before a field is picked
   const fields = Object.keys(selFields);
   if(actType==='Expense'&&document.getElementById('act-expense-scope')?.value==='farm') { document.getElementById('dist-preview')?.classList.add('hidden'); updateSharePreview(); updateSettlementPreview(); return; }
   if(!fields.length || total<=0) { document.getElementById('dist-preview').classList.add('hidden'); return; }
@@ -5715,6 +5873,10 @@ function saveActivity() {
     const regKg = yieldRegisterOverlapKg(fieldNames, newAct.crop, newAct.date, newAct.fieldIds, newAct.cropId);
     if(regKg > 0 && !confirm(`The Harvest Register already holds ${round1(regKg)} kg (${round1(kgToMaund(regKg))} Mnd) of ${newAct.crop || 'this crop'} on ${fmtDate(newAct.date)} for these fields.\n\nAdding it here as well will count the same yield twice. Add anyway?`)) return;
   }
+  // A second tap on Save right after the first must not record the same cost (or take the same stock) twice.
+  const saveSig = JSON.stringify([newAct.type, newAct.date, newAct.fieldIds, newAct.amount, newAct.unit, stockId, stockQty, newAct.note, newAct.crop]);
+  if(saveSig === _lastActivitySave.sig && Date.now() - _lastActivitySave.at < 2500 && S.activities.some(x => x.id === _lastActivitySave.id)) { toast('Already saved.'); return; }
+  _lastActivitySave = {sig: saveSig, at: Date.now(), id: newAct.id};
   if(!isFarmWide) syncCycleFromActivity(newAct);
   S.activities.unshift(newAct);
   if(stockItem) consumeInventory(stockItem, stockQty, newAct);

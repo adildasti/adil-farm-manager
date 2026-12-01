@@ -9,7 +9,7 @@ const ctx = load('app.js', [
   'afmDefaultSeason','defaultState','normalizeStateShape','uid','afmRefKey','afmCloneState',
   'afmRepairDuplicateIds','afmAddMigrationWarning','afmEnsureFieldPlaceholder','afmEnsureCropPlaceholder',
   'afmRepairReferencesToDuplicateIds',
-  'afmNormalizeRecordReferences','afmNormalizeReferences','afmRepairLinkedCycleIds','afmFieldIdsFor','afmCropIdFor',
+  'afmNormalizeRecordReferences','afmNormalizeReferences','afmRepairLinkedCycleIds','afmRepairPurchaseLinks','afmFieldIdsFor','afmCropIdFor',
   'afmRepairInventedFieldDefaults','afmMigrateInventedFieldDefaults','afmClampPct','afmIsMoneyActivity','pctVal','afmCurrencyLabel','afmCurrencyFractionDigits','afmRoundMoney','shareAmount',
   'afmMigrateFieldSoilProfiles',
   'afmHasAmbiguousPartnerAssignmentForActivity','afmPartnerShareRows','afmPartnerShareAmount','afmSplitMoney','afmPrimaryPartnerId','afmPartnerLabel','afmSettlementPartnerId','afmSettlementPartnerLabel','afmActivityBalanceContribution','afmBalanceUndeterminedReason','afmBalanceFromPayerAmounts','afmBalanceFromPaidBy','afmYieldPartnerRatio','afmSettlementAllocatedAmount',

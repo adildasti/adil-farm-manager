@@ -21,7 +21,7 @@ function makeEnv({ mirrorJson } = {}) {
     stmt(/const AFM_MIRROR_MAX_CHARS = /), 'let _afmWriteQueue = Promise.resolve(); let _afmSavePending = false; let _afmSaveTimer = null;',
     ...['afmDefaultSeason','defaultState','normalizeStateShape','uid','afmRefKey','afmCloneState','afmMigrateFieldSoilProfiles','afmRepairDuplicateIds','afmAddMigrationWarning','afmRepairReferencesToDuplicateIds',
       'afmEnsureFieldPlaceholder','afmEnsureCropPlaceholder','afmNormalizeRecordReferences','afmNormalizeReferences','afmNormalizePartnerFieldAssignments','afmCurrencyLabel','afmCurrencyFractionDigits','afmRoundMoney',
-      'afmRepairLinkedCycleIds','afmRepairInventedFieldDefaults','afmIsMoneyActivity','afmClampPct','afmHasAmbiguousPartnerAssignmentForActivity','afmPartnerShareRows','afmNormalizePartnerShares',
+      'afmRepairLinkedCycleIds','afmRepairPurchaseLinks','afmRepairInventedFieldDefaults','afmIsMoneyActivity','afmClampPct','afmHasAmbiguousPartnerAssignmentForActivity','afmPartnerShareRows','afmNormalizePartnerShares',
       'afmFieldIdsFor','afmCropIdFor','afmSettlementPartnerId','afmAllocatedToActivity','afmSettlementItemsForPartner','afmPlanSettlementAllocations','afmMigrateSettlementAllocations',
       'afmPrepareFarmState','afmApplyIdentityMigration','afmSavePreIdentityMigrationCopy','afmSavePreCanonicalRepairCopy','readLegacyState','openAfmDb','afmDbGet','afmDbSet',
       'afmAttachmentKey','afmAttachmentDbGet','afmSeparateInlineAttachments','afmPruneStoredAttachments',
