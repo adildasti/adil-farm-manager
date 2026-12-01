@@ -32,6 +32,8 @@ function defaultState() {
     khataParties: [],
     khataEntries: [],
     settlements: [],
+    partnerAdjustments: [],
+    partnerClosures: [],
     notes: [],
     reminders: [],
     tasks: [],
@@ -80,7 +82,7 @@ const AFM_ARRAY_KEYS = ['activities','cycles','fields','partners','crops','fertP
   'pestPlans','cropSeasonPlans','loans','repayments','receivables','receivablePayments','settlements','notes',
   'reminders','tasks','inventory','inputCatalog','inputPurchases','priceRounds','tubewells','tubewellLogs','harvestLogs','harvestDist',
   'harvestSacLogs','cottonPickings','cottonPickerPayments','harvestSales','harvestLots','grainEntries','khataParties','khataEntries',
-  'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail'];
+  'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail','partnerAdjustments','partnerClosures'];
 let _afmDbPromise = null;
 let _afmStorageReady = false;
 let _afmStorageProblem = '';
@@ -706,13 +708,18 @@ function afmYieldPartnerRatio(distribution, partnerId, state) {
 
 function afmSettlementAllocatedAmount(payment, partnerId, state) {
   state = state || S;
+  const offsetPartnerId = payment?.balanceOffsetPartnerId || afmSettlementPartnerId(payment, state);
   if(!Array.isArray(payment?.allocations)) {
     const pid = afmSettlementPartnerId(payment, state);
     return !partnerId || String(pid) === String(partnerId) ? Number(payment?.amount) || 0 : 0;
   }
-  if(!partnerId) return payment.allocations.reduce((sum, allocation) => sum + (Number(allocation.amount) || 0), 0);
-  return payment.allocations.filter(a => String(a.partnerId || afmSettlementPartnerId(payment, state) || '') === String(partnerId || ''))
-    .reduce((sum, allocation) => sum + (Number(allocation.amount) || 0), 0);
+  const allocations = !partnerId
+    ? payment.allocations.reduce((sum, allocation) => sum + (Number(allocation.amount) || 0), 0)
+    : payment.allocations.filter(a => String(a.partnerId || afmSettlementPartnerId(payment, state) || '') === String(partnerId || ''))
+      .reduce((sum, allocation) => sum + (Number(allocation.amount) || 0), 0);
+  const offset = !partnerId || String(offsetPartnerId || '') === String(partnerId || '')
+    ? Number(payment.balanceOffsetAmount) || 0 : 0;
+  return allocations + offset;
 }
 
 function afmAllocatedToActivity(activityId, partnerId, from, excludePaymentId, state) {
@@ -1722,12 +1729,37 @@ function _settlementPayRows() {
     return {
       Date: s.date,
       From: s.from==='owner'?`You → ${partnerName}`:`${partnerName} → You`,
+      Method: s.method || 'Cash / bank',
       ['Amount ('+afmCurrencyLabel()+')']: s.amount,
-      ['Allocated ('+afmCurrencyLabel()+')']: afmSettlementAllocatedAmount(s, afmSettlementPartnerId(s), S),
+      ['Transaction Allocations ('+afmCurrencyLabel()+')']: (s.allocations || []).reduce((n, a) => n + (Number(a.amount) || 0), 0),
+      ['Balance Offset ('+afmCurrencyLabel()+')']: Number(s.balanceOffsetAmount) || 0,
+      'Harvest Transfer': s.harvestTransfer ? `${s.harvestTransfer.kg} kg · ${fmtRs((Number(s.harvestTransfer.kg)||0) * (Number(s.harvestTransfer.rate)||0) / 40)}` : '',
       ['Unallocated ('+afmCurrencyLabel()+')']: Number(s.unallocatedAmount) || 0,
       Note: s.note||''
     };
   });
+}
+
+function _settlementNetRows() {
+  if(typeof pcoNetPositions !== 'function') return [];
+  const net = pcoNetPositions();
+  const rows = Object.keys(net.positions).map(id => ({
+    Record: 'Net position',
+    Party: typeof pcoPartyName === 'function' ? pcoPartyName(id) : id,
+    Direction: net.positions[id] > 0.005 ? 'Receivable' : net.positions[id] < -0.005 ? 'Payable' : 'Settled',
+    Amount: Math.abs(net.positions[id]),
+    From: '',
+    To: '',
+  }));
+  net.transfers.forEach(t => rows.push({
+    Record: 'Net transfer',
+    Party: '',
+    Direction: '',
+    Amount: t.amount,
+    From: typeof pcoPartyName === 'function' ? pcoPartyName(t.from) : t.from,
+    To: typeof pcoPartyName === 'function' ? pcoPartyName(t.to) : t.to,
+  }));
+  return rows;
 }
 
 function _settlementYieldRows() {
@@ -1809,11 +1841,19 @@ function exportSettlementExcel() {
   const payRows = _settlementPayRows();
   if(payRows.length) {
     const ws3 = XLSX.utils.json_to_sheet(payRows);
-    ws3['!cols'] = [{wch:12},{wch:24},{wch:14},{wch:24}];
+    ws3['!cols'] = [{wch:12},{wch:24},{wch:18},{wch:14},{wch:22},{wch:18},{wch:24},{wch:18},{wch:28}];
     XLSX.utils.book_append_sheet(wb, ws3, 'Payments');
   }
 
-  // Sheet 4: balance summary
+  // Sheet 4: net positions and who should settle with whom
+  const netRows = _settlementNetRows();
+  if(netRows.length) {
+    const ws4 = XLSX.utils.json_to_sheet(netRows);
+    ws4['!cols'] = [{wch:18},{wch:24},{wch:16},{wch:16},{wch:24},{wch:24}];
+    XLSX.utils.book_append_sheet(wb, ws4, 'Net Positions');
+  }
+
+  // Sheet 5: balance summary
   const balance = calcPartnerBalance();
   const summaryRows = [
     {Item:'Season', Value: S.season||''},
@@ -1821,9 +1861,9 @@ function exportSettlementExcel() {
     {Item:'Direction', Value: balance>0?`${partnerName} owes you`: balance<0?`You owe ${partnerName}`:'Settled'},
     {Item:'Export Date', Value: new Date().toLocaleDateString('en-PK')},
   ];
-  const ws4 = XLSX.utils.json_to_sheet(summaryRows);
-  ws4['!cols'] = [{wch:24},{wch:24}];
-  XLSX.utils.book_append_sheet(wb, ws4, 'Balance Summary');
+  const ws5 = XLSX.utils.json_to_sheet(summaryRows);
+  ws5['!cols'] = [{wch:24},{wch:24}];
+  XLSX.utils.book_append_sheet(wb, ws5, 'Balance Summary');
   if(typeof sgExcelSheets === 'function') sgExcelSheets(wb);
 
   const date = todayStr();
@@ -1916,8 +1956,8 @@ function exportSettlementPDF() {
   if(y>250){doc.addPage();y=15;}
   doc.setTextColor(27,94,32); doc.setFontSize(10); doc.setFont('helvetica','bold');
   doc.text('Settlement Payments', 10, y); y+=6;
-  const pyHeaders = ['Date','Direction',`Amount ${currency}`,'Note'];
-  const pyColW = [26,60,28,76];
+  const pyHeaders = ['Date','Direction','Method',`Amount ${currency}`,'Note'];
+  const pyColW = [22,48,30,25,65];
   doc.setFillColor(46,125,50); doc.rect(10,y-5,190,7,'F');
   doc.setTextColor(255,255,255); doc.setFontSize(7.5); doc.setFont('helvetica','bold');
   x=10; pyHeaders.forEach((h,i)=>{doc.text(h,x+1,y);x+=pyColW[i];}); y+=5;
@@ -1928,12 +1968,27 @@ function exportSettlementPDF() {
     if(idx%2===0){doc.setFillColor(248,255,248);doc.rect(10,y-4.5,190,6.5,'F');}
     doc.setTextColor(40,40,40); doc.setFontSize(7);
     x=10;
-    [r.Date,r.From,String(Math.round(r[`Amount (${currency})`]||0)),r.Note.substring(0,40)].forEach((v,i)=>{
+    [r.Date,r.From,r.Method,String(Math.round(r[`Amount (${currency})`]||0)),`${r['Harvest Transfer'] || ''}${r.Note ? ` ${r.Note}` : ''}`.substring(0,40)].forEach((v,i)=>{
       doc.text(String(v||''),x+1,y);x+=pyColW[i];
     });
     y+=6.5;
   });
   if(!payRows.length){doc.setTextColor(120,120,120);doc.setFontSize(8);doc.text('No settlement payments recorded.',12,y);}
+
+  const netRows = _settlementNetRows();
+  y += 8;
+  if(y > 250) { doc.addPage(); y = 15; }
+  doc.setTextColor(27,94,32); doc.setFontSize(10); doc.setFont('helvetica','bold');
+  doc.text('Net Partner Positions', 10, y); y += 6;
+  doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(40,40,40);
+  netRows.forEach(row => {
+    if(y > 275) { doc.addPage(); y = 15; }
+    const line = row.Record === 'Net transfer'
+      ? `${row.From} pays ${row.To} ${currency} ${Math.round(row.Amount).toLocaleString()}`
+      : `${row.Party}: ${row.Direction} ${currency} ${Math.round(row.Amount).toLocaleString()}`;
+    doc.text(line.substring(0, 100), 12, y); y += 5;
+  });
+  if(!netRows.length) { doc.text('No partner net positions available.', 12, y); y += 5; }
 
   if(typeof sgPdfSection === 'function') sgPdfSection(doc, y, {x:10, w:190, bottom:270});
   saveFileToDevice(doc.output('blob'), `afm-settlement-${date}.pdf`);
@@ -3196,6 +3251,9 @@ function calcPartnerBalance(partnerId) {
         if(s.from === 'partner') balance -= applied;
         else if(s.from === 'owner') balance += applied;
       });
+      (S.partnerAdjustments || []).forEach(adjustment => {
+        if(String(adjustment.partnerId || '') === pid && !adjustment.voidedAt) balance += Number(adjustment.amount) || 0;
+      });
     });
     return Math.round(balance * 100) / 100;
   }
@@ -3331,11 +3389,14 @@ function renderSettlementPage() {
         const paymentPartner = afmSettlementPartnerLabel(s);
         const fromLabel = s.from === 'owner' ? `You → ${esc(paymentPartner)}` : `${esc(paymentPartner)} → You`;
         const allocations = (s.allocations || []).filter(a => Number(a.amount) > 0);
-        const detail = `${allocations.length} item${allocations.length===1?'':'s'} allocated${Number(s.unallocatedAmount)>0?` · ${fmtRs(s.unallocatedAmount)} unallocated`:''}`;
-        return `<div class="sett-pay-card"><div><div style="font-size:13px;font-weight:600">${fromLabel} · ${fmtRs(s.amount)}</div><div style="font-size:12px;color:var(--g4)">${fmtDate(s.date)} · ${detail}${s.note?' · '+esc(s.note):''}</div></div><button onclick="deleteSettlement(${jsq(s.id)})" style="background:none;border:none;color:var(--rd);font-size:18px;cursor:pointer;padding:4px">🗑</button></div>`;
+        const detail = `${allocations.length} item${allocations.length===1?'':'s'} allocated${Number(s.balanceOffsetAmount)>0?` · ${fmtRs(s.balanceOffsetAmount)} applied to overall balance`:Number(s.unallocatedAmount)>0?` · ${fmtRs(s.unallocatedAmount)} unallocated`:''}`;
+        const method = s.method ? ` · ${esc(s.method)}` : '';
+        const transfer = s.harvestTransfer ? ` · ${round1(s.harvestTransfer.kg)} kg from ${esc((S.harvestLots||[]).find(l=>String(l.id)===String(s.harvestTransfer.lotId))?.name||'harvest lot')}` : '';
+        return `<div class="sett-pay-card"><div><div style="font-size:13px;font-weight:600">${fromLabel} · ${fmtRs(s.amount)}${method}</div><div style="font-size:12px;color:var(--g4)">${fmtDate(s.date)} · ${detail}${transfer}${s.note?' · '+esc(s.note):''}</div></div>${s.method || s.correctionId ? '<span style="font-size:11px;color:var(--g4)">Linked record</span>' : `<button onclick="deleteSettlement(${jsq(s.id)})" style="background:none;border:none;color:var(--rd);font-size:18px;cursor:pointer;padding:4px">🗑</button>`}</div>`;
       }).join('');
     }
   }
+  if(typeof pcoRenderSettlementPanels === 'function') pcoRenderSettlementPanels();
 }
 
 let _editSettId = null;
@@ -8307,6 +8368,7 @@ function cplRender(cycleId) {
 // ================================================================
 
 function renderAnalyticsEnhanced() {
+  if(typeof pcoRenderPartnerNetReport === 'function') pcoRenderPartnerNetReport();
   const anEl = document.getElementById('an-cycles-list');
   if(!anEl) return;
   if(!S.cycles.length) { anEl.innerHTML='<div style="text-align:center;padding:20px;color:var(--g4);font-size:13px">No cycles yet.</div>'; return; }
@@ -8487,7 +8549,7 @@ function renderSeasonYieldComparison() {
             const varBadge = r.yieldVsTarget !== null
               ? `<span style="font-size:12px;padding:1px 5px;border-radius:8px;margin-left:4px;background:${r.yieldVsTarget>=0?'#e8f5e9':'#ffebee'};color:${r.yieldVsTarget>=0?'#2e7d32':'#c62828'}">${r.yieldVsTarget>0?'+':''}${r.yieldVsTarget}%</span>`
               : '';
-            return `<tr style="border-bottom:1px solid var(--g1);background:${i%2===0?'transparent':'var(--g0,#fafafa)'}">
+            return `<tr onclick="renderCycleProfitability(${jsq(r.c.id)})" style="border-bottom:1px solid var(--g1);background:${i%2===0?'transparent':'var(--g0,#fafafa)'};cursor:pointer">
               <td style="padding:7px 8px;color:var(--g4);font-size:12px;white-space:nowrap">${esc(r.seasonLabel)}</td>
               <td style="padding:7px 4px">
                 <div style="font-weight:700;color:var(--g7)">${r.c.emoji} ${esc(r.c.crop)}</div>
@@ -8535,6 +8597,7 @@ function renderCycleAnalytics() {
   // Hide all cards if no cycle selected
   if(!cycleId) {
     ['ca-rev-exp-card','ca-breakdown-card','ca-settlement-card','ca-field-card'].forEach(hide);
+    hide('ca-drilldown');
     const kpi=document.getElementById('ca-kpi-strip');
     if(kpi) kpi.innerHTML='<div class="ca-empty">Select a cycle above to view analytics.</div>';
     return;
@@ -8557,6 +8620,11 @@ function renderCycleAnalytics() {
     {label:'Rev/Acre',   val:fmtRs(p.revenuePerAcre),  cls:''},
     {label:'Harvest',    val:p.harvestMnd+' Mnd',       cls:'blue'},
   ].map(k=>`<div class="ca-kpi"><div class="ca-kpi-val ${k.cls}">${k.val}</div><div class="ca-kpi-lbl">${k.label}</div></div>`).join('');
+  const drilldown = document.getElementById('ca-drilldown');
+  if(drilldown) {
+    drilldown.classList.remove('hidden');
+    drilldown.innerHTML = `<button class="btn-p" onclick="renderCycleProfitability(${jsq(cycle.id)})">📊 View transactions &amp; full P&amp;L</button>`;
+  }
 
   // --- Revenue vs Expenses bar chart ---
   show('ca-rev-exp-card');

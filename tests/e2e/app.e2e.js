@@ -81,7 +81,41 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   // 5. settlement: every open item appears without a hidden 30-row cutoff
   const acts = []; for (let i = 0; i < 45; i++) acts.push(`{id:'s${i}',type:'Seed',fields:['Bans Wala'],amount:1000,unit:'money',ownerPct:50,partnerPct:50,paidBy:'owner',date:'2026-10-${String(1 + i % 28).padStart(2,'0')}'}`);
   ev(`S.activities=[${acts.join(',')}]; renderSettlementPage();`);
-  check('settlement displays all 45 open items', (dom_.body.innerHTML.match(/class="settlement-item"/g) || []).length === 45);
+  check('settlement displays all 45 open items', (dom_.querySelectorAll('#settlement-items-list .settlement-item') || []).length === 45);
+  check('partner net report shows who pays whom across all partners',
+    ev(`pcoNetPositions().positions.p===-11250 && pcoNetPositions().transfers.some(t=>t.from==='p' && t.to==='owner' && t.amount===11250)`));
+
+  // Partner closeout: move the complete balance to Khata, archive an immutable statement,
+  // reopen it with a correction, and settle the correction without changing its snapshot.
+  ev(`S.activities[0].note='Original archived note'; setSettlementPartner('p'); pcoOpenSettlement('khata');`);
+  check('Khata closeout form opens for the selected partner', dom_.getElementById('pco-method')?.value === 'khata');
+  ev(`pcoSaveSettlement()`);
+  check('Khata closeout clears the farm balance and creates a linked Khata entry',
+    ev(`Math.abs(calcPartnerBalance('p')) < 0.01 && S.khataEntries.some(e=>e.linkedPartnerId==='p' && e.settlementId && khBalance(e.partyId)>0)`));
+  ev(`pcoArchiveStatement()`);
+  const archivedId = ev(`S.partnerClosures[0]?.id || ''`);
+  check('zero-balance statement is archived with a transaction snapshot',
+    !!archivedId && ev(`S.partnerClosures[0].snapshot.closingBalance===0 && S.partnerClosures[0].snapshot.activities.length>0`));
+  ev(`S.activities[0].note='Edited after archive'; pcoOpenCorrection(${JSON.stringify(archivedId)});`);
+  setv('pco-correction-direction', '-1'); setv('pco-correction-amount', '100'); setv('pco-correction-note', 'Missed partner charge');
+  ev(`pcoSaveCorrection(${JSON.stringify(archivedId)})`);
+  check('correction reopens the archived statement and adds a live balance',
+    ev(`S.partnerClosures[0].status==='reopened' && Math.abs(calcPartnerBalance('p')+100)<0.01 && S.partnerClosures[0].snapshot.activities[0].activity.note==='Original archived note'`));
+  const correctionId = ev(`S.partnerAdjustments[0]?.id || ''`);
+  ev(`pcoSettleCorrection(${JSON.stringify(correctionId)}); pcoSaveSettlement()`);
+  check('correction can be settled by cash and the archived statement is reconciled again',
+    ev(`S.partnerClosures[0].status==='archived' && Math.abs(calcPartnerBalance('p'))<0.01 && S.settlements.some(s=>s.method==='Cash / bank' && s.balanceOffsetAmount===100 && s.correctionId===${JSON.stringify(correctionId)})`));
+
+  // Harvest closeout delivers previously owed kg from the selected lot and reduces its
+  // grain-position value exactly once (the remaining value uses a balance offset).
+  ev(`S.activities=[]; S.settlements=[]; S.partnerAdjustments=[]; S.partnerClosures=[]; S.harvestLots=[{id:'lot1',name:'Test grain lot',takerId:'p',totalKg:1000,rate:4000,fixed:[{partyId:'owner',kg:100,deliveredKg:0}]}]; setSettlementPartner('p'); pcoOpenSettlement('harvest');`);
+  setv('pco-lot', 'lot1'); setv('pco-kg', '50'); ev(`pcoRefreshSettlementForm(); pcoSaveSettlement()`);
+  check('partial harvest settlement records delivered kg and the remaining grain balance',
+    ev(`S.harvestLots[0].fixed[0].deliveredKg===50 && Math.abs(calcPartnerBalance('p')-5000)<0.01 && S.settlements[0].balanceOffsetAmount===0`));
+  ev(`pcoOpenSettlement('harvest')`);
+  setv('pco-lot', 'lot1'); setv('pco-kg', '50'); ev(`pcoRefreshSettlementForm(); pcoSaveSettlement()`);
+  check('harvest lot settlement can clear the final grain balance',
+    ev(`S.harvestLots[0].fixed[0].deliveredKg===100 && Math.abs(calcPartnerBalance('p'))<0.01`));
 
   // 6. backup: includes crop tracker + settings WITHOUT API keys; round-trips validation
   w.localStorage.setItem('afm_crop_tracker_v1', JSON.stringify({ plots: [{ id: 'p1' }] }));
