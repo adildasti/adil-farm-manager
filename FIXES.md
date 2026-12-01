@@ -44,7 +44,7 @@ This file records the audit changes in the current app source. It does not certi
 - **Branding.** Install name is now "Villicus Agritech Solutions" (matches the logo tagline; change `name` in `manifest.json` to go back). Report fallbacks say "Villicus" instead of "Farm Manager". Old "Adil Farm Manager" code comments updated. Left unchanged on purpose: the farm name shown in the header (it is the user's own setting), the `Documents/AdilFarm` backup folder, the `adil_farm_manager_db` database name and the legacy `agrivanta`/`fasorix` storage keys (renaming would orphan existing users' data), and the package ID.
 - **Android storage.** Removed the deprecated `requestLegacyExternalStorage` flag. Normal exports already fall back to cache plus the share sheet. Automatic backups now fall back to app storage when Documents is refused (Android 10), and the Backup settings text says where the copy went. Needs a check on a real Android 9/10/11+ device.
 - **Docs.** `docs/privacy-policy.html` (fill the `[PLACEHOLDERS]`, then host over HTTPS) and `docs/PLAY_DATA_SAFETY.md` (answers plus the code evidence). Not legal advice.
-- Service-worker cache is now `villicus-shell-v36` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
+- Service-worker cache is now `villicus-shell-v37` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
 
 ## Audit fixes (November 2026)
 
@@ -95,4 +95,4 @@ Rule: seed from your own stock and grain paid out at harvest are **kg, never mon
 - **One grain key.** `afmGrainKeyOf` decides which crop cycle (or crop) an entry belongs to; grain stock, settlement positions and the seed account all use it, replacing two copies of the same code.
 - **Cotton and other crops where seed is priced** keep the existing "Farm-saved seed, valued in money" option, now labelled so it is not mistaken for the kg record.
 - A partner with a seed record cannot be deleted (same protection as other financial records).
-- Tests: `tests/seed-grain.test.js` (11 unit tests of the math) and `tests/e2e/seed-grain.e2e.js` (real screens, validation, sale of a part-used sac, partner protection). Service-worker cache is `villicus-shell-v36`.
+- Tests: `tests/seed-grain.test.js` (11 unit tests of the math) and `tests/e2e/seed-grain.e2e.js` (real screens, validation, sale of a part-used sac, partner protection). Service-worker cache is `villicus-shell-v37`.

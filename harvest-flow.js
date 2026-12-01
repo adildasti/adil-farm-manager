@@ -1138,6 +1138,7 @@ let _hlot = null;
 function hlOpenLot(lotId) {
   const am = hfActMap(true);
   const editing = lotId ? (S.harvestLots || []).find(l => l.id === lotId) : null;
+  if(editing && (editing.settlementHistory || []).length) { toast('This lot has a recorded partner settlement. Correct it through Partner Settlement so the audit trail stays intact.'); return; }
   const acts = editing ? (S.activities || []).filter(a => a.lotId === editing.id) : hlSelectedActs().filter(a => !hfLocked(a));
   if(!acts.length) { toast(editing ? 'The lot has no entries' : 'Select entries that are not already sold or in a lot'); return; }
   const crops = [...new Set(acts.map(a => a.crop || ''))];
@@ -1218,6 +1219,7 @@ function hlotSave() {
 function hlotDissolve(id) {
   const lot = (S.harvestLots || []).find(l => l.id === id);
   if(!lot) return;
+  if((lot.settlementHistory || []).length) { toast('This lot has a recorded partner settlement and cannot be dissolved. Record a linked correction through Partner Settlement.'); return; }
   if(!confirm('Dissolve this lot? Its entries go back to Unassigned and the fixed split is removed.')) return;
   (S.activities || []).filter(a => a.lotId === id).forEach(a => { a.lotId = ''; hfSetHolder(a, 'open'); });
   S.harvestLots = S.harvestLots.filter(l => l.id !== id);

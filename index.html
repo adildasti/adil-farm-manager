@@ -410,6 +410,11 @@
     <div class="chart-card"><div class="chart-title">Season Summary</div><div class="sg"><div class="st2" style="background:var(--gp)"><div class="stl">Revenue</div><div class="stv" style="color:var(--gd)" id="an-revenue">—</div></div><div class="st2" style="background:var(--rl)"><div class="stl">Expenses</div><div class="stv" style="color:var(--rd)" id="an-expenses">—</div></div><div class="st2" style="background:var(--bll)"><div class="stl">Net Profit</div><div class="stv" style="color:var(--bl)" id="an-profit">—</div></div><div class="st2" style="background:var(--al)"><div class="stl">ROI</div><div class="stv" style="color:#856404" id="an-roi">—</div></div></div></div>
     <div class="chart-card"><div class="chart-title">📊 Mandi Prices <span style="font-size:12px;color:var(--g4);font-weight:400">(tap Edit to override)</span></div><div id="mandi-list"></div></div>
     <div class="chart-card"><div class="chart-title">📈 Cycle P&amp;L Summary</div><div id="an-cycles-list"></div></div>
+    <div class="chart-card">
+      <div class="chart-title">🤝 Partner Net Payable / Receivable</div>
+      <div style="font-size:12px;color:var(--g4);margin-bottom:8px">Each partner's net position after recorded contributions, distributions, grain and settlements.</div>
+      <div id="analytics-partner-net"></div>
+    </div>
 
     <!-- Per-Field P&L (new) -->
     <div class="chart-card">
@@ -640,6 +645,7 @@
     </select>
   </div>
   <div id="ca-kpi-strip" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:0 12px 10px"></div>
+  <div id="ca-drilldown" class="hidden" style="padding:0 12px 10px"></div>
   <div id="ca-rev-exp-card" style="padding:0 12px 10px" class="hidden">
     <div class="chart-card">
       <div class="chart-title">Revenue vs Expenses</div>
@@ -804,6 +810,13 @@
       <button onclick="exportSettlementJPEG()" style="flex:1;min-width:80px;padding:8px 4px;background:#e3f2fd;color:#1565c0;border:1px solid #bbdefb;border-radius:9px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">🖼️ JPEG</button>
     </div>
     <div id="settlement-balance-card" style="border-radius:14px;padding:14px 16px;margin-bottom:12px"></div>
+    <div style="display:flex;gap:8px;margin:0 0 12px">
+      <button class="btn-p" style="flex:1" onclick="pcoOpenSettlement()">💳 Settle balance</button>
+      <button class="btn-s" style="flex:1" onclick="pcoArchiveStatement()">📁 Close &amp; archive</button>
+    </div>
+    <div id="partner-net-positions"></div>
+    <div class="sh" style="margin:12px 0 8px"><div class="st">Archived Partner Statements</div></div>
+    <div id="partner-archive-list"></div>
     <div class="sh" style="margin:0 0 8px"><div class="st">Unsettled Transactions</div><div class="sl2" onclick="showPage('ledger')">All Ledger →</div></div>
     <div id="settlement-items-list"></div>
     <div class="sh" style="margin:12px 0 8px"><div class="st">Who Took What: Grain, Sales &amp; Lots</div><div class="sl2" onclick="showPage('harvest-register')">Register →</div></div>
@@ -1226,6 +1239,7 @@ function filterTasks(el, filter) {
 <script src="khata.js"></script>
 <script src="harvest-flow.js"></script>
 <script src="seed-grain.js"></script>
+<script src="partner-reconciliation.js"></script>
 <script src="livestock.js"></script>
 <script src="engine.js"></script>
 <script src="price-book.js"></script>

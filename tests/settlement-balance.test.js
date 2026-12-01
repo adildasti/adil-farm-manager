@@ -8,8 +8,8 @@ const ctx = load('app.js', [
   'uid', 'afmClampPct', 'pctVal', 'afmRefKey', 'afmFieldIdsFor', 'afmCropIdFor', 'afmCurrencyLabel', 'afmCurrencyFractionDigits', 'afmRoundMoney', 'afmSplitMoney', 'shareAmount',
   'afmIsMoneyActivity', 'afmHasAmbiguousPartnerAssignmentForActivity', 'afmPartnerShareRows', 'afmPartnerShareAmount', 'afmSettlementPartnerId',
   'afmBalanceUndeterminedReason', 'afmBalanceFromPayerAmounts', 'afmBalanceFromPaidBy', 'afmActivityBalanceContribution',
-  'afmAllocatedToActivity', 'afmSettlementItemsForPartner', 'afmPlanSettlementAllocations', 'afmCollectIntegrityIssues',
-], { statements: [/let _uidSeq = 0;/, /const AFM_ARRAY_KEYS = \[/], globals: { S: { partners: [], activities: [], settlements: [] }, FARM_SETTINGS: { get: () => 'PKR' } } });
+  'afmSettlementAllocatedAmount', 'calcPartnerBalance', 'afmAllocatedToActivity', 'afmSettlementItemsForPartner', 'afmPlanSettlementAllocations', 'afmCollectIntegrityIssues',
+], { statements: [/let _uidSeq = 0;/, /const AFM_ARRAY_KEYS = \[/], globals: { S: { partners: [], activities: [], settlements: [] }, hfGrainPairBalance: () => 0, FARM_SETTINGS: { get: () => 'PKR' } } });
 
 const P = (id, share) => ({ id, name: id.toUpperCase(), share });
 const farm = (...partners) => ({ partners: partners.length ? partners : [P('p1', 100)], activities: [], settlements: [], fields: [], crops: [], cycles: [] });
@@ -191,4 +191,22 @@ test('a split payment with no payer amounts is never offered for settlement', ()
   const plan = JSON.parse(JSON.stringify(ctx.afmPlanSettlementAllocations('p1', 'partner', 1000, undefined, S)));
   assert.equal(plan.allocations.length, 0);
   assert.equal(plan.unallocatedAmount, 1000);
+});
+
+test('balance-level closeout offsets reconcile corrections without changing the archived source records', () => {
+  const S = farm();
+  S.partnerAdjustments = [{ id: 'c1', partnerId: 'p1', amount: 800, note: 'Missed bill' }];
+  S.settlements = [{ id: 's1', partnerId: 'p1', from: 'partner', amount: 800, balanceOffsetAmount: 800, allocations: [] }];
+  ctx.S = S;
+  assert.equal(ctx.calcPartnerBalance('p1'), 0);
+  assert.equal(S.partnerAdjustments[0].amount, 800);
+  assert.equal(ctx.afmSettlementAllocatedAmount(S.settlements[0], 'p1', S), 800);
+});
+
+test('balance-level closeout offsets preserve the owner-owes-partner sign', () => {
+  const S = farm();
+  S.partnerAdjustments = [{ id: 'c2', partnerId: 'p1', amount: -1250 }];
+  S.settlements = [{ id: 's2', partnerId: 'p1', from: 'owner', amount: 1250, balanceOffsetAmount: 1250, allocations: [] }];
+  ctx.S = S;
+  assert.equal(ctx.calcPartnerBalance('p1'), 0);
 });
