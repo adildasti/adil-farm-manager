@@ -268,10 +268,16 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   const overheadRow=JSON.parse(ev(`JSON.stringify(INPUT_PURCHASES.purchaseReportRows().find(r=>r.id==='act:'+(S.activities[0]?.id||''))||null)`));
   check('farm-wide expense saves without field allocation or a fake field and calculates quantity × rate', overhead&&overhead.allocationScope==='farm'&&overhead.fieldIds.length===0&&overhead.amount===500&&overhead.baseUnitRate===50&&!ev(`S.fields.some(f=>f.migrationPlaceholder&&f.name==='Farm-wide overhead')`),JSON.stringify(overhead&&[overhead.amount,overhead.fieldIds,overhead.baseUnitRate]));
   check('purchase-by-item report shows both actual funders and the cost share', overheadRow&&overheadRow.item==='Tractor diesel'&&overheadRow.location==='Farm-wide overhead'&&/You paid PKR 300/.test(overheadRow.whoPaid)&&/Farah paid PKR 200/.test(overheadRow.whoPaid)&&/Owner 50% · Partner 50%/.test(overheadRow.costShare),overheadRow&&overheadRow.whoPaid);
+  const priorUnitState=JSON.parse(ev(`JSON.stringify({unitRenames:S.unitRenames,customUnits:S.customUnits})`));
+  ev(`S.unitRenames={...(S.unitRenames||{}),bag:'sack'}; S.customUnits=[...(S.customUnits||[]).filter(u=>u.name!=='ton'),{id:'cu-edit-ton',name:'ton',type:'weight',factor:1000}];`);
   ev(`editAct('${overhead?.id||''}')`);
-  const overheadEdit=dom_.getElementById('ea-expense-item')&&dom_.getElementById('ea-expense-scope')?.value==='farm'&&dom_.getElementById('ea-expense-item').value==='Tractor diesel';
+  const editUnitSelect=dom_.getElementById('ea-expense-unit');
+  const editUnitValues=editUnitSelect?[...editUnitSelect.options].map(option=>option.value):[];
+  const overheadEdit=dom_.getElementById('ea-expense-item')&&dom_.getElementById('ea-expense-scope')?.value==='farm'&&dom_.getElementById('ea-expense-item').value==='Tractor diesel'&&editUnitValues.includes('sack')&&editUnitValues.includes('ton')&&editUnitSelect.value==='L';
+  if(editUnitSelect) editUnitSelect.value='ton';
   ev(`saveEditAct('${overhead?.id||''}')`);
-  check('farm-wide itemized expense remains editable without a field',overheadEdit&&ev(`S.activities[0].allocationScope`)==='farm'&&ev(`S.activities[0].itemName`)==='Tractor diesel'&&ev(`S.activities.length`)===1);
+  check('Ledger edit includes renamed/custom Units master options and preserves the saved unit',overheadEdit&&ev(`S.activities[0].itemUnit`)==='ton'&&ev(`S.activities[0].allocationScope`)==='farm'&&ev(`S.activities[0].itemName`)==='Tractor diesel'&&ev(`S.activities.length`)===1);
+  ev(`S.unitRenames=${JSON.stringify(priorUnitState.unitRenames||{})}; S.customUnits=${JSON.stringify(priorUnitState.customUnits||[])};`);
   ev(`S.fields.push({id:'legacy-overhead',name:'Farm-wide overhead',migrationPlaceholder:true}); S.activities[0].fieldIds=['legacy-overhead']; S.activities[0].crop='Wheat'; S.activities[0].cropId='wheat'; S.activities[0].cycleId='old-cycle'; save()`);
   check('old farm-wide records drop the fake field link and orphan placeholder safely',ev(`S.activities[0].allocationScope==='farm'&&S.activities[0].fieldIds.length===0&&!S.activities[0].cropId&&!S.activities[0].cycleId&&!S.fields.some(f=>f.id==='legacy-overhead')`));
 
