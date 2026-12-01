@@ -5302,9 +5302,16 @@ function editAct(id, focusItem) {
   const isExpense=a.type==='Expense',isFarmWide=isExpense&&(a.allocationScope==='farm'||a.farmWide===true);
   const expenseCategories=['Fuel / diesel','Electricity','Repairs / maintenance','Transport / freight','Rent / custom hire','Farm supplies','Other'];
   const expenseCategoryOpts=expenseCategories.map(value=>`<option ${String(a.expenseCategory||'Other')===value?'selected':''}>${value}</option>`).join('');
-  const expenseUnits=[['L','Litre'],['kWh','kWh'],['hour','Hour'],['day','Day'],['acre','Acre'],['trip','Trip'],['load','Load'],['km','Kilometre'],['kg','kg'],['bag','Bag'],['item','Item']];
+  const legacyExpenseUnits=[['L','Litre'],['kWh','kWh'],['hour','Hour'],['day','Day'],['acre','Acre'],['trip','Trip'],['load','Load'],['km','Kilometre'],['kg','kg'],['bag','Bag'],['item','Item']];
+  const expenseUnits=[];
+  const addExpenseUnit=(value,label)=>{const unitName=String(value||'').trim();if(unitName&&!expenseUnits.some(([existing])=>existing.toLowerCase()===unitName.toLowerCase()))expenseUnits.push([unitName,String(label||unitName)]);};
+  legacyExpenseUnits.forEach(([value,label])=>{
+    const farmUnit=typeof UNITS!=='undefined'&&typeof UNITS.getUnit==='function'?UNITS.getUnit(value):null;
+    addExpenseUnit(farmUnit?farmUnit.name:value,farmUnit?farmUnit.name:label);
+  });
+  if(typeof UNITS!=='undefined'&&typeof UNITS.getUnits==='function') UNITS.getUnits().forEach(unit=>addExpenseUnit(unit.name,unit.name));
   const savedLineUnit=String(a.itemUnit||a.unitLabel||'');
-  if(savedLineUnit&&!expenseUnits.some(([value])=>value===savedLineUnit)) expenseUnits.push([savedLineUnit,savedLineUnit]);
+  if(savedLineUnit&&!expenseUnits.some(([value])=>value===savedLineUnit)) expenseUnits.push([savedLineUnit,`${savedLineUnit} (saved value)`]);
   const expenseUnitOpts=expenseUnits.map(([value,label])=>`<option value="${esc(value)}" ${savedLineUnit===value?'selected':''}>${esc(label)}</option>`).join('');
   const showLineFields=afmActivityTakesLineItem(a.type,a);
   const fieldChecks = S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--g1);cursor:pointer"><input type="checkbox" class="ea-fchk" value="${esc(f.id)}" ${(a.fieldIds||[]).some(id=>String(id)===String(f.id))||(!(a.fieldIds||[]).length&&(a.fields||[]).includes(f.name))?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:14px">${esc(f.name)} <span style="color:var(--g4);font-size:12px">${esc(f.location)} · ${f.acres}ac</span></span></label>`).join('');
