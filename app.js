@@ -54,6 +54,7 @@ function defaultState() {
     cottonPickerPayments: [],
     harvestSales: [],
     harvestLots: [],
+    grainEntries: [],
     mandiOverrides: {},
     wxActionLog: [],
     cropCalendarEvents: [],
@@ -78,7 +79,7 @@ const AFM_STATE_ID = 'farm';
 const AFM_ARRAY_KEYS = ['activities','cycles','fields','partners','crops','fertPlans','irrPlans',
   'pestPlans','cropSeasonPlans','loans','repayments','receivables','receivablePayments','settlements','notes',
   'reminders','tasks','inventory','inputCatalog','inputPurchases','priceRounds','tubewells','tubewellLogs','harvestLogs','harvestDist',
-  'harvestSacLogs','cottonPickings','cottonPickerPayments','harvestSales','harvestLots','khataParties','khataEntries',
+  'harvestSacLogs','cottonPickings','cottonPickerPayments','harvestSales','harvestLots','grainEntries','khataParties','khataEntries',
   'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail'];
 let _afmDbPromise = null;
 let _afmStorageReady = false;
@@ -1373,7 +1374,7 @@ function importData() {
         const arrayKeys = ['activities','cycles','fields','partners','crops','fertPlans','irrPlans',
           'pestPlans','cropSeasonPlans','loans','repayments','receivables','receivablePayments','settlements','notes',
           'reminders','tasks','inventory','tubewells','tubewellLogs','harvestLogs','harvestDist',
-          'harvestSacLogs','cottonPickings','cottonPickerPayments','harvestSales','harvestLots',
+          'harvestSacLogs','cottonPickings','cottonPickerPayments','harvestSales','harvestLots','grainEntries',
           'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail','khataParties','khataEntries'];
         arrayKeys.forEach(k => { if(!Array.isArray(S[k])) S[k] = []; });
         if(typeof S.mandiOverrides !== 'object' || Array.isArray(S.mandiOverrides)) S.mandiOverrides = {};
@@ -1591,6 +1592,7 @@ function exportLedgerExcel() {
   const ws2 = XLSX.utils.json_to_sheet(summaryRows);
   ws2['!cols'] = [{wch:28},{wch:20}];
   XLSX.utils.book_append_sheet(wb, ws2, 'Summary');
+  if(typeof sgExcelSheets === 'function') sgExcelSheets(wb);
   const date = todayStr();
   const wbout = XLSX.write(wb, {bookType:'xlsx', type:'array'});
   const blob = new Blob([wbout], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
@@ -1663,6 +1665,7 @@ function exportLedgerPDF() {
   doc.setTextColor(27,94,32); doc.setFontSize(8); doc.setFont('helvetica','bold');
   const fin = farmFinancialSummary();
   doc.text(`Revenue: ${currency} ${Math.round(fin.rev).toLocaleString()}   Shared Exp: ${currency} ${Math.round(fin.sharedExp).toLocaleString()}   Owner Net: ${currency} ${Math.round(fin.ownerNet).toLocaleString()}   ${partnerName} Net: ${currency} ${Math.round(fin.partnerNet).toLocaleString()}`, 12, y+1);
+  if(typeof sgPdfSection === 'function') sgPdfSection(doc, y + 8, {x:10, w:277, bottom:188});
   saveFileToDevice(doc.output('blob'), `afm-ledger-${date}.pdf`);
 }
 
@@ -1821,6 +1824,7 @@ function exportSettlementExcel() {
   const ws4 = XLSX.utils.json_to_sheet(summaryRows);
   ws4['!cols'] = [{wch:24},{wch:24}];
   XLSX.utils.book_append_sheet(wb, ws4, 'Balance Summary');
+  if(typeof sgExcelSheets === 'function') sgExcelSheets(wb);
 
   const date = todayStr();
   const wbout = XLSX.write(wb, {bookType:'xlsx', type:'array'});
@@ -1931,6 +1935,7 @@ function exportSettlementPDF() {
   });
   if(!payRows.length){doc.setTextColor(120,120,120);doc.setFontSize(8);doc.text('No settlement payments recorded.',12,y);}
 
+  if(typeof sgPdfSection === 'function') sgPdfSection(doc, y, {x:10, w:190, bottom:270});
   saveFileToDevice(doc.output('blob'), `afm-settlement-${date}.pdf`);
 }
 
@@ -3003,17 +3008,55 @@ function renderDash() {
 // ================================================================
 const GRAIN_HELD_OWNER = ['Owner/Home','Send Home Pending'];
 
+// ---- Seed and grain expenses in kg (see seed-grain.js) -------------------------------------------------------
+// A harvest entry keeps its full weight. Seed returned to a contributor and grain expenses paid in kind are
+// listed on the entry as grainDeductions [{entryId, kg}] so settlement can return seed and split only the remainder.
+function afmGrossKg(a) {
+  const k = Number(a && a.kg);
+  if(k > 0) return k;
+  return Math.round((Number(a && a.amount) || 0) * 40 * 1000) / 1000;
+}
+function afmDeductionList(a) {
+  return Array.isArray(a && a.grainDeductions) ? a.grainDeductions.filter(d => d && d.entryId && Number(d.kg) > 0) : [];
+}
+function afmSeedReturns(a) {
+  const entries = new Map((S.grainEntries || []).filter(e => e && e.kind === 'seed').map(e => [String(e.id), e]));
+  return afmDeductionList(a).map(d => {
+    const entry = entries.get(String(d.entryId));
+    return entry ? {partyId: String(entry.partnerId || 'owner'), kg: Number(d.kg)} : null;
+  }).filter(Boolean);
+}
+function afmDeductedKg(a) {
+  const sum = afmDeductionList(a).reduce((n, d) => n + Number(d.kg), 0);
+  return Math.round(Math.min(afmGrossKg(a), sum) * 1000) / 1000;
+}
+function afmNetKg(a) { return Math.round((afmGrossKg(a) - afmDeductedKg(a)) * 1000) / 1000; }
+
+// One key per crop cycle (or per crop when the harvest has no cycle). Grain stock, settlement positions and the
+// seed / grain-expense account all group by it, so they can never disagree about which heap an entry belongs to.
+function afmGrainKeyOf(a) {
+  const cyc = findCycleForActivity(a);
+  const cropId = afmCropIdFor(a);
+  const cropKey = cropId ? `id:${cropId}` : a.cropReferenceUnresolved ? `unresolved:${a.id||a.sourceId||'unknown'}` : `label:${a.crop||'Unknown'}`;
+  return {cyc: cyc || null, cropId, key: cyc ? 'c:' + cyc.id : 'k:' + cropKey};
+}
+
 // Split one Harvest entry (in Maund) into where the grain is now
 function grainBucket(a) {
   const total = Number(a.amount) || 0;
   const sold = Math.min(total, Number(a.soldQty) || 0);
-  const rest = total - sold;
+  const taken = Math.min(total - sold, afmDeductedKg(a) / 40);   // seed handed back / grain expenses
+  const rest = total - sold - taken;
   const al = a.allocation || 'Unassigned';
-  const out = {total, sold, ownerHeld:0, partnerHeld:0, stored:0, unassigned:0};
+  const out = {total, sold, taken, ownerHeld:0, partnerHeld:0, stored:0, unassigned:0};
   if(GRAIN_HELD_OWNER.includes(al)) out.ownerHeld = rest;
   else if(al === 'Partner') out.partnerHeld = rest;
   else if(al === 'Store') out.stored = rest;
   else out.unassigned = rest;
+  afmSeedReturns(a).forEach(r => {
+    if(r.partyId === 'owner') out.ownerHeld += r.kg / 40;
+    else out.partnerHeld += r.kg / 40;
+  });
   return out;
 }
 
@@ -3021,19 +3064,16 @@ function grainBucket(a) {
 function grainStockRows() {
   const map = {};
   (S.activities || []).filter(a => a.type === 'Harvest' && a.unit === 'Maund' && Number(a.amount) > 0).forEach(a => {
-    const cyc = findCycleForActivity(a);
-    const cropId=afmCropIdFor(a);
-    const cropKey=cropId?`id:${cropId}`:a.cropReferenceUnresolved?`unresolved:${a.id||a.sourceId||'unknown'}`:`label:${a.crop||'Unknown'}`;
-    const key = cyc ? 'c:' + cyc.id : 'k:' + cropKey;
+    const {cyc, cropId, key} = afmGrainKeyOf(a);
     if(!map[key]) map[key] = {
       key, cycle: cyc || null, crop: cyc ? cyc.crop : (a.crop || 'Unknown'),
       cropId:cyc?afmCropIdFor(cyc):cropId,
       label: cyc ? `${cyc.emoji || ''} ${cyc.crop} - ${(cyc.fields || []).join('+')}`.trim() : (a.crop || 'Unknown'),
-      total:0, sold:0, ownerHeld:0, partnerHeld:0, stored:0, unassigned:0,
+      total:0, sold:0, taken:0, ownerHeld:0, partnerHeld:0, stored:0, unassigned:0,
       ownerPct: cyc ? arrangementOwnerPct(cyc.id) : 50,
     };
     const b = grainBucket(a);
-    ['total','sold','ownerHeld','partnerHeld','stored','unassigned'].forEach(k => { map[key][k] += b[k]; });
+    ['total','sold','taken','ownerHeld','partnerHeld','stored','unassigned'].forEach(k => { map[key][k] += b[k]; });
   });
   return Object.values(map).sort((x, y) => y.total - x.total);
 }
@@ -3097,10 +3137,10 @@ function grainStockPanelHtml(cropFilter) {
   return `<div style="font-size:12px;font-weight:700;color:var(--g7);margin:6px 0">📦 Grain Stock (Maund)</div>
     <div style="overflow-x:auto;border:1px solid var(--g2);border-radius:10px;margin-bottom:10px">
     <table style="width:100%;border-collapse:collapse;font-size:12px">
-      <thead><tr style="background:var(--g1);color:var(--g4)"><th style="padding:6px 8px;text-align:left">Crop / Cycle</th><th style="padding:6px 5px;text-align:right">Total</th><th style="padding:6px 5px;text-align:right">Sold</th><th style="padding:6px 5px;text-align:right">Stored</th><th style="padding:6px 5px;text-align:right">You</th><th style="padding:6px 5px;text-align:right">Partner</th><th style="padding:6px 5px;text-align:right">Open</th></tr></thead>
-      <tbody>${rows.map(r => `<tr style="border-top:1px solid var(--g1)"><td style="padding:6px 8px;font-weight:600">${esc(r.label)}</td>${cell(r.total)}${cell(r.sold)}${cell(r.stored)}${cell(r.ownerHeld)}${cell(r.partnerHeld)}${cell(r.unassigned)}</tr>`).join('')}</tbody>
+      <thead><tr style="background:var(--g1);color:var(--g4)"><th style="padding:6px 8px;text-align:left">Crop / Cycle</th><th style="padding:6px 5px;text-align:right">Total</th><th style="padding:6px 5px;text-align:right">Sold</th><th style="padding:6px 5px;text-align:right">Seed / exp.</th><th style="padding:6px 5px;text-align:right">Stored</th><th style="padding:6px 5px;text-align:right">You</th><th style="padding:6px 5px;text-align:right">Partner</th><th style="padding:6px 5px;text-align:right">Open</th></tr></thead>
+      <tbody>${rows.map(r => `<tr style="border-top:1px solid var(--g1)"><td style="padding:6px 8px;font-weight:600">${esc(r.label)}</td>${cell(r.total)}${cell(r.sold)}${cell(r.taken)}${cell(r.stored)}${cell(r.ownerHeld)}${cell(r.partnerHeld)}${cell(r.unassigned)}</tr>`).join('')}</tbody>
     </table></div>
-    <div style="font-size:12px;color:var(--g4);margin-bottom:8px">Open = not yet allocated to You, Partner, Store or Sale. Allocate sacs in the register to close the gap.</div>`;
+    <div style="font-size:12px;color:var(--g4);margin-bottom:8px">Open = not yet allocated to You, Partner, Store or Sale. Seed / exp. = grain handed back as seed or paid as a grain expense (see Seed &amp; Grain in the Ledger). Allocate sacs in the register to close the gap.</div>`;
 }
 
 function hdPrefillFromRegister() {
@@ -4822,6 +4862,7 @@ let ledgerFilter = 'all';
 
 function renderLedger(filter) {
   if(filter !== undefined) ledgerFilter = filter;
+  if(typeof sgRenderLedgerSection === 'function') sgRenderLedgerSection();   // the kg section (seed, grain expenses)
   // Harvest/yield entries live in the separate Harvest Ledger page
   const acts = S.activities.filter(a => a.type !== 'Harvest').sort((a,b) => b.date.localeCompare(a.date));
   let filtered = ledgerFilter === 'all' ? acts : acts.filter(a => a.type.toLowerCase().includes(ledgerFilter));
@@ -4973,7 +5014,7 @@ function editAct(id, focusItem) {
       <div class="sub">Change the bill total directly, or enter quantity and rate to calculate it.</div>
     </div>
     <div class="fg"><label class="fl">${isH?'Amount (Maund)':`Amount (${esc(afmCurrencyLabel())})`}</label><input class="fi" type="number" id="ea-amount" value="${a.amount}" placeholder="0" ${afmEditManagedBy(a)?'readonly':''} oninput="markEditExpenseTotalManual();eaPayerSync()">${afmEditManagedBy(a)?`<div class="sub" style="margin-top:3px">${esc(afmEditManagedNote(a))}</div>`:''}</div>
-    <div class="fg"><label class="fl">Unit</label><select class="fsel" id="ea-unit"><option value="money" ${afmIsMoneyActivity(a)?'selected':''}>${esc(afmCurrencyLabel())}</option><option value="Maund" ${a.unit==='Maund'?'selected':''}>Maund</option></select></div>
+    <div class="fg"><label class="fl">Unit</label><select class="fsel" id="ea-unit" disabled>${isH?`<option value="Maund" selected>Maund</option>`:`<option value="money" selected>${esc(afmCurrencyLabel())}</option>`}</select></div>
     <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="ea-date" value="${a.date}" ${afmEditManagedBy(a)?'readonly':''}></div>
     ${afmEditItemDetailsBox(a)}
     <div class="fg"><label class="fl">Note</label><input class="fi" id="ea-note" value="${esc(a.note||'')}" placeholder="optional"></div>

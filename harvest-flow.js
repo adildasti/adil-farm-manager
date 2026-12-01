@@ -34,6 +34,8 @@ function hfKgOf(a) {
   if(k > 0) return k;
   return Math.round((Number(a && a.amount) || 0) * HF_KG_PER_MND * 1000) / 1000;
 }
+// Kg of this entry still in the heap: the scale weight minus seed handed back and grain expenses (see seed-grain.js)
+function hfNetKgOf(a) { return afmNetKg(a); }
 function hfHolderOf(a) {
   const al = (a && a.allocation) || 'Unassigned';
   if(al === 'Owner/Home' || al === 'Send Home Pending') return 'owner';
@@ -148,7 +150,8 @@ function hfEntitleInfo(a) {
 function hfEntitle(a) { return hfEntitleInfo(a).ent; }
 
 // Physical grain handed to You / partners versus what each is entitled to.
-//   pool = distributed, unsold grain of one crop cycle, entitled by the cycle arrangement
+//   pool = distributed, unsold grain of one crop cycle, entitled by the cycle arrangement,
+//          plus seed physically returned to its contributor
 //   lot  = a lot where one party took everything and the others get a fixed kg
 // excessKg > 0 means the party holds more than its share (it owes); < 0 means it is owed.
 function hfPositions() {
@@ -158,26 +161,34 @@ function hfPositions() {
   grainStockRows().forEach(r => { stock[r.key] = r; });
   const dists = (S.harvestDist || []).filter(d => d.offsetBalance);
   (S.activities || []).forEach(a => {
-    if(a.type !== 'Harvest' || a.unit !== 'Maund' || !(Number(a.amount) > 0) || a.lotId) return;
-    if(Number(a.soldQty) > 0) return;
+    if(a.type !== 'Harvest' || a.unit !== 'Maund' || !(Number(a.amount) > 0)) return;
+    const seedReturns = afmSeedReturns(a);
+    const locked = hfLocked(a);
+    if(locked && !seedReturns.length) return;
     const h = hfHolderOf(a);
-    if(h !== 'owner' && !hfIsPartner(h)) return;          // store / unassigned / sold: nobody has taken it
-    const kg = hfKgOf(a);
-    const cyc = findCycleForActivity(a);
-    const cropId=afmCropIdFor(a);
-    const cropKey=cropId?`id:${cropId}`:a.cropReferenceUnresolved?`unresolved:${a.id||a.sourceId||'unknown'}`:`label:${a.crop||'Unknown'}`;
-    const key = cyc ? 'c:' + cyc.id : 'k:' + cropKey;
+    const hasHolder = h === 'owner' || hfIsPartner(h);
+    const kg = !locked && hasHolder ? hfNetKgOf(a) : 0;
+    if(!(kg > 0) && !seedReturns.length) return;             // nothing held by a partner and no seed returned
+    const {cyc, cropId, key} = afmGrainKeyOf(a);
     const p = pools[key] || (pools[key] = {
       kind: 'pool', key, cycle: cyc || null, crop: cyc ? cyc.crop : (a.crop || 'Unknown'), cropId:cyc?afmCropIdFor(cyc):cropId, fieldIds:[],
       label: cyc ? `${cyc.emoji || ''} ${cyc.crop} - ${(cyc.fields || []).join('+')}`.trim() : (a.crop || 'Unknown'),
       totalKg: 0, held: {}, ent: {}, unresolved: false,
     });
-    p.fieldIds.push(...afmFieldIdsFor(a));
-    p.totalKg += kg;
-    p.held[h] = (p.held[h] || 0) + kg;
-    const info = hfEntitleInfo(a), e = info.ent;
-    if(info.unresolved) p.unresolved = true;
-    Object.keys(e).forEach(k => { p.ent[k] = (p.ent[k] || 0) + kg * e[k] / 100; });
+    if(kg > 0) {
+      p.fieldIds.push(...afmFieldIdsFor(a));
+      p.totalKg += kg;
+      p.held[h] = (p.held[h] || 0) + kg;
+      const info = hfEntitleInfo(a), e = info.ent;
+      if(info.unresolved) p.unresolved = true;
+      Object.keys(e).forEach(k => { p.ent[k] = (p.ent[k] || 0) + kg * e[k] / 100; });
+    }
+    seedReturns.forEach(r => {
+      p.totalKg += r.kg;
+      p.held[r.partyId] = (p.held[r.partyId] || 0) + r.kg;
+      p.seedEnt = p.seedEnt || {};
+      p.seedEnt[r.partyId] = (p.seedEnt[r.partyId] || 0) + r.kg;
+    });
   });
   Object.keys(pools).forEach(key => {
     const p = pools[key];
@@ -185,12 +196,22 @@ function hfPositions() {
     p.rate = rr.rate; p.rateSrc = rr.src;
     const targetFieldIds=[...new Set(p.cycle?afmFieldIdsFor(p.cycle):p.fieldIds)];
     p.covered = dists.some(d => afmPartnerSplitCovers(d, p.cropId, targetFieldIds, p.cycle));
+    // Seed that could not be given back in grain (harvest too small) and was agreed to be settled in money:
+    // the contributor is owed those kg by everyone in proportion to their shares.
+    p.shortfalls = typeof sgShortfallsFor === 'function' ? sgShortfallsFor(key) : [];
+    p.shortfalls.forEach(f => {
+      const total = Object.keys(p.ent).reduce((n, k) => n + p.ent[k], 0);
+      if(!(total > 0)) return;
+      Object.keys(p.ent).forEach(k => { p.ent[k] -= f.kg * p.ent[k] / total; });
+      p.ent[f.partyId] = (p.ent[f.partyId] || 0) + f.kg;
+    });
+    Object.keys(p.seedEnt || {}).forEach(k => { p.ent[k] = (p.ent[k] || 0) + p.seedEnt[k]; });
     p.parties = hfPartyValues(p.held, p.ent, (p.covered || p.unresolved) ? 0 : p.rate);
     items.push(p);
   });
   (S.harvestLots || []).forEach(l => {
     const acts = (S.activities || []).filter(a => a.lotId === l.id);
-    const totalKg = acts.reduce((n, a) => n + hfKgOf(a), 0) || Number(l.totalKg) || 0;
+    const totalKg = acts.reduce((n, a) => n + hfNetKgOf(a), 0) || Number(l.totalKg) || 0;
     const fixed = (l.fixed || []).filter(f => Number(f.kg) > 0);
     const sumFixed = fixed.reduce((n, f) => n + Number(f.kg), 0);
     const sumDel = fixed.reduce((n, f) => n + (Number(f.deliveredKg) || 0), 0);
@@ -777,7 +798,7 @@ function hlRenderSelBar() {
   if(!bar) return;
   if(!hlSel.size) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
   const acts = hlSelectedActs();
-  const kg = acts.reduce((n, a) => n + hfKgOf(a), 0);
+  const kg = acts.reduce((n, a) => n + hfNetKgOf(a), 0);
   bar.classList.remove('hidden');
   bar.innerHTML = `<div class="hf-sel-info">${acts.length} selected - ${Math.round(kg * 10) / 10} kg - ${round1(kg / HF_KG_PER_MND)} mnd</div>
     <div class="hf-sel-btns"><button class="pri" onclick="hlOpenAssign()">Assign</button><button onclick="hlOpenSale()">Sell</button><button onclick="hlOpenLot()">Lot split</button><button class="ghost" onclick="hlClear()">Clear</button></div>`;
@@ -852,7 +873,7 @@ function renderHarvestLedger() {
         const title = a.source === 'harvestSac' ? ((log && log.seq) || 'Sac') : a.source === 'cottonPicking' ? ((log && log.picker) || 'Picker') : 'Manual harvest';
         html += `<div class="hf-row ${on ? 'on' : ''} ${locked ? 'dim' : ''}" data-hl="${a.id}" onclick="hlToggle(${jsq(a.id)})">
           <div class="hf-box">${on ? '✓' : ''}</div>
-          <div class="hf-main"><b>${esc(title)} - ${round1(hfKgOf(a))} kg</b><small>${esc((a.fields || []).join(', '))}${a.crop ? ' - ' + esc(a.crop) : ''}</small></div>
+          <div class="hf-main"><b>${esc(title)} - ${round1(hfKgOf(a))} kg</b><small>${esc((a.fields || []).join(', '))}${a.crop ? ' - ' + esc(a.crop) : ''}</small>${typeof sgRowNote === 'function' ? sgRowNote(a) : ''}</div>
           <span class="hr-badge ${hfStatusClass(st)}">${esc(hfStatusLabel(st, a))}</span>
           <button class="hf-edit" aria-label="Edit entry" onclick="event.stopPropagation();openHarvestLedgerEntry(${jsq(a.id)})">✎</button></div>`;
       });
@@ -882,7 +903,7 @@ function hlOpenAssign() {
 }
 function hlAssign(holder) {
   let n = 0, skipped = 0, kg = 0;
-  hlSelectedActs().forEach(a => { if(hfLocked(a)) { skipped++; return; } hfSetHolder(a, holder); n++; kg += hfKgOf(a); });
+  hlSelectedActs().forEach(a => { if(hfLocked(a)) { skipped++; return; } hfSetHolder(a, holder); n++; kg += hfNetKgOf(a); });
   hlSel.clear();
   save(); closeGenericModal(); hfRefreshViews();
   const who = holder === 'store' ? 'the combined store' : holder === 'open' ? 'unassigned' : hfPartyName(holder);
@@ -903,13 +924,13 @@ function hlOpenSale(saleId) {
   const skipped = editing ? 0 : hlSel.size - acts.length;
   const crops = [...new Set(acts.map(a => a.crop || ''))];
   if(crops.length > 1) { toast('Sell one crop at a time. You selected: ' + crops.filter(Boolean).join(', ')); return; }
-  const grossKg = Math.round(acts.reduce((n, a) => n + hfKgOf(a), 0) * 1000) / 1000;
+  const grossKg = Math.round(acts.reduce((n, a) => n + hfNetKgOf(a), 0) * 1000) / 1000;
   const parties = hfParties();
   let defPct = {};
   if(editing) (editing.shares || []).forEach(s => { defPct[s.partyId] = s.pct; });
   else {
     const w = {}; parties.forEach(p => { w[p.id] = 0; });
-    acts.forEach(a => { const e = hfEntitle(a); parties.forEach(p => { w[p.id] += hfKgOf(a) * (e[p.id] || 0) / 100; }); });
+    acts.forEach(a => { const e = hfEntitle(a); parties.forEach(p => { w[p.id] += hfNetKgOf(a) * (e[p.id] || 0) / 100; }); });
     parties.forEach(p => { defPct[p.id] = grossKg > 0 ? Math.round(w[p.id] * 100 / grossKg * 100) / 100 : 0; });
   }
   _hsale = {editId: editing ? editing.id : '', actIds: acts.map(a => a.id), grossKg, crop: crops[0] || '', parties, mode: 'pct', vals: defPct, rest: 'owner'};
@@ -1042,7 +1063,7 @@ function hfSaleKhata(sale) {
 function hfSaleApply(sale) {
   const am = hfActMap(true);
   const acts = sale.actIds.map(id => am.get(id)).filter(Boolean);
-  acts.forEach(a => { a.allocation = 'Sale'; a.holderId = ''; a.soldQty = a.amount; a.saleId = sale.id; hfMirror(a); });
+  acts.forEach(a => { a.allocation = 'Sale'; a.holderId = ''; a.soldQty = afmNetKg(a) / HF_KG_PER_MND; a.saleId = sale.id; hfMirror(a); });
   const fields = [...new Set(acts.flatMap(a => a.fields || []))];
   const fieldIds = [...new Set(acts.flatMap(a => afmFieldIdsFor(a)))];
   const cycleId = (acts.find(a => a.cycleId) || {}).cycleId || inferCycleId(fields, sale.crop, sale.date, '', fieldIds);
@@ -1121,7 +1142,7 @@ function hlOpenLot(lotId) {
   if(!acts.length) { toast(editing ? 'The lot has no entries' : 'Select entries that are not already sold or in a lot'); return; }
   const crops = [...new Set(acts.map(a => a.crop || ''))];
   if(crops.length > 1) { toast('A lot is one crop. You selected: ' + crops.filter(Boolean).join(', ')); return; }
-  const totalKg = Math.round(acts.reduce((n, a) => n + hfKgOf(a), 0) * 1000) / 1000;
+  const totalKg = Math.round(acts.reduce((n, a) => n + hfNetKgOf(a), 0) * 1000) / 1000;
   const parties = hfParties();
   const vals = {};
   if(editing) (editing.fixed || []).forEach(f => { vals[f.partyId] = {kg: f.kg, del: f.deliveredKg || 0}; });
@@ -1213,7 +1234,7 @@ function hlRenderExtra(crop) {
   if(lots.length) {
     html += '<div class="hf-sect">Lots (fixed-weight splits)</div>' + lots.map(l => {
       const acts = (S.activities || []).filter(a => a.lotId === l.id);
-      const tot = acts.reduce((n, a) => n + hfKgOf(a), 0) || l.totalKg;
+      const tot = acts.reduce((n, a) => n + hfNetKgOf(a), 0) || l.totalKg;
       const fx = (l.fixed || []).reduce((n, f) => n + Number(f.kg), 0);
       return `<div class="hf-card lot"><h4>${esc(l.name)} - ${round1(tot)} kg</h4>
         <div class="sub">${esc(hfPartyName(l.takerId))} took all ${acts.length} entries and keeps ${round1(Math.max(0, tot - fx))} kg.<br>${(l.fixed || []).map(f => `${esc(hfPartyName(f.partyId))} gets ${round1(f.kg)} kg${f.deliveredKg ? ' (' + round1(f.deliveredKg) + ' handed)' : ''}`).join(' - ')}${l.rate ? '<br>Valued at ' + fmtRs(l.rate) + '/mnd' : '<br><b style="color:#856404">No rate set: not counted in the balance yet</b>'}</div>
@@ -1239,8 +1260,9 @@ function renderSettlementGrain() {
   if(!el) return;
   const items = hfPositions();
   const sales = S.harvestSales || [];
+  const sgHtml = typeof sgAccountsHtml === 'function' ? sgAccountsHtml() : '';   // seed & grain expenses in kg, before the split
   if(!items.length && !sales.length) {
-    el.innerHTML = '<div style="text-align:center;padding:12px;font-size:13px;color:var(--g4)">Nothing assigned yet. Push the register to the Harvest Ledger, then assign grain to You or a partner, sell it, or split a lot.</div>';
+    el.innerHTML = sgHtml + '<div style="text-align:center;padding:12px;font-size:13px;color:var(--g4)">Nothing assigned yet. Push the register to the Harvest Ledger, then assign grain to You or a partner, sell it, or split a lot.</div>';
     return;
   }
   const parties = hfParties();
@@ -1252,7 +1274,7 @@ function renderSettlementGrain() {
     (s.shares || []).forEach(sh => { if(tot[sh.partyId]) tot[sh.partyId].share += (s.amount || 0) * sh.pct / 100; });
     if(tot[s.receivedBy || 'owner']) tot[s.receivedBy || 'owner'].cash += s.amount || 0;
   });
-  let html = `<div class="hf-card" style="border-left-color:var(--gm)"><h4>Per party</h4>
+  let html = sgHtml + `<div class="hf-card" style="border-left-color:var(--gm)"><h4>Per party</h4>
     <table class="hf-tbl"><tr><th>Party</th><th>Grain taken kg</th><th>Entitled kg</th><th>Sale share Rs</th><th>Cash collected Rs</th></tr>
     ${parties.map(p => `<tr><td>${esc(p.name)}</td><td>${Math.round(tot[p.id].held).toLocaleString()}</td><td>${Math.round(tot[p.id].ent).toLocaleString()}</td><td>${Math.round(tot[p.id].share).toLocaleString()}</td><td>${Math.round(tot[p.id].cash).toLocaleString()}</td></tr>`).join('')}</table></div>`;
   // who owes whom

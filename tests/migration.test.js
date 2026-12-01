@@ -14,7 +14,7 @@ const ctx = load('app.js', [
   'afmMigrateFieldSoilProfiles',
   'afmHasAmbiguousPartnerAssignmentForActivity','afmPartnerShareRows','afmPartnerShareAmount','afmSplitMoney','afmPrimaryPartnerId','afmPartnerLabel','afmSettlementPartnerId','afmSettlementPartnerLabel','afmActivityBalanceContribution','afmBalanceUndeterminedReason','afmBalanceFromPayerAmounts','afmBalanceFromPaidBy','afmYieldPartnerRatio','afmSettlementAllocatedAmount',
   'afmAllocatedToActivity','afmSettlementItemsForPartner','afmPlanSettlementAllocations','afmMigrateSettlementAllocations','activityHasFieldOverlap','cycleMatchesActivity',
-  'afmNormalizePartnerShares','afmNormalizePartnerFieldAssignments','afmPrepareFarmState','afmApplyIdentityMigration','grainStockRows',
+  'afmNormalizePartnerShares','afmNormalizePartnerFieldAssignments','afmPrepareFarmState','afmApplyIdentityMigration','grainStockRows','afmGrainKeyOf','afmDeductedKg','afmDeductionList','afmGrossKg',
   'afmCollectIntegrityIssues'
 ], { statements:[/const AFM_ARRAY_KEYS = \[/,/let _uidSeq = 0;/], globals:{FARM_SETTINGS:{get:()=> 'PKR'},findCycleForActivity:()=>null,arrangementOwnerPct:()=>50,grainBucket:a=>({total:Number(a.amount)||0,sold:0,ownerHeld:0,partnerHeld:0,stored:0,unassigned:Number(a.amount)||0})} });
 

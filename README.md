@@ -31,6 +31,10 @@ Farm → Fields → Crop Cycles → Operations → Costs → Yield → Settlemen
 
 🤝 Harvest and settlement Record sacks or cotton at the scale, assign to owner, partner or storage, or sell and split the proceeds. Export settlements as PDF or image.
 
+🌱 Seed and grain in kg Seed contributed from your own stock is recorded in kg with no price and returned directly to that contributor from the harvest entries you choose. Grain expenses paid in grain are also recorded by kg and come off before the remaining harvest is divided by partner shares. Both appear in a separate Ledger section, Settlement and reports.
+
+Purchased seed remains in the existing **Seed (bought)** input-purchase flow, where quantity (including kg) and the PKR bill are recorded separately; it is not treated as partner seed owed back in grain.
+
 🧠 Farm Advisor Daily guidance from a built-in knowledge base of 34 crops and 7 production areas, based on your own records, field soil, weather and the prices you enter.
 
 **Optional AI Farm Guide:** Configure Gemini, Groq or OpenRouter with your own provider API key for data-bounded crop-cycle and livestock outlooks. Manual requests show an exact preview first. Automatic refresh is off by default; when enabled it updates the selected active context on Dashboard/Farm Intelligence at most once per day, with one additional update if that context's stage changes. The latest outlook appears on the dashboard. Save reports to the on-device AI notebook, ask a reviewed follow-up, or explicitly add an action to Farm Tasks. AI reports stay outside verified Farm Knowledge, backups and cloud sync; any action you add as a farm task is regular farm data.

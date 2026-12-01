@@ -92,6 +92,22 @@ test('field-now creates one field activity and no stock; store purchase creates 
   assert.equal(S.inventory[0].unit, 'kg');
 });
 
+test('purchased seed keeps its kg quantity and PKR bill in the existing purchase flow', () => {
+  const { api, S } = makeEnv();
+  S.inputCatalog.push({
+    id: 'input-wheat-seed', name: 'Wheat seed', category: 'Seed', baseUnit: 'kg',
+    units: [{ id: 'kg', label: 'kg', factor: 1 }], active: true
+  });
+  const result = api.commitDraft({
+    itemId: 'input-wheat-seed', quantity: 50, unitId: 'kg', rate: 200, total: 10000,
+    date: '2026-11-26', supplierId: 'supplier-1', paidHow: 'cash', destination: 'store', category: 'Seed'
+  });
+  assert.equal(result.ok, true);
+  assert.equal(S.inventory[0].qty, 50);
+  assert.equal(S.inventory[0].unit, 'kg');
+  assert.equal(S.inputPurchases[0].total, 10000);
+});
+
 test('invalid units are blocked and price, arithmetic, duplicate and quantity warnings are raised', () => {
   const { api, S, MARKET_INTEL } = makeEnv();
   assert.match(api.normalizeDraft(S, dapInput({ unitId: 'litre' })).error, /unit valid/);

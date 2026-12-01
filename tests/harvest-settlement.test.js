@@ -11,7 +11,7 @@ const has = (src, names) => names.filter(n => new RegExp('function\\s+' + n + '\
 const have = names => has(appSrc, names);
 const haveHf = names => has(hfSrc, names);
 
-const APP = ['afmRoundMoney','afmCurrencyLabel','afmCurrencyFractionDigits','afmSplitMoney','afmPartnerShareRows','afmClampPct','pctVal','afmHasAmbiguousPartnerAssignmentForActivity','afmFieldIdsFor','afmRefKey','afmPrimaryPartnerId','afmPartnerSplitCovers'];
+const APP = ['afmRoundMoney','afmCurrencyLabel','afmCurrencyFractionDigits','afmSplitMoney','afmPartnerShareRows','afmClampPct','pctVal','afmHasAmbiguousPartnerAssignmentForActivity','afmFieldIdsFor','afmRefKey','afmPrimaryPartnerId','afmPartnerSplitCovers','afmGrossKg','afmDeductionList','afmSeedReturns','afmDeductedKg','afmNetKg','afmGrainKeyOf'];
 function env(S) {
   const g = { S, HF_KG_PER_MND: 40, Map, Set,
     findCycleForActivity: a => (S.cycles || []).find(c => c.id === a.cycleId) || null,
@@ -19,7 +19,7 @@ function env(S) {
     afmCropIdFor: a => String((a && a.cropId) || '') };
   const app = load('app.js', have(APP), { globals: g });
   Object.assign(g, Object.fromEntries(have(APP).map(n => [n, app[n]])));
-  return load('harvest-flow.js', haveHf(['hfEntitle','hfEntitleInfo','hfPositions','hfPartyValues','hfNetTransfers','hfHolderOf','hfIsPartner','hfKgOf','hfGrainPairBalance']), { globals: g });
+  return load('harvest-flow.js', haveHf(['hfEntitle','hfEntitleInfo','hfPositions','hfPartyValues','hfNetTransfers','hfHolderOf','hfIsPartner','hfLocked','hfKgOf','hfNetKgOf','hfGrainPairBalance']), { globals: g });
 }
 const plain = x => JSON.parse(JSON.stringify(x));   // sandbox objects live in another realm
 const act = o => Object.assign({ type: 'Harvest', unit: 'Maund', cropId: 'wheat', crop: 'Wheat', fieldIds: ['f1'], fields: ['F1'], cycleId: 'c1', ownerPct: 50 }, o);

@@ -520,7 +520,7 @@ const INPUT_PURCHASES = (() => {
         <div class="fg hidden" id="${prefix}-partner-wrap"><label class="fl">Partner contributions · amount only</label>${fundingRowsHtml(prefix)}</div><div class="fg" id="${prefix}-due-wrap"><label class="fl">Your credit due date</label><input class="fi" type="date" id="${prefix}-due"></div>
         <input type="hidden" id="${prefix}-preserve-legacy-funding" value="0"><div id="${prefix}-funding-check" class="sub" style="margin-top:4px"></div>
       </div></section>
-      ${seed?`<label class="ip-own-seed"><input type="checkbox" id="${prefix}-own-seed" onchange="INPUT_PURCHASES.onOwnSeed(${jsq(prefix)})"><span><b>Farm-saved seed</b><small>Value it at the current market rate when sown.</small></span></label>`:''}
+      ${seed?`<label class="ip-own-seed"><input type="checkbox" id="${prefix}-own-seed" onchange="INPUT_PURCHASES.onOwnSeed(${jsq(prefix)})"><span><b>Farm-saved seed, valued in money</b><small>Priced at the market rate when sown. Use it only where seed is not taken back in grain (e.g. cotton). For wheat, rice etc. use Seed / grain (kg) instead.</small></span></label>`:''}
       <div id="${prefix}-status" class="ip-entry-status"></div>
     </div>`;
   }

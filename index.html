@@ -346,6 +346,7 @@
     <button onclick="exportLedgerPDF()" style="flex:1;min-width:80px;padding:8px 4px;background:#fce4ec;color:#880e4f;border:1px solid #f8bbd0;border-radius:9px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">📄 PDF</button>
     <button onclick="exportLedgerJPEG()" style="flex:1;min-width:80px;padding:8px 4px;background:#e3f2fd;color:#1565c0;border:1px solid #bbdefb;border-radius:9px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--fn)">🖼️ JPEG</button>
   </div>
+  <div id="sg-ledger-section"></div>
   <div class="timeline" id="timeline-feed"></div>
 </div>
 
@@ -384,6 +385,7 @@
     <button class="btn-s" style="margin-top:0" onclick="openHarvestDistModal()">⚖️ Partner Split</button>
     <button class="btn-s" style="margin-top:0" onclick="showPage('settlement')">Settlement</button>
     <button class="btn-s" style="margin-top:0" onclick="showPage('harvest-register')">Harvest Register</button>
+    <button class="btn-s" style="margin-top:0" onclick="showPage('ledger')">🌱 Seed &amp; Grain (kg)</button>
   </div>
   <div id="hl-summary" style="padding:0 12px"></div>
   <div class="timeline" id="hl-feed"></div>
@@ -949,7 +951,8 @@
           <div class="atb" data-type="Fertilizer" onclick="selectActType('Fertilizer')"><div class="ati">🌿</div><div class="atl">Fertilizer</div></div>
           <div class="atb" onclick="closeModalAct();openIrrigationEntry()"><div class="ati">💧</div><div class="atl">Water session</div></div>
           <div class="atb" data-type="Harvest" onclick="selectActType('Harvest')"><div class="ati">🌾</div><div class="atl">Harvest</div></div>
-          <div class="atb" data-type="Seed" onclick="selectActType('Seed')"><div class="ati">🌱</div><div class="atl">Seed</div></div>
+          <div class="atb" data-type="Seed" onclick="selectActType('Seed')"><div class="ati">🌱</div><div class="atl">Seed (bought)</div></div>
+          <div class="atb" onclick="closeModalAct();sgOpenEntry('seed')"><div class="ati">⚖️</div><div class="atl">Seed / grain (kg)</div></div>
           <div class="atb" data-type="Labor (Shared)" onclick="selectActType('Labor (Shared)')"><div class="ati">👷</div><div class="atl">Labor (Shared)</div></div>
           <div class="atb" data-type="Labor (Partner)" onclick="selectActType('Labor (Partner)')"><div class="ati">🤝</div><div class="atl">Labor (Partner)</div></div>
           <div class="atb" data-type="Labor (Owner)" onclick="selectActType('Labor (Owner)')"><div class="ati">🏠</div><div class="atl">Labor (Owner)</div></div>
@@ -1222,6 +1225,7 @@ function filterTasks(el, filter) {
 <script src="app.js?v=perf-2026-11-29"></script>
 <script src="khata.js"></script>
 <script src="harvest-flow.js"></script>
+<script src="seed-grain.js"></script>
 <script src="livestock.js"></script>
 <script src="engine.js"></script>
 <script src="price-book.js"></script>
