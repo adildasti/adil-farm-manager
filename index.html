@@ -1031,18 +1031,18 @@
           </div>
           <div class="fg" id="amount-only-cost-row"><label class="fl" id="amount-cost-label">Total Amount</label><input class="fi" type="number" inputmode="decimal" placeholder="0" id="total-cost" oninput="markExpenseTotalManual();calcDistribution()"></div>
           <div class="fg" id="paid-by-section">
-            <label class="fl" id="paid-by-label">Who actually paid?</label>
+            <label class="fl" id="paid-by-label">Who paid?</label>
             <div class="pb-row" id="paid-by-row">
-              <button class="pb-btn selected" data-val="owner" onclick="selectPaidBy(this,'owner')">🧑 You</button>
-              <button class="pb-btn" data-val="partner" onclick="selectPaidBy(this,'partner')">🤝 Partner</button>
-              <button class="pb-btn" data-val="split" onclick="selectPaidBy(this,'split')">⚖️ Split amounts</button>
+              <button class="pb-btn selected" data-val="owner" onclick="selectPaidBy(this,'owner')">🧑 Owner paid</button>
+              <button class="pb-btn" data-val="partner" onclick="selectPaidBy(this,'partner')">🤝 Partner paid</button>
+              <button class="pb-btn" data-val="split" onclick="selectPaidBy(this,'split')">⚖️ Jointly paid</button>
             </div>
             <div class="fg hidden" id="act-partner-payer-wrap" style="margin-top:8px">
               <label class="fl">Partner who paid / received</label>
               <select class="fsel" id="act-paid-partner"></select>
             </div>
             <div id="act-payer-contributions" class="hidden" style="margin-top:8px;background:#fff;border:1px solid var(--g2);border-radius:8px;padding:9px">
-              <div style="font-size:12px;color:var(--g4);margin-bottom:6px">Enter amounts each person actually paid. This is separate from the expense cost-share percentages below.</div>
+              <div style="font-size:12px;color:var(--g4);margin-bottom:6px">Type one amount and the other fills in from the total. This is separate from the cost-share percentages below.</div>
               <div id="act-payer-amount-rows"></div>
             </div>
             <div id="settlement-preview" class="hidden" style="font-size:12px;margin-top:5px;padding:6px 10px;background:var(--gp);border-radius:7px;color:var(--gm)"></div>

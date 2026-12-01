@@ -85,16 +85,73 @@ const INPUT_PURCHASES = (() => {
     const host=document.getElementById(`${prefix}-partner-funding-rows`); if(host) host.outerHTML=fundingRowsHtml(prefix,rows);
     autoOwnerFunding(prefix);
   }
-  function autoOwnerFunding(prefix) {
+  // Owner paid / Partner paid / Jointly paid. Owner and partner modes work the amounts out from the bill total;
+  // in joint mode you type one person's amount and the other is filled in as the rest.
+  function payerMode(prefix) { return document.getElementById(`${prefix}-payer-mode`)?.value || 'joint'; }
+  function payerAmountsFor(prefix) {
     const owner=document.getElementById(`${prefix}-owner-paid`), credit=document.getElementById(`${prefix}-owner-credit`);
-    if(!owner||owner.dataset.manual==='1'||document.getElementById(`${prefix}-preserve-legacy-funding`)?.value==='1') return;
     const total=num(document.getElementById(`${prefix}-total`)?.value) ?? ((num(document.getElementById(`${prefix}-qty`)?.value)||0)*(num(document.getElementById(`${prefix}-rate`)?.value)||0));
+    return {owner,credit,total:total||0,rows:readPartnerFunding(prefix)||[]};
+  }
+  function setPartnerAmount(prefix, index, value) { const el=document.getElementById(`${prefix}-partner-amount-${index}`); if(el) el.value=value; }
+  function autoOwnerFunding(prefix) {
+    const {owner,credit,total,rows}=payerAmountsFor(prefix);
+    if(!owner||document.getElementById(`${prefix}-preserve-legacy-funding`)?.value==='1') return;
+    const mode=payerMode(prefix), cr=mode==='partner'?0:(num(credit?.value)||0);
+    const partnerSum=rows.reduce((sum,row)=>sum+(num(row.amount)||0),0);
+    if(mode==='owner') {
+      owner.value=Math.max(0,round(total-cr,2));
+      rows.forEach((_,i)=>setPartnerAmount(prefix,i,''));
+      return;
+    }
+    if(mode==='partner') {
+      owner.value='0'; if(credit) credit.value='';
+      const others=rows.slice(1).reduce((sum,row)=>sum+(num(row.amount)||0),0);
+      setPartnerAmount(prefix,0,total>0?String(Math.max(0,round(total-others,2))):'');
+      return;
+    }
+    if(owner.dataset.anchor==='owner'&&owner.dataset.manual==='1') {
+      // You typed the owner's amount: with one partner the partner's amount is the rest.
+      if(rows.length<=1&&total>0) setPartnerAmount(prefix,0,String(Math.max(0,round(total-cr-(num(owner.value)||0),2))));
+      return;
+    }
+    owner.value=Math.max(0,round(total-cr-partnerSum,2));
+  }
+  function setPayerMode(prefix, mode, opts = {}) {
+    const hidden=document.getElementById(`${prefix}-payer-mode`); if(!hidden) return;
+    hidden.value=mode;
+    document.querySelectorAll(`#${prefix}-payer-row .ip-payer-btn`).forEach(btn=>btn.classList.toggle('selected',btn.dataset.val===mode));
+    const show=(id,on)=>document.getElementById(`${prefix}-${id}`)?.classList.toggle('hidden',!on);
+    show('owner-paid-wrap',mode!=='partner'); show('owner-credit-wrap',mode!=='partner'); show('due-wrap',mode!=='partner'); show('partner-wrap',mode!=='owner');
+    const owner=document.getElementById(`${prefix}-owner-paid`);
+    if(owner) { owner.readOnly=mode==='owner'; if(!opts.keep) { owner.dataset.manual=''; owner.dataset.anchor='partner'; } }
+    document.querySelectorAll(`#${prefix}-partner-wrap .btn-s, #${prefix}-partner-wrap .del-btn`).forEach(el=>el.classList.toggle('hidden',mode==='partner'));
+    if(!opts.keep) {
+      const preserve=document.getElementById(`${prefix}-preserve-legacy-funding`); if(preserve) preserve.value='0';
+      if(mode==='joint') document.querySelectorAll(`#${prefix}-partner-wrap [id^="${prefix}-partner-amount-"]`).forEach(el=>{ el.value=''; });   // start the split fresh: owner = whole bill
+      if(mode!=='owner') {   // a partner row needs someone selected
+        const rows=readPartnerFunding(prefix)||[], first=(S.partners||[]).slice().sort((a,b)=>a.name.localeCompare(b.name))[0];
+        const host=document.getElementById(`${prefix}-partner-funding-rows`);
+        if(host&&(!rows.length||(mode==='partner'&&rows.length>1))) host.outerHTML=fundingRowsHtml(prefix,[{partnerId:rows[0]?.partnerId||first?.id||'',amount:''}]);
+      }
+    }
+    const partnerAmount=document.getElementById(`${prefix}-partner-amount-0`); if(partnerAmount) partnerAmount.readOnly=mode==='partner';
+    const hint=document.getElementById(`${prefix}-payer-hint`);
+    if(hint) hint.textContent={owner:'The full bill is recorded as paid by you. Your supplier credit, if any, goes to your Khata.',
+      partner:'The full bill is recorded as paid by the partner you choose. Nothing goes to your Khata supplier debt.',
+      joint:'Type how much one person paid; the other amount fills in from the bill total.'}[mode];
+    autoOwnerFunding(prefix); updateFundingCheck(prefix);
+  }
+  function inferPayerMode(prefix) {
+    const owner=num(document.getElementById(`${prefix}-owner-paid`)?.value)||0, credit=num(document.getElementById(`${prefix}-owner-credit`)?.value)||0;
     const partners=(readPartnerFunding(prefix)||[]).reduce((sum,row)=>sum+(num(row.amount)||0),0);
-    owner.value=Math.max(0,round(total-(num(credit?.value)||0)-partners,2));
+    return partners>0&&owner===0&&credit===0?'partner':partners>0?'joint':'owner';
   }
   function markFundingEdited(prefix, field) {
     const preserve=document.getElementById(`${prefix}-preserve-legacy-funding`); if(preserve) preserve.value='0';
-    if(field==='owner') { const owner=document.getElementById(`${prefix}-owner-paid`); if(owner) owner.dataset.manual='1'; }
+    const owner=document.getElementById(`${prefix}-owner-paid`); if(!owner) return;
+    if(field==='owner') { owner.dataset.manual='1'; owner.dataset.anchor='owner'; }
+    if(field==='partner') { owner.dataset.manual=''; owner.dataset.anchor='partner'; }
   }
   function updateFundingCheck(prefix) {
     const message=document.getElementById(`${prefix}-funding-check`); if(!message) return;
@@ -266,13 +323,38 @@ const INPUT_PURCHASES = (() => {
     if (input.destination === 'store' && input.ownSeed) return {ok:false, error:'Farm-saved seed is valued when applied to a field; it is not a cash purchase into store.'};
     if (input.destination === 'store' && !incomplete && !calc.ok) return {ok:false, error:'Enter quantity and price details or mark quantity unknown.'};
     if (input.destination === 'field_now' && !incomplete && !(total > 0)) return {ok:false, error:'Enter the total or mark quantity unknown.'};
+    if (input.destination === 'store' && !incomplete && !input.ownSeed) { const conflict=stockUnitConflict(state,it,input); if(conflict) return {ok:false, error:conflict}; }
     return {ok:true, item:it, unit:u, calc, warnings, status:incomplete?'incomplete':'complete', total:round(total,2), ...funding, supplier,
       destination:input.destination === 'store' ? 'store' : 'field_now', quantityUnknown, ownSeed:!!input.ownSeed};
   }
 
+  // One product = one stock line. A purchase must land on the stock line the product already has, whether that line was linked
+  // through the catalogue, restocked before, or typed in by hand as an opening balance. Only when none exists is a new one created.
+  function stockKey(text) { return String(text||'').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g,' ').trim(); }
+  function inventoryCategoryFor(it, input = {}) {
+    return input.inventoryCategory||it.inventoryCategory||(input.category==='Spray'?'Pesticide':(input.category||(it.category==='Other input'?'Other':it.category)));
+  }
+  function findStockLine(state, it, inventoryCategory) {
+    const lines=(state.inventory||[]).filter(x=>x&&x.category!=='Equipment');
+    let hit=lines.find(x=>x.inputItemId===it.id);
+    if(!hit&&it.legacyInventoryId) hit=lines.find(x=>String(x.id)===String(it.legacyInventoryId));
+    if(hit) return hit;
+    const key=stockKey(it.name); if(!key) return null;
+    const same=lines.filter(x=>stockKey(x.name)===key&&(!x.category||!inventoryCategory||x.category===inventoryCategory||x.category==='Other'||inventoryCategory==='Other'));
+    return same.find(x=>x.status!=='finished')||same[0]||null;
+  }
+  function stockUnitConflict(state, it, input) {
+    const line=findStockLine(state,it,inventoryCategoryFor(it,input));
+    const lineUnit=String(line?.unit||'').trim().toLowerCase(), itemUnit=String(it.baseUnit||'').trim().toLowerCase();
+    if(!line||!lineUnit||!itemUnit||lineUnit===itemUnit) return '';
+    return `Your stock already lists “${line.name}” in ${line.unit}, but this item is counted in ${it.baseUnit}. Restock it from the Inventory page so the quantity is added to the same stock line instead of creating a second one.`;
+  }
+
   function applyStock(state, record, idFactory = makeId) {
     if (record.destination !== 'store' || record.status !== 'complete' || record.ownSeed) return null;
-    let inv = state.inventory.find(x => x.inputItemId === record.itemId);
+    const catalogueItem = item(record.itemId, state);
+    let inv = catalogueItem ? findStockLine(state, catalogueItem, record.inventoryCategory) : state.inventory.find(x => x.inputItemId === record.itemId);
+    if (inv && !inv.inputItemId) inv.inputItemId = record.itemId;   // remember the link so later purchases and edits find this line directly
     if (!inv) {
       inv = {id:idFactory(), inputItemId:record.itemId, name:record.itemName, category:record.inventoryCategory, status:'active', qty:0, unit:record.baseUnit, minQty:null, costPerUnit:null, purchaseDate:record.date, expiry:null, supplier:record.supplierName||'', notes:'', moves:[]};
       state.inventory.push(inv);
@@ -313,7 +395,7 @@ const INPUT_PURCHASES = (() => {
     const rec = {
       id:opts.id || input.id || makeId(), itemId:it.id, marketItemId:it.marketItemId || '', itemName:it.name, category:it.category,
       cropId:String(input.cropId || ''), crop:String(input.crop || ''), fieldIds:(input.fieldIds || []).map(String), fields:(input.fields || []).slice(), cycleId:String(input.cycleId || ''),
-      activityType:String(input.activityType || input.category || ''), inventoryCategory:input.inventoryCategory||it.inventoryCategory||(input.category==='Spray'?'Pesticide':(input.category||(it.category==='Other input'?'Other':it.category))),
+      activityType:String(input.activityType || input.category || ''), inventoryCategory:inventoryCategoryFor(it,input),
       quantity:calc.quantity ?? null, unitId:normalized.unit.id, unitLabel:normalized.unit.label, unitFactor:normalized.unit.factor,
       baseQuantity:calc.baseQuantity ?? null, baseUnit:it.baseUnit, rate:calc.rate ?? null, total:normalized.total,
       baseUnitRate:calc.baseUnitRate ?? null, marketUnitRate:calc.marketUnitRate ?? null, marketUnit:calc.marketUnit || it.quoteUnit || it.baseUnit,
@@ -427,9 +509,15 @@ const INPUT_PURCHASES = (() => {
       <div class="frow"><div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="${prefix}-date" value="${dateToday()}"></div><div class="fg"><label class="fl">Supplier / dealer in Khata</label><select class="fsel" id="${prefix}-supplier"><option value="">No supplier account</option>${supplierOptions}</select></div></div>
       </section>
       <section class="ip-section ip-funding-section"><div class="ip-section-head"><span>02</span><div><b>Who paid?</b><small>Enter actual amounts for this purchase</small></div></div>
-      <div class="ip-funding-panel"><div class="ip-funding-note">Your cash and supplier credit go to your Khata. Partner payments are recorded by person and stay separate from your supplier debt.</div>
-        <div class="frow"><div class="fg"><label class="fl">You paid now (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" inputmode="decimal" min="0" step="any" id="${prefix}-owner-paid" oninput="INPUT_PURCHASES.markFundingEdited(${jsq(prefix)},'owner');INPUT_PURCHASES.autoOwnerFunding(${jsq(prefix)});INPUT_PURCHASES.updateFundingCheck(${jsq(prefix)})"></div><div class="fg"><label class="fl">Your supplier credit (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" inputmode="decimal" min="0" step="any" id="${prefix}-owner-credit" oninput="INPUT_PURCHASES.markFundingEdited(${jsq(prefix)},'credit');INPUT_PURCHASES.autoOwnerFunding(${jsq(prefix)});INPUT_PURCHASES.updateFundingCheck(${jsq(prefix)})"></div></div>
-        <div class="fg"><label class="fl">Partner contributions · amount only</label>${fundingRowsHtml(prefix)}</div><div class="fg"><label class="fl">Your credit due date</label><input class="fi" type="date" id="${prefix}-due"></div>
+      <div class="ip-funding-panel">
+        <div class="ip-payer-row" id="${prefix}-payer-row" role="group" aria-label="Who paid">
+          <button type="button" class="ip-payer-btn selected" data-val="owner" onclick="INPUT_PURCHASES.setPayerMode(${jsq(prefix)},'owner')">🧑 Owner paid</button>
+          <button type="button" class="ip-payer-btn" data-val="partner" onclick="INPUT_PURCHASES.setPayerMode(${jsq(prefix)},'partner')">🤝 Partner paid</button>
+          <button type="button" class="ip-payer-btn" data-val="joint" onclick="INPUT_PURCHASES.setPayerMode(${jsq(prefix)},'joint')">⚖️ Jointly paid</button>
+        </div><input type="hidden" id="${prefix}-payer-mode" value="owner">
+        <div class="ip-funding-note" id="${prefix}-payer-hint">The full bill is recorded as paid by you. Partner payments are recorded by person and stay separate from your supplier debt.</div>
+        <div class="frow"><div class="fg" id="${prefix}-owner-paid-wrap"><label class="fl">You paid now (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" inputmode="decimal" min="0" step="any" id="${prefix}-owner-paid" readonly oninput="INPUT_PURCHASES.markFundingEdited(${jsq(prefix)},'owner');INPUT_PURCHASES.autoOwnerFunding(${jsq(prefix)});INPUT_PURCHASES.updateFundingCheck(${jsq(prefix)})"></div><div class="fg" id="${prefix}-owner-credit-wrap"><label class="fl">Your supplier credit (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" inputmode="decimal" min="0" step="any" id="${prefix}-owner-credit" oninput="INPUT_PURCHASES.markFundingEdited(${jsq(prefix)},'credit');INPUT_PURCHASES.autoOwnerFunding(${jsq(prefix)});INPUT_PURCHASES.updateFundingCheck(${jsq(prefix)})"></div></div>
+        <div class="fg hidden" id="${prefix}-partner-wrap"><label class="fl">Partner contributions · amount only</label>${fundingRowsHtml(prefix)}</div><div class="fg" id="${prefix}-due-wrap"><label class="fl">Your credit due date</label><input class="fi" type="date" id="${prefix}-due"></div>
         <input type="hidden" id="${prefix}-preserve-legacy-funding" value="0"><div id="${prefix}-funding-check" class="sub" style="margin-top:4px"></div>
       </div></section>
       ${seed?`<label class="ip-own-seed"><input type="checkbox" id="${prefix}-own-seed" onchange="INPUT_PURCHASES.onOwnSeed(${jsq(prefix)})"><span><b>Farm-saved seed</b><small>Value it at the current market rate when sown.</small></span></label>`:''}
@@ -573,12 +661,17 @@ const INPUT_PURCHASES = (() => {
   function setLinkedActivity(rec, input) {
     if(rec.destination!=='field_now' || rec.legacyBackfill || !(rec.total>0)) return;
     let act=rec.activityId&&S.activities.find(a=>a.id===rec.activityId);
+    // A purchase that points to a ledger entry which no longer exists had that entry deleted on purpose. Editing the purchase must never bring the cost back.
+    if(!act&&rec.activityId) return;
+    const autoNote=()=>rec.ownSeed?`Own seed · market-valued at sowing${rec.quantity>0?` · ${rec.quantity} ${rec.unitLabel}`:''}`:(rec.quantity>0?`${rec.itemName} · ${rec.quantity} ${rec.unitLabel}`:rec.itemName);
     if(!act) {
-      act={id:makeId(),type:rec.activityType||'Expense',fieldIds:rec.fieldIds||[],fields:rec.fields||[],crop:rec.crop||'',cropId:rec.cropId||'',cycleId:rec.cycleId||'',amount:rec.total,unit:'money',qty:rec.quantity,itemUnit:rec.unitLabel,itemId:rec.itemId,supplier:rec.supplierName||'',date:rec.date,note:rec.note||(rec.ownSeed?`Own seed · market-valued at sowing · ${rec.quantity} ${rec.unitLabel}`:`${rec.itemName} · ${rec.quantity} ${rec.unitLabel}`),ownerPct:rec.ownerPct??50,partnerPct:rec.partnerPct??50,paidBy:rec.paidBy||'owner',paidByPartnerId:rec.paidByPartnerId||'',inputPurchaseId:rec.id,inputPurchaseDetails:{itemId:rec.itemId,quantity:rec.quantity,unit:rec.unitLabel,rate:rec.rate,total:rec.total,supplierId:rec.supplierId,status:rec.status,ownSeed:rec.ownSeed}};
+      act={id:makeId(),type:rec.activityType||'Expense',fieldIds:rec.fieldIds||[],fields:rec.fields||[],crop:rec.crop||'',cropId:rec.cropId||'',cycleId:rec.cycleId||'',amount:rec.total,unit:'money',qty:rec.quantity,itemUnit:rec.unitLabel,itemId:rec.itemId,supplier:rec.supplierName||'',date:rec.date,note:rec.note||autoNote(),noteAuto:!rec.note,ownerPct:rec.ownerPct??50,partnerPct:rec.partnerPct??50,paidBy:rec.paidBy||'owner',paidByPartnerId:rec.paidByPartnerId||'',inputPurchaseId:rec.id,inputPurchaseDetails:{itemId:rec.itemId,quantity:rec.quantity,unit:rec.unitLabel,rate:rec.rate,total:rec.total,supplierId:rec.supplierId,status:rec.status,ownSeed:rec.ownSeed}};
       if(typeof syncCycleFromActivity==='function') syncCycleFromActivity(act);
       S.activities.unshift(act); rec.activityId=act.id;
     } else if(!rec.legacyBackfill) {
       act.amount=rec.total; act.date=rec.date; act.qty=rec.quantity; act.itemUnit=rec.unitLabel; act.itemId=rec.itemId; act.supplier=rec.supplierName||''; act.inputPurchaseId=rec.id;
+      // keep the generated note in step with the purchase; a note the person wrote themselves is left alone
+      if(act.noteAuto||!act.note||act.note.startsWith(`${rec.itemName} · `)) { act.note=rec.note||autoNote(); act.noteAuto=!rec.note; }
       act.inputPurchaseDetails={itemId:rec.itemId,quantity:rec.quantity,unit:rec.unitLabel,rate:rec.rate,total:rec.total,supplierId:rec.supplierId,status:rec.status,ownSeed:rec.ownSeed};
     }
     if(rec.fundingModelV1) {
@@ -639,8 +732,17 @@ const INPUT_PURCHASES = (() => {
     return result;
   }
 
+  // A second tap on Save a moment after the first must not record the same purchase (and add its stock) twice.
+  let lastSubmit={sig:'',at:0};
+  function repeatedSubmit(input) {
+    const sig=JSON.stringify([input.itemId,input.date,input.quantity,input.rate,input.total,input.destination,input.supplierId,input.fieldIds,input.ownerPaidAmount,input.partnerContributions]);
+    const now=Date.now(), repeated=sig===lastSubmit.sig&&now-lastSubmit.at<2500;
+    lastSubmit={sig,at:now};
+    return repeated;
+  }
   function saveActivityPurchase() {
     const input=collectContext('apf',actType);
+    if(repeatedSubmit(input)) return {ok:false,duplicate:true};
     if(!input.itemId) { toast('Choose an input from the catalogue.'); return {ok:false}; }
     if(input.destination==='field_now' && !input.fieldIds.length) { toast('Select at least one field for an input used now.'); return {ok:false}; }
     const result=confirmAndCommit(input);
@@ -678,7 +780,8 @@ const INPUT_PURCHASES = (() => {
         }
         if(preserve) preserve.value='1';
       }
-      if(document.getElementById('ap-owner-paid')) document.getElementById('ap-owner-paid').dataset.manual=old.fundingModelV1?'1':'';
+      if(document.getElementById('ap-owner-paid')) { const o=document.getElementById('ap-owner-paid'); o.dataset.manual=old.fundingModelV1?'1':''; if(old.fundingModelV1) o.dataset.anchor='owner'; }
+      setPayerMode('ap',inferPayerMode('ap'),{keep:true});
       if(old.quantityUnknown) document.getElementById('ap-unknown').checked=true;
       if(old.ownSeed && document.getElementById('ap-own-seed')) document.getElementById('ap-own-seed').checked=true;
       recalculate('ap'); updateFundingCheck('ap');
@@ -749,6 +852,7 @@ const INPUT_PURCHASES = (() => {
     const selectedItem=item(document.getElementById('ap-item')?.value);
     const input=readForm('ap',old?.activityType||selectedItem?.category||'');
     if(old?.legacyBackfill&&input.destination!=='field_now') { toast('Backfilled historical field costs must stay linked to their original field activity.'); return {ok:false}; }
+    if(!id&&repeatedSubmit(input)) return {ok:false,duplicate:true};
     const result=confirmAndCommit(input,id?{id}:{});
     if(result.ok) { save(); closeGenericModal(); refreshViews(); if(typeof afmHistoryReturnIfAny==='function') afmHistoryReturnIfAny(result.record.id); toast(result.record.status==='incomplete'?'Saved as incomplete; no stock or quote added.':'Purchase saved.'); }
     else if(result.error) toast(`⚠️ ${result.error}`);
@@ -840,6 +944,7 @@ const INPUT_PURCHASES = (() => {
   }
   function saveBackfill(activityId) {
     const act=S.activities.find(a=>a.id===activityId); if(!act) return;
+    if(act.inputPurchaseId&&S.inputPurchases.some(p=>p.id===act.inputPurchaseId)) { toast('This entry already has purchase details.'); return; }   // never attach a second purchase to one cost
     const input=readForm('ap',act.type); input.legacyBackfill=true; input.activityId=act.id; input.fieldIds=act.fieldIds||[]; input.fields=act.fields||[]; input.crop=act.crop||''; input.cropId=act.cropId||''; input.cycleId=act.cycleId||''; input.total=act.amount;
     const result=confirmAndCommit(input);
     if(result.ok) { result.record.legacyBackfill=true; result.record.activityId=act.id; act.inputPurchaseId=result.record.id; act.inputPurchaseDetails={itemId:result.record.itemId,quantity:result.record.quantity,unit:result.record.unitLabel,rate:result.record.rate,total:result.record.total,supplierId:result.record.supplierId,status:result.record.status}; save(); closeGenericModal(); MARKET_INTEL.renderFullPage('market-page-body'); toast('Details attached; original field cost was preserved.'); }
@@ -848,13 +953,23 @@ const INPUT_PURCHASES = (() => {
 
   function refreshViews() { if(typeof afmRefreshInventoryViews==='function') afmRefreshInventoryViews(); else { renderInventory(); if(typeof MARKET_INTEL!=='undefined') MARKET_INTEL.renderFullPage('market-page-body'); } }
   function editPurchase(id) { const old=S.inputPurchases.find(p=>p.id===id); openModal({id,backfill:!!old?.legacyBackfill,type:old?.activityType||'Other input'}); }
+  // The one place a purchase is taken apart: stock, quote, Khata entries and every ledger link go together, so nothing is left behind.
+  // keepLedger:true leaves the linked ledger entry as a plain amount-only cost; false removes it as well (used when that entry is what the person deleted).
+  function dropPurchase(id, { keepLedger = true } = {}) {
+    const rec=S.inputPurchases.find(p=>p.id===id); if(!rec) return {ok:true,record:null};
+    const removed=removePurchase(S,id);
+    if(removed?.ok===false) return removed;
+    if(typeof MARKET_INTEL!=='undefined') MARKET_INTEL.removeSourceQuote(id);
+    if(typeof khSyncInputPurchase==='function') khSyncInputPurchase(null,id);
+    if(keepLedger) S.activities.filter(a=>a.inputPurchaseId===id).forEach(a=>{delete a.inputPurchaseId;delete a.inputPurchaseDetails;});
+    else { S.activities=S.activities.filter(a=>a.inputPurchaseId!==id); if(typeof refreshCycleHarvestState==='function') refreshCycleHarvestState(); }
+    return {ok:true,record:rec};
+  }
   function deletePurchase(id) {
     const rec=S.inputPurchases.find(p=>p.id===id); if(!rec) return;
     if(!confirm(`Delete ${rec.itemName} purchase from ${rec.date}?${rec.destination==='store'?' Stock will be adjusted.':''} Any linked field activity remains as its original amount-only cost.`)) return;
-    const removed=removePurchase(S,id);
+    const removed=dropPurchase(id);
     if(removed?.ok===false) { toast(`⚠️ ${removed.error}`); return; }
-    MARKET_INTEL.removeSourceQuote(id); if(typeof khSyncInputPurchase==='function') khSyncInputPurchase(null,id);
-    const act=S.activities.find(a=>a.inputPurchaseId===id); if(act){delete act.inputPurchaseId;delete act.inputPurchaseDetails;}
     save(); refreshViews(); if(typeof afmHistoryReturnIfAny==='function') afmHistoryReturnIfAny(id); toast('Purchase removed; linked legacy cost retained.');
   }
 
@@ -1142,6 +1257,6 @@ const INPUT_PURCHASES = (() => {
 
   return {ensureState,item,visibleCatalog,computeAmounts,warningList,normalizeDraft,applyPurchase,updatePurchase,removePurchase,reverseStock,isInputType:type=>inputTypes.has(type),
     renderActivityFields,activityDraft,readForm,collectContext,recalculate,onItemChange,onUnknown,paymentModeChanged,onOwnSeed,setDestination,setActivityMode,
-    saveActivityPurchase,openModal,openAddChoice,openRestock,ensureInventoryCatalogLink,saveModal,openCatalogModal,saveCatalogItem,listIncomplete,renderLegacyBackfill,beginBackfill,openBackfill,saveBackfill,
-    editPurchase,deletePurchase,openActivityDetails,purchaseReportRows,renderPurchaseLedger,refreshPurchaseReport,exportPurchaseReport,renderPriceRound,marketRoundStatus,priceRoundCandidates,enablePriceRounds,setPriceRoundWeekday,disablePriceRounds,onPriceReminderDone,saveRoundItem,skipPriceRound,confirmAndCommit,commitDraft};
+    setPayerMode,inferPayerMode,markFundingEdited,autoOwnerFunding,updateFundingCheck,addFundingPartnerRow,removeFundingPartnerRow,readPartnerFunding,saveActivityPurchase,openModal,openAddChoice,openRestock,ensureInventoryCatalogLink,saveModal,openCatalogModal,saveCatalogItem,listIncomplete,renderLegacyBackfill,beginBackfill,openBackfill,saveBackfill,
+    editPurchase,deletePurchase,dropPurchase,findStockLine,openActivityDetails,purchaseReportRows,renderPurchaseLedger,refreshPurchaseReport,exportPurchaseReport,renderPriceRound,marketRoundStatus,priceRoundCandidates,enablePriceRounds,setPriceRoundWeekday,disablePriceRounds,onPriceReminderDone,saveRoundItem,skipPriceRound,confirmAndCommit,commitDraft};
 })();

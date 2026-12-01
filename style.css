@@ -1516,3 +1516,9 @@ html[data-theme="light"] .net-pill.offline{background:var(--status-danger-bg);co
 .ai-notebook-more{padding:9px 13px;border-top:1px solid var(--g2)}
 @media(max-width:390px){.ai-auto-control{padding:11px}.ai-notebook-item{align-items:flex-start;flex-direction:column}.ai-notebook-actions{align-self:flex-end}.ai-dash-bottom>span{max-width:58%}}
 .pr-edit+.pr-edit{margin-left:6px}.pr-del{color:var(--rd,#b3261e)}
+
+/* Owner paid / Partner paid / Jointly paid selector in the purchase form */
+.ip-payer-row{display:flex;gap:7px;margin:2px 0 8px}
+.ip-payer-btn{flex:1;padding:10px 4px;border:1.5px solid var(--g2);border-radius:9px;background:var(--g0);font-size:12px;font-family:var(--fn);cursor:pointer;color:var(--g7);font-weight:600;transition:all .12s;text-align:center}
+.ip-payer-btn.selected{border-color:var(--gl);background:var(--gp);color:var(--accent-ink);font-weight:800}
+.ip-payer-btn:active{transform:scale(.94)}
