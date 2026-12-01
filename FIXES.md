@@ -15,6 +15,9 @@ This file records the audit changes in the current app source. It does not certi
 
 - Partner shares are represented by partner IDs and weighted across all applicable partners. Reports use “All Partners” for farm-wide totals.
 - Settlement payments identify a partner and allocate oldest-first to individual ledger transactions. Partial payments update only the amounts they cover; excess stays visibly unallocated. Ambiguous legacy lump sums across multiple partners stay unallocated until assigned.
+- Reconciliation lets you choose specific open money items or all items, make partial payments, and settle through cash, Khata, harvest, or a single linked split across those methods. Fully settled items leave the open list while their original Ledger entries remain visible with settlement status; archived statements keep a snapshot of the reconciled records.
+- Net flows between partners can be recorded directly by cash, paired linked Khata entries, or a valued harvest lot. A harvest transfer can be reversed with a linked record that restores the prior lot allocation and partner balances while preserving the original and audit history.
+- Settlement payments and yield distributions have detailed views and edit controls. Cash/Khata settlements retain their method, allocations, and linked Khata records when edited; harvest settlements use reversal and re-entry so lot history remains accurate. Narrow settlement screens wrap payment actions and leave scroll space above the fixed navigation.
 - Partner deletion is blocked while financial history or shared allocation rules still refer to that partner.
 - Yield records retain field and crop IDs, derive the agreed owner percentage from the matching crop cycle, and show the selected partner’s weighted portion.
 
@@ -44,7 +47,7 @@ This file records the audit changes in the current app source. It does not certi
 - **Branding.** Install name is now "Villicus Agritech Solutions" (matches the logo tagline; change `name` in `manifest.json` to go back). Report fallbacks say "Villicus" instead of "Farm Manager". Old "Adil Farm Manager" code comments updated. Left unchanged on purpose: the farm name shown in the header (it is the user's own setting), the `Documents/AdilFarm` backup folder, the `adil_farm_manager_db` database name and the legacy `agrivanta`/`fasorix` storage keys (renaming would orphan existing users' data), and the package ID.
 - **Android storage.** Removed the deprecated `requestLegacyExternalStorage` flag. Normal exports already fall back to cache plus the share sheet. Automatic backups now fall back to app storage when Documents is refused (Android 10), and the Backup settings text says where the copy went. Needs a check on a real Android 9/10/11+ device.
 - **Docs.** `docs/privacy-policy.html` (fill the `[PLACEHOLDERS]`, then host over HTTPS) and `docs/PLAY_DATA_SAFETY.md` (answers plus the code evidence). Not legal advice.
-- Service-worker cache is now `villicus-shell-v37` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
+- Service-worker cache is now `villicus-shell-v40` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
 
 ## Audit fixes (November 2026)
 
@@ -95,4 +98,4 @@ Rule: seed from your own stock and grain paid out at harvest are **kg, never mon
 - **One grain key.** `afmGrainKeyOf` decides which crop cycle (or crop) an entry belongs to; grain stock, settlement positions and the seed account all use it, replacing two copies of the same code.
 - **Cotton and other crops where seed is priced** keep the existing "Farm-saved seed, valued in money" option, now labelled so it is not mistaken for the kg record.
 - A partner with a seed record cannot be deleted (same protection as other financial records).
-- Tests: `tests/seed-grain.test.js` (11 unit tests of the math) and `tests/e2e/seed-grain.e2e.js` (real screens, validation, sale of a part-used sac, partner protection). Service-worker cache is `villicus-shell-v37`.
+- Tests: `tests/seed-grain.test.js` (11 unit tests of the math) and `tests/e2e/seed-grain.e2e.js` (real screens, validation, sale of a part-used sac, partner protection). Service-worker cache is `villicus-shell-v40`.
