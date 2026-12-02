@@ -9,7 +9,7 @@ const ctx = load('app.js', [
   'afmIsMoneyActivity', 'afmHasAmbiguousPartnerAssignmentForActivity', 'afmPartnerShareRows', 'afmPartnerShareAmount', 'afmSettlementPartnerId',
   'afmBalanceUndeterminedReason', 'afmBalanceFromPayerAmounts', 'afmBalanceFromPaidBy', 'afmActivityBalanceContribution',
   'afmSettlementAllocatedAmount', 'calcPartnerBalance', 'afmAllocatedToActivity', 'afmSettlementItemsForPartner', 'afmPlanSettlementAllocations', 'afmCollectIntegrityIssues',
-  'afmSeasonDateRange', 'afmActivitiesForSeason',
+  'afmSeasonDateRange', 'afmActivitiesForSeason', 'activityBelongsToCycle', 'getCycleSettlementPositions',
 ], { statements: [/let _uidSeq = 0;/, /const AFM_ARRAY_KEYS = \[/], globals: { S: { partners: [], activities: [], settlements: [] }, hfGrainPairBalance: () => 0, FARM_SETTINGS: { get: () => 'PKR' } } });
 
 const P = (id, share) => ({ id, name: id.toUpperCase(), share });
@@ -192,6 +192,28 @@ test('a split payment with no payer amounts is never offered for settlement', ()
   const plan = JSON.parse(JSON.stringify(ctx.afmPlanSettlementAllocations('p1', 'partner', 1000, undefined, S)));
   assert.equal(plan.allocations.length, 0);
   assert.equal(plan.unallocatedAmount, 1000);
+});
+
+test('crop-cycle report calculates actual payable after payer amounts and allocated settlements', () => {
+  const S = farm();
+  const cycle = {id:'rice-cycle'};
+  S.cycles = [cycle];
+  const expense = exp(Object.assign({id:'cycle-expense', cycleId:cycle.id, amount:100000, paidBy:'split'},
+    snap([owner(70000), partner('p1', 30000)])));
+  const harvestSale = sale(Object.assign({id:'cycle-sale', cycleId:cycle.id, amount:200000, paidBy:'owner'},
+    snap([owner(200000)])));
+  S.activities = [expense, harvestSale];
+  ctx.S = S;
+
+  const [position] = Array.from(ctx.getCycleSettlementPositions(cycle));
+  assert.equal(position.balance, -80000);
+  assert.equal(position.transactionCount, 2);
+
+  S.settlements = [{id:'s-cycle-sale', partnerId:'p1', from:'owner', amount:40000,
+    allocations:[{activityId:harvestSale.id, partnerId:'p1', amount:40000}]}];
+  const [afterPayment] = Array.from(ctx.getCycleSettlementPositions(cycle));
+  assert.equal(afterPayment.balance, -40000);
+  assert.equal(afterPayment.settledAmount, 40000);
 });
 
 test('balance-level closeout offsets reconcile corrections without changing the archived source records', () => {

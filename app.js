@@ -8385,6 +8385,31 @@ function getCycleProfitability(cycle) {
   };
 }
 
+function getCycleSettlementPositions(cycle) {
+  if(!cycle) return [];
+  const rows = (S.partners || []).map(partner => ({
+    partnerId:String(partner.id), partnerName:partner.name || 'Partner',
+    balance:0, transactionCount:0, settledAmount:0,
+  }));
+  (S.activities || []).forEach(activity => {
+    if(!activityBelongsToCycle(activity, cycle) || !afmIsMoneyActivity(activity)) return;
+    rows.forEach(row => {
+      const contribution = afmActivityBalanceContribution(activity, row.partnerId, S);
+      if(Math.abs(contribution) < 0.005) return;
+      const from = contribution > 0 ? 'partner' : 'owner';
+      const settled = Math.min(Math.abs(contribution), afmAllocatedToActivity(activity.id, row.partnerId, from, undefined, S));
+      row.balance += Math.sign(contribution) * (Math.abs(contribution) - settled);
+      row.settledAmount += settled;
+      row.transactionCount++;
+    });
+  });
+  return rows.map(row => ({
+    ...row,
+    balance:afmRoundMoney(row.balance),
+    settledAmount:afmRoundMoney(row.settledAmount),
+  }));
+}
+
 // ---------- Drill-down: summary -> category -> transaction ----------
 let _cplNav = [];
 let _cplCur = {view:'summary', key:''};
@@ -8463,6 +8488,18 @@ function cplRender(cycleId) {
   const body = document.getElementById('generic-modal-body');
   const title = document.getElementById('generic-modal-title');
   title.textContent = `📊 ${c.emoji} ${c.crop} - Live P&L`;
+  const settlementRows = getCycleSettlementPositions(c);
+  const settlementReport = `<div class="cpl-partner">
+    <div style="font-size:12px;font-weight:700;color:#856404;margin-bottom:8px">💳 Net payable / receivable for this cycle <span class="cpl-link">PKR only</span></div>
+    ${settlementRows.length ? settlementRows.map(row => {
+      const status = Math.abs(row.balance) < 0.01 ? 'Settled'
+        : row.balance > 0 ? `Net receivable · ${esc(row.partnerName)} owes You ${fmtRs(row.balance)}`
+        : `Net payable · You owe ${esc(row.partnerName)} ${fmtRs(Math.abs(row.balance))}`;
+      const color = Math.abs(row.balance) < 0.01 ? 'var(--gm)' : row.balance > 0 ? 'var(--bl)' : 'var(--rd)';
+      return `<div style="display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid var(--g1)"><span>${esc(row.partnerName)}<small style="display:block;color:var(--g4);font-size:11px">${row.transactionCount} linked transaction${row.transactionCount === 1 ? '' : 's'} · ${fmtRs(row.settledAmount)} settled</small></span><b style="color:${color};text-align:right">${status}</b></div>`;
+    }).join('') : '<div style="font-size:12px;color:var(--g4)">No partner money transactions are linked to this cycle.</div>'}
+    <div class="cpl-hint">Calculated from this cycle’s money transactions after their recorded settlement allocations. Grain remains a separate kg balance; farm-wide corrections or unallocated settlements are not assigned to a crop cycle.</div>
+  </div>`;
   let html = '';
 
   if(v === 'cat') {
@@ -8536,12 +8573,13 @@ function cplRender(cycleId) {
       </div>
       ${stockBlock}
       <div class="cpl-partner" onclick="cplGo(${jsq(cycleId)},'all')">
-        <div style="font-size:12px;font-weight:700;color:#856404;margin-bottom:8px">🤝 Partner Settlement <span class="cpl-link">Transactions ›</span></div>
+        <div style="font-size:12px;font-weight:700;color:#856404;margin-bottom:8px">🤝 Profit share (P&amp;L) <span class="cpl-link">Transactions ›</span></div>
         <div class="cpl-grid" style="margin:0">
           <div class="cpl-mini"><div class="cpl-tl">Owner Net</div><b style="color:${p.ownerNet >= 0 ? 'var(--gm)' : 'var(--rd)'}">${fmtRs(p.ownerNet)}</b>${p.unsoldValue ? `<div class="cpl-tl">${fmtRs(p.ownerNetInclStock)} incl. stock</div>` : ''}</div>
           <div class="cpl-mini"><div class="cpl-tl">Partner Net</div><b style="color:${p.partnerNet >= 0 ? 'var(--gm)' : 'var(--rd)'}">${fmtRs(p.partnerNet)}</b>${p.unsoldValue ? `<div class="cpl-tl">${fmtRs(p.partnerNetInclStock)} incl. stock</div>` : ''}</div>
         </div>
       </div>
+      ${settlementReport}
       ${cats.length ? `<div style="margin:12px 0"><div class="cpl-h">Cost Breakdown <span class="cpl-link" onclick="cplGo(${jsq(cycleId)},'cost')">By category ›</span></div>
         ${cats.map(([cat, amt]) => `<div class="cpl-bar" onclick="cplGo(${jsq(cycleId)},'cat',${jsq(cat)})"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:2px"><span>${cat} ›</span><span style="font-weight:600">${fmtRs(amt)}</span></div><div style="height:6px;background:var(--g2);border-radius:3px;overflow:hidden"><div style="height:100%;background:var(--gl);width:${Math.round(amt / maxCat * 100)}%;border-radius:3px"></div></div></div>`).join('')}</div>` : ''}
       ${tasks.length ? `<div style="background:var(--g1);border-radius:8px;padding:10px 12px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;font-size:12px"><span style="font-weight:600">Tasks: ${tasksDone}/${tasks.length} done</span><span style="color:var(--gl);cursor:pointer;font-weight:600" onclick="closeGenericModal();showPage('tasks')">View all →</span></div><div style="height:5px;background:var(--g2);border-radius:3px;overflow:hidden;margin-top:6px"><div style="height:100%;background:var(--gl);width:${Math.round(tasksDone / tasks.length * 100)}%;border-radius:3px"></div></div></div>` : ''}
