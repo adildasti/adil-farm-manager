@@ -109,6 +109,16 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   check('settled transaction stays in Ledger history with a settlement badge',
     dom_.getElementById('page-ledger').textContent.includes('Settled'));
 
+  const cycleReportState = ev(`JSON.stringify({activities:S.activities,partners:S.partners,cycles:S.cycles,settlements:S.settlements,partnerAdjustments:S.partnerAdjustments,fields:S.fields})`);
+  ev(`S.partners=[{id:'p',name:'Partner',share:50}]; S.fields=[]; S.cycles=[{id:'cycle-report',crop:'Rice',emoji:'🌾',fields:[],fieldIds:[],ownerPct:50,partnerPct:50}];
+    S.activities=[
+      {id:'cycle-expense',type:'Expense',unit:'money',isMoney:true,amount:100000,ownerPct:50,partnerPct:50,paidBy:'split',payerContributionsSnapshotV1:true,payerContributions:[{type:'owner',amount:70000},{type:'partner',partnerId:'p',amount:30000}],cycleId:'cycle-report',date:'2026-01-01'},
+      {id:'cycle-sale',type:'Sale',unit:'money',isMoney:true,amount:200000,ownerPct:50,partnerPct:50,paidBy:'owner',payerContributionsSnapshotV1:true,payerContributions:[{type:'owner',amount:200000}],cycleId:'cycle-report',date:'2026-01-02'}
+    ]; S.settlements=[]; S.partnerAdjustments=[]; renderCycleProfitability('cycle-report');`);
+  check('crop-cycle profitability shows actual net payable separately from profit share',
+    /Net payable.*You owe Partner.*80,000/.test(dom_.getElementById('generic-modal-body')?.textContent || ''));
+  ev(`closeGenericModal(); const cycleRestore=JSON.parse(${JSON.stringify(cycleReportState)}); Object.assign(S,cycleRestore);`);
+
   // Partner closeout: move the complete balance to Khata, archive an immutable statement,
   // reopen it with a correction, and settle the correction without changing its snapshot.
   ev(`S.activities[0].note='Original archived note'; setSettlementPartner('p'); pcoOpenSettlement('khata');`);
