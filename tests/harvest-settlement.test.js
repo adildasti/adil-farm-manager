@@ -19,7 +19,7 @@ function env(S) {
     afmCropIdFor: a => String((a && a.cropId) || '') };
   const app = load('app.js', have(APP), { globals: g });
   Object.assign(g, Object.fromEntries(have(APP).map(n => [n, app[n]])));
-  return load('harvest-flow.js', haveHf(['hfEntitle','hfEntitleInfo','hfPositions','hfPartyValues','hfNetTransfers','hfHolderOf','hfIsPartner','hfLocked','hfKgOf','hfNetKgOf','hfGrainPairBalance']), { globals: g });
+  return load('harvest-flow.js', haveHf(['hfEntitle','hfEntitleInfo','hfPositions','hfPartyValues','hfNetTransfers','hfNetKgTransfers','hfHolderOf','hfIsPartner','hfLocked','hfKgOf','hfNetKgOf','hfGrainPairBalance']), { globals: g });
 }
 const plain = x => JSON.parse(JSON.stringify(x));   // sandbox objects live in another realm
 const act = o => Object.assign({ type: 'Harvest', unit: 'Maund', cropId: 'wheat', crop: 'Wheat', fieldIds: ['f1'], fields: ['F1'], cycleId: 'c1', ownerPct: 50 }, o);
@@ -74,6 +74,18 @@ test('lot split: taker owes the undelivered fixed kg, and positions net to zero'
   const hf = env(S); const it = hf.hfPositions().find(x => x.kind === 'lot');
   assert.equal(it.parties.owner.excessKg + it.parties.p1.excessKg, 0);
   assert.deepEqual(plain(hf.hfNetTransfers([it])), [{ from: 'owner', to: 'p1', amount: 10000 }]);   // (300-100)/40*2000
+});
+
+test('kg grain settlements stay separate and do not net different crop lots together', () => {
+  const hf = env(farm());
+  const items = [
+    {key:'wheat-1', label:'Wheat', parties:{owner:{excessKg:-100},p1:{excessKg:100}}},
+    {key:'rice-1', label:'Rice', parties:{owner:{excessKg:100},p1:{excessKg:-100}}},
+  ];
+  assert.deepEqual(plain(hf.hfNetKgTransfers(items)), [
+    {key:'wheat-1',label:'Wheat',from:'p1',to:'owner',kg:100},
+    {key:'rice-1',label:'Rice',from:'owner',to:'p1',kg:100},
+  ]);
 });
 
 // ---- sales ---------------------------------------------------------------------------------------------

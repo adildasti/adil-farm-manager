@@ -57,8 +57,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   check('revenue activity carries the 30/70 split and the collector', sact && sact.ownerPct === 30 && sact.paidBy === 'partner' && sact.paidByPartnerId === 'pa' && sact.partnerShares.length === 1 && sact.partnerShares[0].partnerId === 'pa');
   check('buyer sale + part payment recorded in Khata', ev(`S.khataEntries.filter(e=>e.harvestSaleId==='${sale.id}').length`) === 2);
   // Ali collected 19500 but is entitled to 70%: he owes You 30% = 5850
-  check('settlement: collector owes You the owner share', Math.round(ev(`calcPartnerBalance('pa')`)) === 5850 + ev(`hfGrainPairBalance('pa')`), ev(`calcPartnerBalance('pa')`));
-  check('Bilal (0%) is unaffected by the sale', Math.round(ev(`calcPartnerBalance('pb')`)) === Math.round(ev(`hfGrainPairBalance('pb')`)));
+  check('sale proceeds affect the PKR partner balance independently of grain positions', Math.round(ev(`calcPartnerBalance('pa')`)) === 5850 && Math.round(ev(`calcPartnerBalance('pb')`)) === 0, ev(`calcPartnerBalance('pa')`));
 
   // 5. locked rows
   ev(`openSacHarvestModal(S.harvestSacLogs.find(l=>l.saleId).id)`); setv('hs-weight', '90'); ev(`saveSacHarvest(false)`);
@@ -83,7 +82,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   const owner = tr.find(t => t.from === 'pa' && t.to === 'owner'), bil = tr.find(t => t.from === 'pa' && t.to === 'pb');
   check('taker owes You 100 kg and Bilal 150 kg at the lot rate', owner && owner.amount === 10000 && bil && bil.amount === 15000, JSON.stringify(tr));
   // Ali also holds 1 sac (100 kg) assigned earlier in the default pool: 50/50/0.. entitlement is checked, not asserted here
-  check('settlement balance for Ali includes the grain owed to You', ev(`hfGrainPairBalance('pa')`) >= 10000);
+  check('grain positions stay in kg and do not alter the PKR balance', ev(`hfNetKgTransfers(hfPositions()).some(t=>t.from==='pa'&&t.to==='owner'&&t.kg>=100) && Math.round(calcPartnerBalance('pa'))===5850`));
   // delivering part of Bilal's weight in kind reduces what is owed
   ev(`hlOpenLot('${lot.id}')`); setv('hlot-d-2', '50'); ev(`hlotSave()`);
   const tr2 = JSON.parse(ev(`JSON.stringify(hfNetTransfers(hfPositions()))`));
@@ -93,7 +92,9 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   ev(`showPage('harvest-ledger'); renderHarvestLedger()`);
   check('ledger shows lot and sale sections', /Lots \(fixed-weight/.test(d.getElementById('hl-extra').textContent) && /Rana Traders/.test(d.getElementById('hl-extra').textContent));
   ev(`showPage('settlement'); renderSettlementPage()`);
-  check('settlement statement lists who owes whom', /owes/.test(d.getElementById('settlement-grain-list').textContent) && /Bilal/.test(d.getElementById('settlement-grain-list').textContent));
+  check('settlement statement separates kg owed from PKR sale proceeds', /Grain to return \(kg/.test(d.getElementById('settlement-grain-list').textContent) && /Sale proceeds to settle \(PKR\)/.test(d.getElementById('settlement-grain-list').textContent) && /kg/.test(d.getElementById('settlement-grain-list').textContent) && /Bilal/.test(d.getElementById('settlement-grain-list').textContent));
+  check('grain quantities and sale money use separate per-party tables',
+    /Grain position by party \(kg\)/.test(d.getElementById('settlement-grain-list').textContent) && /Sale proceeds by party \(PKR\)/.test(d.getElementById('settlement-grain-list').textContent));
   ev(`hlDeleteSale('${sale.id}')`);
   check('deleting the sale restores sacs and removes revenue + Khata entries', ev(`S.harvestSales.length`) === 0 && ev(`S.activities.some(a=>a.source==='harvestSale')`) === false && ev(`S.khataEntries.filter(e=>e.harvestSaleId).length`) === 0 && ev(`S.activities.filter(a=>a.type==='Harvest'&&a.allocation==='Unassigned').length`) === 2);
   ev(`dissolveAll=0; hlotDissolve('${lot.id}')`);

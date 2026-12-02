@@ -8,12 +8,18 @@ function pcoMoney(value) {
 }
 
 function pcoMoneyBalance(partnerId) {
-  const total = calcPartnerBalance(partnerId);
-  const grain = typeof hfGrainPairBalance === 'function' ? hfGrainPairBalance(partnerId) : 0;
-  return pcoMoney(total - grain);
+  return pcoMoney(calcPartnerBalance(partnerId));
 }
 
 function pcoKg(value) { return Math.round((Number(value) || 0) * 1000) / 1000; }
+
+function pcoGrainKgBalance(partnerId) {
+  const id = String(partnerId || '');
+  if(!id || typeof hfPositions !== 'function') return 0;
+  const firstPosition = hfPositions().map(item => Number(item.parties?.[id]?.excessKg) || 0)
+    .find(value => Math.abs(value) > 0.001);
+  return pcoKg(firstPosition || 0);
+}
 
 function pcoBalanceLabel(balance, partnerName) {
   if(Math.abs(balance) < 0.01) return 'Settled';
@@ -30,16 +36,10 @@ function pcoNetPositions() {
   const positions = {owner:0};
   (S.partners || []).forEach(p => {
     const id = String(p.id);
-    const grainPair = typeof hfGrainPairBalance === 'function' ? hfGrainPairBalance(id) : 0;
-    const financialBalance = pcoMoney(calcPartnerBalance(id) - grainPair);
+    const financialBalance = pcoMoney(calcPartnerBalance(id));
     positions[id] = -financialBalance;
     positions.owner += financialBalance;
   });
-  if(typeof hfPositions === 'function') {
-    hfPositions().forEach(item => Object.keys(item.parties || {}).forEach(id => {
-      positions[id] = (positions[id] || 0) - (Number(item.parties[id].value) || 0);
-    }));
-  }
   Object.keys(positions).forEach(id => { positions[id] = pcoMoney(positions[id]); });
   const debtors = Object.keys(positions).filter(id => positions[id] < -0.005).map(id => ({id, amount:-positions[id]})).sort((a,b)=>b.amount-a.amount);
   const creditors = Object.keys(positions).filter(id => positions[id] > 0.005).map(id => ({id, amount:positions[id]})).sort((a,b)=>b.amount-a.amount);
@@ -68,7 +68,7 @@ function pcoEligibleLots(partnerId, balance, transfer) {
       const existingOwedKg = fixedToReceiver.reduce((n, f) => n + Math.max(0, (Number(f.kg) || 0) - (Number(f.deliveredKg) || 0)), 0);
       const availableKg = existingOwedKg + Math.max(0, totalKg - committed);
       return {...l, availableKg:pcoKg(availableKg), existingOwedKg:pcoKg(existingOwedKg)};
-    }).filter(l => l.availableKg > 0.001 && Number(l.rate) > 0);
+    }).filter(l => l.availableKg > 0.001);
 }
 
 function pcoCorrectionAppliedAmount(correctionId) {
@@ -251,31 +251,37 @@ function pcoOpenSettlement(method, correctionId) {
   if(!partnerId && (S.partners || []).length > 1) { toast('Choose a partner first'); return; }
   const moneyBalance = pcoMoneyBalance(partnerId || undefined);
   const openItems = afmSettlementItemsForPartner(partnerId).filter(item => item.remainingAmount > 0.005);
-  const legacyGrainSettlement = (method === 'harvest' || method === 'split') && Math.abs(calcPartnerBalance(partnerId || undefined)) >= 0.01;
-  const grainHarvestOnly = method === 'harvest' && legacyGrainSettlement && Math.abs(moneyBalance) < 0.01;
-  if(Math.abs(moneyBalance) < 0.01 && !openItems.length && !legacyGrainSettlement) { toast('No outstanding money transactions for this partner'); return; }
+  const grainBalanceKg = pcoGrainKgBalance(partnerId);
+  let grainFrom = grainBalanceKg > 0.001 ? 'partner' : 'owner';
+  let grainLots = pcoEligibleLots(partnerId, grainFrom === 'partner' ? 1 : -1);
+  if(!grainLots.length) {
+    const otherDirection = grainFrom === 'partner' ? 'owner' : 'partner';
+    const otherLots = pcoEligibleLots(partnerId, otherDirection === 'partner' ? 1 : -1);
+    if(otherLots.length) { grainFrom = otherDirection; grainLots = otherLots; }
+  }
+  if(method === 'harvest' && !grainLots.length) { toast('No available grain lots to transfer'); return; }
+  if(method !== 'harvest' && Math.abs(moneyBalance) < 0.01 && !openItems.length
+    && !(method === 'split' && grainLots.length)) { toast('No outstanding money transactions for this partner'); return; }
   const pendingCorrection = _pcoPendingCorrectionId
     ? (S.partnerAdjustments || []).find(c => String(c.id) === String(_pcoPendingCorrectionId)) : null;
   const correctionRemaining = pendingCorrection
     ? Math.max(0, Math.abs(Number(pendingCorrection.amount) || 0) - pcoCorrectionAppliedAmount(pendingCorrection.id)) : 0;
-  if(pendingCorrection && (!(correctionRemaining > 0.005) || Math.sign(moneyBalance) !== Math.sign(Number(pendingCorrection.amount) || 0))) {
+  if(pendingCorrection && (method === 'harvest' || !(correctionRemaining > 0.005) || Math.sign(moneyBalance) !== Math.sign(Number(pendingCorrection.amount) || 0))) {
     _pcoPendingCorrectionId = '';
     toast('This correction cannot be settled against the current net balance direction');
     return;
   }
   const partner = (S.partners || []).find(p => String(p.id) === String(partnerId));
   const name = partner?.name || 'Partner';
-  const directionBalance = moneyBalance || (method === 'harvest' || method === 'split' ? calcPartnerBalance(partnerId || undefined) : 0);
+  const directionBalance = moneyBalance;
   const defaultFrom = directionBalance > 0 ? 'partner' : directionBalance < 0 ? 'owner' : openItems[0]?.settlementFrom || 'owner';
   const from = pendingCorrection ? (Number(pendingCorrection.amount) > 0 ? 'partner' : 'owner') : defaultFrom;
-  const balance = moneyBalance || (method === 'harvest' || method === 'split' ? calcPartnerBalance(partnerId || undefined) : 0);
-  const lots = pcoEligibleLots(partnerId, from === 'partner' ? 1 : -1)
-    .filter(lot => Math.abs(moneyBalance) < 0.01 || lot.existingOwedKg < 0.001);
-  const eligibleItems = (grainHarvestOnly ? [] : openItems).filter(item => item.settlementFrom === from
+  const lots = pcoEligibleLots(partnerId, grainFrom === 'partner' ? 1 : -1);
+  const eligibleItems = openItems.filter(item => item.settlementFrom === from
     && (!pendingCorrection || String(item.adjustmentId || '') === String(pendingCorrection.id)));
   const eligibleTotal = eligibleItems.reduce((sum, item) => sum + item.remainingAmount, 0);
-  const initialAmount = legacyGrainSettlement ? Math.abs(balance) : pendingCorrection ? Math.min(Math.abs(balance), correctionRemaining)
-    : eligibleTotal > 0 ? Math.min(Math.abs(balance) || eligibleTotal, eligibleTotal) : Math.abs(moneyBalance);
+  const initialAmount = pendingCorrection ? Math.min(Math.abs(moneyBalance), correctionRemaining)
+    : eligibleTotal > 0 ? Math.min(Math.abs(moneyBalance) || eligibleTotal, eligibleTotal) : Math.abs(moneyBalance);
   const initialPlan = afmPlanSettlementAllocations(partnerId, from, initialAmount, undefined, S, eligibleItems);
   const selectedKeys = new Set(initialPlan.allocations.map(item => item.activityId ? `activity:${item.activityId}` : item.distributionId ? `yield:${item.distributionId}` : `adjustment:${item.adjustmentId}`));
   const initialSelectedTotal = eligibleItems.filter(item => selectedKeys.has(pcoSettlementAllocationKey(item)))
@@ -298,16 +304,17 @@ function pcoOpenSettlement(method, correctionId) {
       Money balance: <b>${esc(pcoBalanceLabel(moneyBalance, name))}</b>
     </div>
     <div class="fg"><label class="fl">Partner</label><select class="fsel" id="pco-partner" onchange="pcoChangeSettlementPartner()">${(S.partners || []).map(p => `<option value="${esc(p.id)}" ${String(p.id)===String(partnerId)?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div>
+    <div id="pco-money-section" class="${method==='harvest'?'hidden':''}">
     <div class="fg"><label class="fl">Settle transactions where</label><select class="fsel" id="pco-from" onchange="pcoChangeSettlementDirection()">${directionOptions.map(direction=>`<option value="${direction}" ${direction===from?'selected':''}>${direction==='partner'?`${esc(name)} pays you`:`You pay ${esc(name)}`}</option>`).join('')}</select></div>
-    ${grainHarvestOnly ? '<div class="settlement-detail-label">Grain return</div><div class="settlement-detail-muted">Choose the lot and kilograms below. Open money transactions remain separate and must be settled by cash or Khata.</div>' : `<div class="settlement-detail-label">Money items</div>
+    <div class="settlement-detail-label">Money items</div>
     <label class="pco-item-select-all"><input type="checkbox" id="pco-select-all" ${selectAllInitially?'checked':''} onchange="pcoToggleAllSettlementItems(this.checked)"> Select all items in this direction</label>
     <div id="pco-item-list">${itemRows || '<div class="settlement-detail-muted">No itemized money transactions in this direction. Corrections can still be settled from the overall balance.</div>'}</div>
-    <div class="settlement-detail-muted" id="pco-selected-total"></div>`}
+    <div class="settlement-detail-muted" id="pco-selected-total"></div></div>
     <div class="fg"><label class="fl">Settlement method</label><select class="fsel" id="pco-method" onchange="pcoRefreshSettlementForm()">
       <option value="cash" ${(method||'cash')==='cash'?'selected':''}>Cash / bank payment</option>
       <option value="khata" ${method==='khata'?'selected':''}>Move balance to Khata</option>
-      <option value="harvest" ${method==='harvest'?'selected':''}>Harvest from a lot</option>
-      <option value="split" ${method==='split'?'selected':''}>Split: cash + Khata + harvest</option>
+      <option value="harvest" ${method==='harvest'?'selected':''}>Record grain transfer (kg only)</option>
+      <option value="split" ${method==='split'?'selected':''}>Split: money + optional grain transfer</option>
     </select></div>
     <div class="fg" id="pco-cash-fields"><label class="fl">Amount (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0.01" step="0.01" id="pco-amount" value="${initialAmount}" oninput="pcoRefreshSettlementForm()"></div>
     <div id="pco-split-fields" class="hidden">
@@ -315,10 +322,12 @@ function pcoOpenSettlement(method, correctionId) {
       <div class="fg"><label class="fl">Khata portion (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="0.01" id="pco-split-khata" value="0" oninput="pcoRefreshSettlementForm()"></div>
     </div>
     <div id="pco-harvest-fields" class="hidden">
-      <div class="fg"><label class="fl">Lot currently held by <span id="pco-harvest-payer">${esc(from === 'owner' ? 'You' : name)}</span></label><select class="fsel" id="pco-lot" onchange="pcoRefreshSettlementForm()">
-        <option value="">Choose a lot</option>${lots.map(l => `<option value="${esc(l.id)}" data-available="${l.availableKg}" data-rate="${Number(l.rate)}">${esc(l.name)} · ${round1(l.availableKg)} kg available · ${fmtRs(l.rate)}/maund</option>`).join('')}
+      <div class="settlement-detail-muted">Grain is recorded in kilograms only. It does not settle or change any PKR balance.</div>
+      <div class="fg"><label class="fl">Grain comes from</label><select class="fsel" id="pco-grain-from" onchange="pcoRefreshSettlementForm()"><option value="owner" ${grainFrom==='owner'?'selected':''}>You</option><option value="partner" ${grainFrom==='partner'?'selected':''}>${esc(name)}</option></select></div>
+      <div class="fg"><label class="fl">Lot currently held by <span id="pco-harvest-payer">${esc(grainFrom === 'owner' ? 'You' : name)}</span></label><select class="fsel" id="pco-lot" onchange="pcoRefreshSettlementForm()">
+        <option value="">Choose a lot</option>${lots.map(l => `<option value="${esc(l.id)}" data-available="${l.availableKg}" data-owed="${l.existingOwedKg}">${esc(l.name)} · ${round1(l.availableKg)} kg available</option>`).join('')}
       </select></div>
-      <div class="fg"><label class="fl">Harvest transferred to <span id="pco-harvest-receiver">${esc(from === 'owner' ? name : 'You')}</span> (kg)</label><input class="fi" type="number" min="0.001" step="0.001" id="pco-kg" oninput="pcoRefreshSettlementForm()"></div>
+      <div class="fg"><label class="fl">Harvest transferred to <span id="pco-harvest-receiver">${esc(grainFrom === 'owner' ? name : 'You')}</span> (kg)</label><input class="fi" type="number" min="0.001" step="0.001" id="pco-kg" oninput="pcoRefreshSettlementForm()"></div>
       <div id="pco-harvest-value" style="background:var(--g1);padding:8px 10px;border-radius:8px;font-size:12px;margin-bottom:10px"></div>
     </div>
     <div class="fg"><label class="fl">Settlement date</label><input class="fi" type="date" id="pco-date" value="${todayStr()}"></div>
@@ -409,17 +418,17 @@ function pcoCancelSettlement() {
 function pcoRefreshSettlementForm() {
   const method = document.getElementById('pco-method')?.value || 'cash';
   const partnerId = document.getElementById('pco-partner')?.value || '';
-  const moneyBalance = pcoMoneyBalance(partnerId || undefined);
-  const balance = (method === 'harvest' || method === 'split') && Math.abs(moneyBalance) < 0.01
-    ? calcPartnerBalance(partnerId || undefined) : moneyBalance;
-  const from = document.getElementById('pco-from')?.value || (balance > 0 ? 'partner' : 'owner');
+  const from = document.getElementById('pco-from')?.value || (pcoMoneyBalance(partnerId || undefined) > 0 ? 'partner' : 'owner');
+  const grainFrom = document.getElementById('pco-grain-from')?.value || 'owner';
   const partnerName = (S.partners || []).find(p => String(p.id) === String(partnerId))?.name || 'Partner';
   const cashFields = document.getElementById('pco-cash-fields');
   const harvestFields = document.getElementById('pco-harvest-fields');
   const splitFields = document.getElementById('pco-split-fields');
+  const moneySection = document.getElementById('pco-money-section');
   if(cashFields) cashFields.classList.toggle('hidden', method === 'harvest' || method === 'split');
   if(harvestFields) harvestFields.classList.toggle('hidden', method !== 'harvest' && method !== 'split');
   if(splitFields) splitFields.classList.toggle('hidden', method !== 'split');
+  if(moneySection) moneySection.classList.toggle('hidden', method === 'harvest');
   const items = afmSettlementItemsForPartner(partnerId).filter(item => item.settlementFrom === from && item.remainingAmount > 0.005);
   const selectedKeys = new Set([...document.querySelectorAll('#pco-item-list .pco-item-check:checked')].map(input => input.dataset.itemKey));
   const selectedTotal = items.filter(item => {
@@ -431,29 +440,21 @@ function pcoRefreshSettlementForm() {
   if(method !== 'harvest' && method !== 'split') return;
   const payerLabel = document.getElementById('pco-harvest-payer');
   const receiverLabel = document.getElementById('pco-harvest-receiver');
-  if(payerLabel) payerLabel.textContent = from === 'owner' ? 'You' : partnerName;
-  if(receiverLabel) receiverLabel.textContent = from === 'owner' ? partnerName : 'You';
+  if(payerLabel) payerLabel.textContent = grainFrom === 'owner' ? 'You' : partnerName;
+  if(receiverLabel) receiverLabel.textContent = grainFrom === 'owner' ? partnerName : 'You';
   const lotSelect = document.getElementById('pco-lot');
   if(lotSelect) {
     const selected = lotSelect.value;
-    const lots = pcoEligibleLots(partnerId, from === 'partner' ? 1 : -1);
-    lotSelect.innerHTML = '<option value="">Choose a lot</option>' + lots.map(l => `<option value="${esc(l.id)}" data-available="${l.availableKg}" data-owed="${l.existingOwedKg}" data-rate="${Number(l.rate)}" ${String(l.id)===String(selected)?'selected':''}>${esc(l.name)} · ${round1(l.availableKg)} kg available · ${fmtRs(l.rate)}/maund</option>`).join('');
+    const lots = pcoEligibleLots(partnerId, grainFrom === 'partner' ? 1 : -1);
+    lotSelect.innerHTML = '<option value="">Choose a lot</option>' + lots.map(l => `<option value="${esc(l.id)}" data-available="${l.availableKg}" data-owed="${l.existingOwedKg}" ${String(l.id)===String(selected)?'selected':''}>${esc(l.name)} · ${round1(l.availableKg)} kg available</option>`).join('');
   }
   const option = lotSelect?.selectedOptions?.[0];
   const kg = Math.max(0, Number(document.getElementById('pco-kg')?.value) || 0);
   const available = Number(option?.dataset.available) || 0;
-  const rate = Number(option?.dataset.rate) || 0;
-  const value = pcoMoney(kg * rate / 40);
   const preview = document.getElementById('pco-harvest-value');
-  if(preview) preview.textContent = option?.value ? `${round1(kg)} kg × ${fmtRs(rate)}/maund ÷ 40 = ${fmtRs(value)}` : 'Select a valued lot to calculate the settlement value.';
+  if(preview) preview.textContent = option?.value ? `${round1(kg)} kg · physical transfer only; no money value assigned` : 'Select a lot to record a physical grain transfer.';
   const warning = document.getElementById('pco-settlement-warning');
-  const splitCash = pcoMoney(Number(document.getElementById('pco-split-cash')?.value) || 0);
-  const splitKhata = pcoMoney(Number(document.getElementById('pco-split-khata')?.value) || 0);
-  const effectiveBalance = Math.abs(moneyBalance) < 0.01 && method === 'harvest' ? calcPartnerBalance(partnerId || undefined) : moneyBalance;
-  const total = method === 'split' ? splitCash + splitKhata + value : value;
-  if(warning) warning.textContent = total > Math.abs(effectiveBalance) + 0.01 && Math.abs(effectiveBalance) > 0.01
-    ? 'The settlement total is greater than the current balance. Reduce the portions.'
-    : (kg > available + 0.001 ? 'The requested kg exceeds the available lot balance.' : '');
+  if(warning) warning.textContent = kg > available + 0.001 ? 'The requested kg exceeds the available lot balance.' : '';
 }
 
 function pcoSelectedSettlementItems(partnerId, from) {
@@ -502,18 +503,19 @@ function pcoOpenPartnerTransfer(fromId, toId, suggestedAmount) {
       <b>${esc(fromName)}</b> pays <b>${esc(toName)}</b> · Outstanding net amount: <b>${fmtRs(maxAmount)}</b>
     </div>
     <div class="fg"><label class="fl">Settlement method</label><select class="fsel" id="pco-transfer-method" onchange="pcoRefreshPartnerTransferForm()">
-      <option value="cash">Cash / bank payment</option><option value="khata">Move to linked Khata accounts</option><option value="harvest">Harvest from a lot held by ${esc(fromName)}</option>
+      <option value="cash">Cash / bank payment</option><option value="khata">Move to linked Khata accounts</option><option value="harvest">Record grain transfer in kg only</option>
     </select></div>
     <div class="fg" id="pco-transfer-amount-field"><label class="fl">Amount (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0.01" step="0.01" id="pco-transfer-amount" value="${pcoMoney(Math.min(maxAmount, Number(suggestedAmount) || maxAmount))}" oninput="pcoRefreshPartnerTransferForm()"></div>
     <div id="pco-transfer-harvest-fields" class="hidden">
+      <div class="settlement-detail-muted">This records physical grain only. It does not reduce the outstanding PKR transfer shown above.</div>
       <div class="fg"><label class="fl">Lot currently held by ${esc(fromName)}</label><select class="fsel" id="pco-transfer-lot" data-from="${esc(fromId)}" data-to="${esc(toId)}" onchange="pcoRefreshPartnerTransferForm()"><option value="">Choose a lot</option></select></div>
       <div class="fg"><label class="fl">Harvest transferred to ${esc(toName)} (kg)</label><input class="fi" type="number" min="0.001" step="0.001" id="pco-transfer-kg" oninput="pcoRefreshPartnerTransferForm()"></div>
-      <div id="pco-transfer-harvest-value" style="background:var(--g1);padding:8px 10px;border-radius:8px;font-size:12px;margin-bottom:10px"></div>
+      <div id="pco-transfer-harvest-value" style="background:var(--g1);padding:8px 10px;border-radius:8px;font-size:12px;margin-bottom:10px">Grain transfers do not settle or change money balances.</div>
     </div>
     <div class="fg"><label class="fl">Settlement date</label><input class="fi" type="date" id="pco-transfer-date" value="${todayStr()}"></div>
     <div class="fg"><label class="fl">Note</label><input class="fi" id="pco-transfer-note" placeholder="Reason or reference"></div>
     <div id="pco-transfer-warning" style="font-size:12px;color:#856404;margin:4px 0 8px"></div>
-    <button class="btn-p mt8" onclick="pcoSavePartnerTransfer(${jsq(fromId)},${jsq(toId)})">💾 Record partner settlement</button>
+    <button class="btn-p mt8" onclick="pcoSavePartnerTransfer(${jsq(fromId)},${jsq(toId)})">💾 Record transfer</button>
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
   pcoRefreshPartnerTransferForm();
@@ -533,17 +535,13 @@ function pcoRefreshPartnerTransferForm() {
   const selected = lotSelect.value;
   const lots = pcoEligibleLots(from, 1, {fromId:from,toId:to});
   lotSelect.innerHTML = '<option value="">Choose a lot</option>' + lots.map(l =>
-    `<option value="${esc(l.id)}" data-available="${l.availableKg}" data-owed="${l.existingOwedKg}" data-rate="${Number(l.rate)}" ${String(l.id)===String(selected)?'selected':''}>${esc(l.name)} · ${round1(l.availableKg)} kg available · ${fmtRs(l.rate)}/maund</option>`).join('');
+    `<option value="${esc(l.id)}" data-available="${l.availableKg}" data-owed="${l.existingOwedKg}" ${String(l.id)===String(selected)?'selected':''}>${esc(l.name)} · ${round1(l.availableKg)} kg available</option>`).join('');
   const option = lotSelect.selectedOptions?.[0];
   const kg = pcoKg(Number(document.getElementById('pco-transfer-kg')?.value) || 0);
-  const rate = Number(option?.dataset.rate) || 0;
-  const amount = pcoMoney(kg * rate / 40);
   const preview = document.getElementById('pco-transfer-harvest-value');
-  if(preview) preview.textContent = option?.value ? `${round1(kg)} kg × ${fmtRs(rate)}/maund ÷ 40 = ${fmtRs(amount)}` : 'Select a valued lot to calculate the settlement value.';
-  const maxAmount = pcoNetTransferAmount(from, to);
+  if(preview) preview.textContent = option?.value ? `${round1(kg)} kg · physical transfer only; no money value assigned` : 'Select a lot to record a physical grain transfer.';
   const warning = document.getElementById('pco-transfer-warning');
-  if(warning) warning.textContent = amount > maxAmount + 0.01 ? 'The lot transfer is greater than the outstanding net amount.' :
-    kg > (Number(option?.dataset.available) || 0) + 0.001 ? 'The requested kg exceeds the available lot balance.' : '';
+  if(warning) warning.textContent = kg > (Number(option?.dataset.available) || 0) + 0.001 ? 'The requested kg exceeds the available lot balance.' : '';
 }
 
 function pcoCreateDirectKhataEntries(fromId, toId, settlement) {
@@ -637,8 +635,8 @@ function pcoSavePartnerTransfer(fromId, toId) {
   fromId = String(fromId || '');
   toId = String(toId || '');
   const amountOutstanding = pcoNetTransferAmount(fromId, toId);
-  if(!(amountOutstanding > 0)) { toast('That net transfer is no longer outstanding'); return; }
   const method = document.getElementById('pco-transfer-method')?.value || 'cash';
+  if(method !== 'harvest' && !(amountOutstanding > 0)) { toast('That net transfer is no longer outstanding'); return; }
   let amount = pcoMoney(Number(document.getElementById('pco-transfer-amount')?.value) || 0);
   let harvestTransfer = null;
   if(method === 'harvest') {
@@ -648,40 +646,35 @@ function pcoSavePartnerTransfer(fromId, toId) {
     const kg = pcoKg(Number(document.getElementById('pco-transfer-kg')?.value) || 0);
     const available = Number(option?.dataset.available) || 0;
     const existingOwedKg = Number(option?.dataset.owed) || 0;
-    const rate = Number(lot?.rate) || 0;
-    if(!lot || !(kg > 0) || !(rate > 0)) { toast('Choose a valued lot and enter the kg transferred'); return; }
+    if(!lot || !(kg > 0)) { toast('Choose a lot and enter the kg transferred'); return; }
     if(kg > available + 0.001) { toast('The requested kg exceeds the available lot balance'); return; }
-    amount = pcoMoney(kg * rate / 40);
-    if(!(amount > 0)) { toast('The selected kg has no value at the lot rate'); return; }
-    harvestTransfer = {lotId:lot.id, kg, fromId, toId, rate, existingOwedKg:Math.min(kg, existingOwedKg),
+    amount = 0;
+    harvestTransfer = {lotId:lot.id, kg, fromId, toId, existingOwedKg:Math.min(kg, existingOwedKg),
       newEntitlementKg:pcoKg(Math.max(0, kg - Math.min(kg, existingOwedKg)))};
   } else if(!(amount > 0)) { toast('Enter an amount above zero'); return; }
-  if(amount > amountOutstanding + 0.005) { toast('Settlement cannot exceed the current net transfer'); return; }
+  if(method !== 'harvest' && amount > amountOutstanding + 0.005) { toast('Settlement cannot exceed the current net transfer'); return; }
 
-  const before = pcoNetPositions().positions;
   const id = uid();
   const rec = {id, partnerId:fromId, from:'partner', amount, date:document.getElementById('pco-transfer-date')?.value || todayStr(),
     note:document.getElementById('pco-transfer-note')?.value.trim() || '', allocations:[], balanceOffsetAmount:0,
-    balanceOffsetPartnerId:fromId, method:method === 'cash' ? 'Cash / bank' : method === 'khata' ? 'Khata transfer' : 'Harvest',
+    balanceOffsetPartnerId:fromId, method:method === 'cash' ? 'Cash / bank' : method === 'khata' ? 'Khata transfer' : 'Grain transfer',
     harvestTransfer, partnerTransfer:{fromId,toId,balanceEffects:{}}, createdAt:new Date().toISOString()};
   if(harvestTransfer) {
     try { pcoApplyHarvestTransfer(rec, harvestTransfer); }
     catch(error) { toast(error.message || 'Could not apply harvest settlement'); return; }
   }
-  const after = pcoNetPositions().positions;
-  const desired = {[fromId]:amount,[toId]:-amount};
-  [fromId,toId].forEach(pid => {
-    const actualDelta = pcoMoney((Number(after[pid]) || 0) - (Number(before[pid]) || 0));
-    rec.partnerTransfer.balanceEffects[pid] = pcoMoney(actualDelta - desired[pid]);
-  });
+  if(!harvestTransfer) {
+    rec.partnerTransfer.balanceEffects = {[fromId]:-amount,[toId]:amount};
+  }
   if(!Array.isArray(S.settlements)) S.settlements = [];
   S.settlements.push(rec);
   if(method === 'khata') pcoCreateDirectKhataEntries(fromId, toId, rec);
   if(typeof recordAuditTrail === 'function') recordAuditTrail('partnerSettlement', rec.id, 'create', null, rec);
-  pcoMarkReconciled([fromId,toId]);
+  if(!harvestTransfer) pcoMarkReconciled([fromId,toId]);
   save(); closeGenericModal(); renderSettlementPage(); renderDash();
   if(typeof khRender === 'function' && document.getElementById('page-khata')?.classList.contains('active')) khRender();
-  toast(`Partner settlement recorded · ${fmtRs(amount)}${harvestTransfer ? ` (${round1(harvestTransfer.kg)} kg)` : ''}`);
+  toast(harvestTransfer ? `Grain transfer recorded · ${round1(harvestTransfer.kg)} kg`
+    : `Partner settlement recorded · ${fmtRs(amount)}`);
 }
 
 function pcoSaveSettlement() {
@@ -689,24 +682,19 @@ function pcoSaveSettlement() {
   if(!partnerId) { toast('Choose the partner for this settlement'); return; }
   const method = document.getElementById('pco-method')?.value || 'cash';
   const moneyBalance = pcoMoneyBalance(partnerId);
-  const grainPositionBalance = calcPartnerBalance(partnerId);
-  const legacyGrainSettlement = method === 'harvest' && Math.abs(moneyBalance) < 0.01
-    && Math.abs(grainPositionBalance) >= 0.01;
-  const splitGrainOnly = method === 'split' && Math.abs(moneyBalance) < 0.01 && Math.abs(grainPositionBalance) >= 0.01;
-  const balance = legacyGrainSettlement ? grainPositionBalance : moneyBalance;
-  if(Math.abs(balance) < 0.01 && !legacyGrainSettlement && !afmSettlementItemsForPartner(partnerId).some(item => item.remainingAmount > 0.005)) {
+  const grainOnly = method === 'harvest';
+  const grainFrom = document.getElementById('pco-grain-from')?.value || 'owner';
+  const from = grainOnly ? grainFrom : document.getElementById('pco-from')?.value || (moneyBalance > 0 ? 'partner' : 'owner');
+  if(!grainOnly && Math.abs(moneyBalance) < 0.01 && !afmSettlementItemsForPartner(partnerId).some(item => item.remainingAmount > 0.005)) {
     toast('This partner has no outstanding money items'); return;
   }
-  const from = legacyGrainSettlement
-    ? balance > 0 ? 'partner' : 'owner'
-    : document.getElementById('pco-from')?.value || (balance > 0 ? 'partner' : 'owner');
-  const selectedItems = legacyGrainSettlement ? [] : pcoSelectedSettlementItems(partnerId, from);
+  const selectedItems = grainOnly ? [] : pcoSelectedSettlementItems(partnerId, from);
   const pendingCorrection = _pcoPendingCorrectionId
     ? (S.partnerAdjustments || []).find(c => String(c.id) === String(_pcoPendingCorrectionId)) : null;
   const correctionRemaining = pendingCorrection
     ? Math.max(0, Math.abs(Number(pendingCorrection.amount) || 0) - pcoCorrectionAppliedAmount(pendingCorrection.id)) : 0;
   const components = [];
-  let harvestTransfer = null, harvestValue = 0;
+  let harvestTransfer = null;
   if(method === 'harvest' || method === 'split') {
     const lotId = document.getElementById('pco-lot')?.value || '';
     const kg = pcoKg(Number(document.getElementById('pco-kg')?.value) || 0);
@@ -715,18 +703,15 @@ function pcoSaveSettlement() {
       const option = document.getElementById('pco-lot')?.selectedOptions?.[0];
       const available = Number(option?.dataset.available) || 0;
       const existingOwedKg = Number(option?.dataset.owed) || 0;
-      const rate = Number(lot?.rate) || 0;
-      if(!lot || !(rate > 0)) { toast('Choose a valued lot for the harvest portion'); return; }
+      if(!lot) { toast('Choose a harvest lot'); return; }
       if(kg > available + 0.001) { toast('The requested kg exceeds the available lot balance'); return; }
-      harvestValue = pcoMoney(kg * rate / 40);
-      if(!(harvestValue > 0)) { toast('The selected kg has no value at the lot rate'); return; }
-      const fromId = from === 'partner' ? String(partnerId) : 'owner';
-      const toId = from === 'partner' ? 'owner' : String(partnerId);
-      harvestTransfer = {lotId:lot.id, kg, fromId, toId, rate, existingOwedKg:Math.min(kg, existingOwedKg),
+      const grainPayer = grainOnly ? from : grainFrom;
+      const fromId = grainPayer === 'partner' ? String(partnerId) : 'owner';
+      const toId = grainPayer === 'partner' ? 'owner' : String(partnerId);
+      harvestTransfer = {lotId:lot.id, kg, fromId, toId, existingOwedKg:Math.min(kg, existingOwedKg),
         newEntitlementKg:pcoKg(Math.max(0, kg - Math.min(kg, existingOwedKg)))};
-      components.push({amount:harvestValue, method:'Harvest', harvestTransfer});
     } else if(method === 'harvest') {
-      toast('Choose a valued lot and enter the kg transferred'); return;
+      toast('Choose a lot and enter the kg transferred'); return;
     }
   }
   if(method === 'split') {
@@ -740,24 +725,18 @@ function pcoSaveSettlement() {
     components.push({amount, method:method === 'cash' ? 'Cash / bank' : 'Khata transfer'});
   }
   const amount = pcoMoney(components.reduce((sum, component) => sum + component.amount, 0));
-  if(!(amount > 0)) { toast('Enter at least one settlement portion'); return; }
+  if(!(amount > 0) && !harvestTransfer) { toast('Enter at least one settlement portion'); return; }
   const allOpenMoneyItems = afmSettlementItemsForPartner(partnerId).filter(item => item.settlementFrom === from && item.remainingAmount > 0.005);
-  const splitNoMoneyRows = splitGrainOnly && !allOpenMoneyItems.length;
-  if((legacyGrainSettlement || splitNoMoneyRows) && amount > Math.abs(legacyGrainSettlement ? balance : grainPositionBalance) + 0.01) {
-    toast('Harvest return cannot exceed the current grain balance'); return;
-  }
   const selectedTotal = selectedItems.reduce((sum,item)=>sum+item.remainingAmount,0);
-  if(!legacyGrainSettlement && !splitNoMoneyRows && (allOpenMoneyItems.length && !(selectedTotal > 0.005) || selectedTotal > 0.005 && amount > selectedTotal + 0.01)) {
+  if(amount > 0 && !grainOnly && (allOpenMoneyItems.length && !(selectedTotal > 0.005) || selectedTotal > 0.005 && amount > selectedTotal + 0.01)) {
     toast('Select open money items that cover the settlement amount');
     return;
   }
-  if(pendingCorrection && (Math.sign(balance) !== Math.sign(Number(pendingCorrection.amount) || 0) || amount > correctionRemaining + 0.01)) {
+  if(pendingCorrection && (!amount || Math.sign(moneyBalance) !== Math.sign(Number(pendingCorrection.amount) || 0) || amount > correctionRemaining + 0.01)) {
     toast('This settlement must match the correction direction and remaining amount'); return;
   }
 
-  const plan = legacyGrainSettlement || splitNoMoneyRows
-    ? {allocations:[]}
-    : afmPlanSettlementAllocations(partnerId, from, amount, undefined, S, selectedItems);
+  const plan = amount > 0 ? afmPlanSettlementAllocations(partnerId, from, amount, undefined, S, selectedItems) : {allocations:[]};
   const records = [];
   let allocationIndex = 0, allocationRemainder = Number(plan.allocations[0]?.amount) || 0;
   const date = document.getElementById('pco-date')?.value || todayStr();
@@ -778,16 +757,17 @@ function pcoSaveSettlement() {
       }
     }
     const allocated = allocations.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-    const naturalHarvestValue = component.harvestTransfer
-      ? pcoMoney(component.harvestTransfer.existingOwedKg * component.harvestTransfer.rate / 40) : 0;
     records.push({id:uid(), ...(batchId ? {batchId} : {}), partnerId:String(partnerId), from,
       amount:component.amount, date, note, allocations,
-      balanceOffsetAmount:pcoMoney(component.amount - allocated - naturalHarvestValue),
+      balanceOffsetAmount:pcoMoney(component.amount - allocated),
       unallocatedAmount:0,
       balanceOffsetPartnerId:String(partnerId), method:component.method,
-      harvestTransfer:component.harvestTransfer || null, correctionId:pendingCorrection?.id || '',
+      correctionId:pendingCorrection?.id || '',
       createdAt:new Date().toISOString()});
   }
+  if(harvestTransfer) records.push({id:uid(), ...(batchId ? {batchId} : {}), partnerId:String(partnerId), from:grainOnly ? from : grainFrom,
+    amount:0, date, note, allocations:[], balanceOffsetAmount:0, unallocatedAmount:0, balanceOffsetPartnerId:String(partnerId),
+    method:'Harvest transfer', harvestTransfer, createdAt:new Date().toISOString()});
   for(const rec of records) {
     if(rec.harvestTransfer) {
       try { pcoApplyHarvestTransfer(rec, rec.harvestTransfer); }
@@ -797,14 +777,15 @@ function pcoSaveSettlement() {
   if(!Array.isArray(S.settlements)) S.settlements = [];
   records.forEach(rec => {
     S.settlements.push(rec);
-    if(rec.method === 'Khata transfer') pcoCreateKhataEntry(partnerId, rec, balance);
+    if(rec.method === 'Khata transfer') pcoCreateKhataEntry(partnerId, rec, moneyBalance);
     if(typeof recordAuditTrail === 'function') recordAuditTrail('partnerSettlement', rec.id, 'create', null, rec);
   });
-  pcoMarkReconciled([partnerId]);
+  if(amount > 0) pcoMarkReconciled([partnerId]);
   save(); closeGenericModal(); renderSettlementPage(); renderDash();
   _pcoPendingCorrectionId = '';
   if(typeof khRender === 'function' && document.getElementById('page-khata')?.classList.contains('active')) khRender();
-  toast(`Settlement recorded · ${fmtRs(amount)}${harvestTransfer ? ` (${round1(harvestTransfer.kg)} kg)` : ''}`);
+  toast(harvestTransfer && !amount ? `Grain transfer recorded · ${round1(harvestTransfer.kg)} kg`
+    : `Settlement recorded · ${fmtRs(amount)}${harvestTransfer ? ` · ${round1(harvestTransfer.kg)} kg grain (not valued)` : ''}`);
 }
 
 function pcoOpenCorrection(closureId) {
@@ -814,8 +795,8 @@ function pcoOpenCorrection(closureId) {
   if(!partner) { toast('Partner no longer exists'); return; }
   document.getElementById('generic-modal-title').textContent = 'Correct Archived Statement';
   document.getElementById('generic-modal-body').innerHTML = `
-    <div style="font-size:13px;color:var(--g4);margin-bottom:10px">The archived snapshot will not be overwritten. Record a linked correction so the history stays auditable.</div>
-    <div class="fg"><label class="fl">Balance treatment</label><select class="fsel" id="pco-correction-treatment"><option value="open">Leave correction open — statement needs reconciliation</option><option value="settle">Record the correction, then settle it by cash, harvest or Khata</option></select></div>
+    <div style="font-size:13px;color:var(--g4);margin-bottom:10px">The archived snapshot will not be overwritten. Record a linked correction so the history stays auditable. Grain transfers are recorded separately and do not settle PKR corrections.</div>
+    <div class="fg"><label class="fl">Balance treatment</label><select class="fsel" id="pco-correction-treatment"><option value="open">Leave correction open — statement needs reconciliation</option><option value="settle">Record the correction, then settle it by cash or Khata</option></select></div>
     <div class="fg"><label class="fl">Correction direction</label><select class="fsel" id="pco-correction-direction"><option value="1">${esc(partner.name)} owes you more</option><option value="-1">You owe ${esc(partner.name)} more</option></select></div>
     <div class="frow"><div class="fg"><label class="fl">Amount (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0.01" step="0.01" id="pco-correction-amount"></div><div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="pco-correction-date" value="${todayStr()}"></div></div>
     <div class="fg"><label class="fl">Reason</label><input class="fi" id="pco-correction-note" placeholder="Describe the mistake and correction"></div>
@@ -853,26 +834,13 @@ function pcoStatementSnapshot(partnerId) {
       paidBy:a.paidBy, payerContributions:a.payerContributions, allocation:a.allocation,
     }), amount:afmActivityBalanceContribution(a, partnerId, S)}))
     .filter(r => Math.abs(r.amount) > 0.005);
-  const distributions = (S.harvestDist || []).filter(d => d.offsetBalance).map(d => ({distribution:copy(d), amount:pcoYieldBalanceImpact(d, partnerId)}))
-    .filter(r => Math.abs(r.amount) > 0.005);
+  const distributions = (S.harvestDist || []).filter(d => d.offsetBalance).map(d => ({distribution:copy(d)}));
   const positions = typeof hfPositions === 'function' ? hfPositions().map(item => ({label:item.label, crop:item.crop, parties:copy(item.parties?.[String(partnerId)] || null)}))
-    .filter(r => r.parties && Math.abs(Number(r.parties.value) || 0) > 0.005) : [];
+    .filter(r => r.parties && Math.abs(Number(r.parties.excessKg) || 0) > 0.001) : [];
   const settlements = (S.settlements || []).filter(s => String(afmSettlementPartnerId(s, S) || '') === String(partnerId)
     || [s.partnerTransfer?.fromId, s.partnerTransfer?.toId].some(id => String(id || '') === String(partnerId))).map(copy);
   const corrections = (S.partnerAdjustments || []).filter(a => String(a.partnerId) === String(partnerId)).map(copy);
   return {activities, distributions, positions, settlements, corrections, closingBalance:pcoMoneyBalance(partnerId)};
-}
-
-function pcoYieldBalanceImpact(distribution, partnerId) {
-  const ratio = afmYieldPartnerRatio(distribution, partnerId, S);
-  const ownerPct = pctVal(distribution.ownerPct, 50);
-  let amount = 0;
-  const main = distribution.mainYield || {};
-  if(main.total > 0 && main.agreedPrice > 0 && !main.priceDisputed) amount += afmRoundMoney(((main.partnerTakes || 0) - main.total * (100-ownerPct) / 100) * main.agreedPrice * ratio);
-  (distribution.byproducts || []).forEach(item => {
-    if(item.total > 0 && item.agreedPrice > 0 && !item.priceDisputed) amount += afmRoundMoney(((item.partnerTakes || 0) - item.total * (100-ownerPct) / 100) * item.agreedPrice * ratio);
-  });
-  return amount;
 }
 
 function pcoArchiveStatement() {
@@ -914,14 +882,14 @@ function pcoRenderPartnerNetReport() {
   if(!partners.length) { el.innerHTML = '<div style="font-size:12px;color:var(--g4)">Add partners to see net payable and receivable positions.</div>'; return; }
   const net = pcoNetPositions();
   const rows = partners.map(p => {
-    const position = net.positions[String(p.id)] || 0;
-    const label = Math.abs(position) < 0.01 ? 'Settled' : position > 0 ? `Net receivable ${fmtRs(position)}` : `Net payable ${fmtRs(Math.abs(position))}`;
-    const color = position > 0.01 ? 'var(--bl)' : position < -0.01 ? 'var(--rd)' : 'var(--gm)';
+    const balance = pcoMoneyBalance(p.id);
+    const label = Math.abs(balance) < 0.01 ? 'Settled' : balance > 0 ? `Net receivable ${fmtRs(balance)}` : `Net payable ${fmtRs(Math.abs(balance))}`;
+    const color = balance > 0.01 ? 'var(--bl)' : balance < -0.01 ? 'var(--rd)' : 'var(--gm)';
     const transfers = net.transfers.filter(t => t.from === String(p.id) || t.to === String(p.id))
       .map(t => `${t.from === String(p.id) ? 'Pays' : 'Receives from'} ${esc(pcoPartyName(t.from === String(p.id) ? t.to : t.from))} ${fmtRs(t.amount)}`);
     return `<div class="settlement-item" style="cursor:pointer" onclick="setSettlementPartner(${jsq(p.id)});showPage('settlement')"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(p.name)}</b><b style="color:${color}">${esc(label)}</b></div><div style="font-size:12px;color:var(--g4);margin-top:4px">${transfers.join(' · ') || 'No net transfers'} · Open reconciliation →</div></div>`;
   });
-  const transfers = net.transfers.map(t => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;padding:5px 0;border-bottom:1px solid var(--g1)"><span><b>${esc(pcoPartyName(t.from))}</b> pays <b>${esc(pcoPartyName(t.to))}</b> ${fmtRs(t.amount)}</span>${pcoNetTransferAction(t)}</div>`).join('');
+  const transfers = net.transfers.map(t => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;padding:5px 0;border-bottom:1px solid var(--g1)"><span><b>${esc(pcoPartyName(t.from))}</b> ${t.from === 'owner' ? 'pay' : 'pays'} <b>${esc(pcoPartyName(t.to))}</b> ${fmtRs(t.amount)}</span>${pcoNetTransferAction(t)}</div>`).join('');
   el.innerHTML = `${rows.join('')}<div style="margin-top:8px"><b style="font-size:12px">Net settlement flow</b>${transfers || '<div style="font-size:12px;color:var(--g4);padding:5px 0">All partner positions are balanced.</div>'}</div>`;
 }
 
@@ -931,14 +899,13 @@ function pcoRenderSettlementPanels() {
   if(positions) {
     const net = pcoNetPositions();
     positions.innerHTML = (S.partners || []).map(p => {
-      const position = net.positions[String(p.id)] || 0;
-      const label = Math.abs(position) < 0.01 ? 'Settled' : position > 0 ? `Receivable ${fmtRs(position)}` : `Payable ${fmtRs(Math.abs(position))}`;
-      const color = position > 0.01 ? 'var(--bl)' : position < -0.01 ? 'var(--rd)' : 'var(--gm)';
+      const ownerBalance = pcoMoneyBalance(p.id);
+      const label = pcoBalanceLabel(ownerBalance, p.name);
+      const color = ownerBalance > 0.01 ? 'var(--bl)' : ownerBalance < -0.01 ? 'var(--rd)' : 'var(--gm)';
       const activeAdjustments = (S.partnerAdjustments || []).filter(a => String(a.partnerId)===String(p.id) && !a.voidedAt);
-      const ownerBalance = calcPartnerBalance(p.id);
       return `<div class="settlement-item"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(p.name)}</b><b style="color:${color}">${esc(label)}</b></div><div style="font-size:12px;color:var(--g4);margin-top:3px">${activeAdjustments.length} linked correction(s) · ${Math.abs(ownerBalance)<0.01?'Owner account ready to archive':`Owner account: ${esc(pcoBalanceLabel(ownerBalance,p.name))}`}</div><div style="display:flex;gap:6px;margin-top:8px"><button class="btn-s" style="margin:0;padding:5px 10px" onclick="setSettlementPartner(${jsq(p.id)});renderSettlementPage()">Select</button><button class="btn-s" style="margin:0;padding:5px 10px" onclick="setSettlementPartner(${jsq(p.id)});pcoOpenSettlement()">Settle with You</button></div></div>`;
     }).join('') || '<div style="font-size:12px;color:var(--g4);padding:8px 0">No partners configured.</div>';
-    if(net.transfers.length) positions.innerHTML += `<div class="settlement-item"><b style="font-size:12px">Net who owes whom</b>${net.transfers.map(t=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;padding:5px 0"><span>${esc(pcoPartyName(t.from))} pays ${esc(pcoPartyName(t.to))} ${fmtRs(t.amount)}</span>${pcoNetTransferAction(t)}</div>`).join('')}</div>`;
+    if(net.transfers.length) positions.innerHTML += `<div class="settlement-item"><b style="font-size:12px">Net who owes whom</b>${net.transfers.map(t=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;padding:5px 0"><span>${esc(pcoPartyName(t.from))} ${t.from==='owner'?'pay':'pays'} ${esc(pcoPartyName(t.to))} ${fmtRs(t.amount)}</span>${pcoNetTransferAction(t)}</div>`).join('')}</div>`;
   }
   if(archive) {
     const rows = (S.partnerClosures || []).slice().sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));
@@ -947,8 +914,8 @@ function pcoRenderSettlementPanels() {
       const status = c.status === 'reopened' ? 'Needs reconciliation' : 'Archived';
       const details = c.snapshot || {};
       const activityRows = (details.activities || []).map(r => `<div style="font-size:12px;padding:4px 0;border-bottom:1px solid var(--g1)">${esc(fmtDate(r.activity?.date))} · ${esc(r.activity?.type || 'Entry')} · ${esc(r.activity?.note || r.activity?.crop || '')} · ${r.amount > 0 ? 'Partner owes you' : 'You owe partner'} ${fmtRs(Math.abs(r.amount))}</div>`).join('');
-      const settlementRows = (details.settlements || []).map(s => `<div style="font-size:12px;padding:4px 0;border-bottom:1px solid var(--g1)">${esc(fmtDate(s.date))} · ${esc(s.method || 'Settlement')} · ${fmtRs(s.amount)}${s.note ? ' · ' + esc(s.note) : ''}</div>`).join('');
-      const positionRows = (details.positions || []).map(r => `<div style="font-size:12px;padding:4px 0;border-bottom:1px solid var(--g1)">${esc(r.label)} · ${round1(r.parties.heldKg)} kg held / ${round1(r.parties.entKg)} kg entitled · ${fmtRs(r.parties.value)} position</div>`).join('');
+      const settlementRows = (details.settlements || []).map(s => `<div style="font-size:12px;padding:4px 0;border-bottom:1px solid var(--g1)">${esc(fmtDate(s.date))} · ${esc(s.method || 'Settlement')} · ${s.harvestTransfer ? `${round1(Math.abs(s.harvestTransfer.kg))} kg grain · no PKR value` : fmtRs(s.amount)}${s.note ? ' · ' + esc(s.note) : ''}</div>`).join('');
+      const positionRows = (details.positions || []).map(r => `<div style="font-size:12px;padding:4px 0;border-bottom:1px solid var(--g1)">${esc(r.label)} · ${round1(r.parties.heldKg)} kg held / ${round1(r.parties.entKg)} kg entitled · net ${round1(r.parties.excessKg)} kg</div>`).join('');
       return `<details class="settlement-item"><summary style="cursor:pointer"><b>${esc(c.partnerName || (S.partners||[]).find(p=>String(p.id)===String(c.partnerId))?.name || 'Partner')}</b> · ${esc(fmtDate(c.date))} · ${status}</summary><div style="font-size:12px;color:var(--g4);margin-top:6px">Closed balance: ${fmtRs(details.closingBalance || 0)} · ${details.activities?.length || 0} balance transactions · ${details.positions?.length || 0} grain positions · ${open.length} linked correction(s)</div>${activityRows ? `<div style="margin-top:8px"><b style="font-size:12px">Balance transactions</b>${activityRows}</div>` : ''}${settlementRows ? `<div style="margin-top:8px"><b style="font-size:12px">Settlements</b>${settlementRows}</div>` : ''}${positionRows ? `<div style="margin-top:8px"><b style="font-size:12px">Grain positions</b>${positionRows}</div>` : ''}${open.map(a=>{const applied=pcoCorrectionAppliedAmount(a.id);const remaining=Math.max(0,Math.abs(Number(a.amount)||0)-applied);return `<div style="font-size:12px;margin-top:4px;color:${remaining>0.005?'#856404':'var(--gm)'}">Correction ${a.amount>0?'+':''}${fmtRs(a.amount)} · ${esc(fmtDate(a.date))} · ${esc(a.note)} · ${remaining>0.005?`Open ${fmtRs(remaining)} <button class="btn-s" style="width:auto;margin:2px;padding:3px 8px" onclick="pcoSettleCorrection(${jsq(a.id)})">Settle correction</button>`:'Settled'}</div>`;}).join('')}<button class="btn-s" style="margin-top:8px" onclick="pcoOpenCorrection(${jsq(c.id)})">＋ Correct this statement</button></details>`;
     }).join('') : '<div style="font-size:12px;color:var(--g4);padding:8px 0">No archived statements yet. Reconcile a partner balance to close and archive it.</div>';
   }

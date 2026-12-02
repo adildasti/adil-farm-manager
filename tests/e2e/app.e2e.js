@@ -22,6 +22,16 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
 
   // seed a field + an activity that references it
   ev(`S.fields=[{id:'f1',name:'Bans Wala',location:'Taunsa',acres:5,soil:'normal'}]; S.activities=[{id:'a1',type:'Fertilizer',fields:['Bans Wala'],amount:10000,unit:'money',ownerPct:50,partnerPct:50,paidBy:'owner',date:'2026-11-01'}]; S.partners=[{id:'p',name:'Partner',share:50},{id:'p2',name:'Second Partner',share:50}];`);
+  const originalSeasonData = ev(`JSON.stringify({season:S.season,activities:S.activities})`);
+  ev(`S.season='Rabi 2026'; S.activities.push({id:'season-sale-in',type:'Sale',amount:500,unit:'money',date:'2026-10-01',ownerPct:50,partnerPct:50},{id:'season-sale-out',type:'Sale',amount:900,unit:'money',date:'2027-04-01',ownerPct:50,partnerPct:50}); renderDash(); renderAnalytics();`);
+  check('dashboard and Analytics report financial totals only for the selected season',
+    w.document.getElementById('dash-total-rev')?.textContent === ev(`fmtRs(500)`) && w.document.getElementById('an-revenue')?.textContent === ev(`fmtRs(500)`) && w.document.getElementById('an-season-title')?.textContent.includes('Rabi 2026'));
+  ev(`const restored=JSON.parse(${JSON.stringify(originalSeasonData)}); S.season=restored.season; S.activities=restored.activities; renderDash();`);
+  const oldWarnings = ev(`JSON.stringify(S.dataMeta?.migrationWarnings || [])`);
+  ev(`S.dataMeta=S.dataMeta||{}; S.dataMeta.migrationWarnings=[{reason:'Temporary dismissal test',collection:'legacy'}]; runDataIntegrityCheck(); dismissMigrationWarning(0);`);
+  check('migration review warnings can be dismissed without masking actionable integrity checks',
+    ev(`!!S.dataMeta.migrationWarnings[0].dismissedAt`) && !w.document.getElementById('generic-modal-body')?.textContent.includes('Temporary dismissal test'));
+  ev(`S.dataMeta.migrationWarnings=JSON.parse(${JSON.stringify(oldWarnings)}); save();`);
 
   // Administration has one field-management entry point; old field links route to the Master Data tab.
   ev(`showPage('admin')`);
@@ -84,6 +94,9 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   check('settlement displays all 45 open items', (dom_.querySelectorAll('#settlement-items-list .settlement-item') || []).length === 45);
   check('partner net report shows who pays whom across all partners',
     ev(`pcoNetPositions().positions.p===-11250 && pcoNetPositions().transfers.some(t=>t.from==='p' && t.to==='owner' && t.amount===11250)`));
+  ev(`pcoRenderPartnerNetReport()`);
+  check('partner net labels use the farm perspective (partner owes You = receivable)',
+    w.document.getElementById('analytics-partner-net')?.textContent.includes('Net receivable'));
   ev(`pcoOpenSettlement('cash')`);
   const settlementChecks = [...dom_.querySelectorAll('#pco-item-list .pco-item-check')];
   const selectedSettlementKey = settlementChecks[0]?.dataset.itemKey || '';
@@ -112,6 +125,9 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   ev(`pcoSaveCorrection(${JSON.stringify(archivedId)})`);
   check('correction reopens the archived statement and adds a live balance',
     ev(`S.partnerClosures[0].status==='reopened' && Math.abs(calcPartnerBalance('p')+100)<0.01 && S.partnerClosures[0].snapshot.activities[0].activity.note==='Original archived note'`));
+  ev(`pcoRenderPartnerNetReport()`);
+  check('partner net payable label agrees with "You owe partner"',
+    w.document.getElementById('analytics-partner-net')?.textContent.includes('Net payable') && w.document.getElementById('settlement-balance-card')?.textContent.includes('You owe Partner'));
   const correctionId = ev(`S.partnerAdjustments[0]?.id || ''`);
   ev(`pcoSettleCorrection(${JSON.stringify(correctionId)}); pcoSaveSettlement()`);
   check('correction can be settled by cash and the archived statement is reconciled again',
@@ -144,34 +160,40 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   ev(`openHarvestDistModal(${JSON.stringify(yieldId)})`);
   check('yield edit form preloads existing data',
     dom_.getElementById('hd-total')?.value === '50' && dom_.getElementById('hd-bp-name-1')?.value === 'Straw');
+  setv('hd-price', '-1'); ev(`saveHarvestDist()`);
+  check('negative reference prices are rejected instead of silently appearing as valid rates',
+    ev(`S.harvestDist[0].mainYield.agreedPrice===4000`) && dom_.getElementById('hd-price')?.value === '-1');
+  setv('hd-price', '4000');
   setv('hd-total', '55'); setv('hd-notes', 'Updated yield record'); ev(`saveHarvestDist()`);
   check('yield distribution edits preserve the record identity and update the data',
     ev(`S.harvestDist.length===1 && S.harvestDist[0].id==='yd1' && S.harvestDist[0].mainYield.total===55 && S.harvestDist[0].byproducts[0].id==='bp1' && S.harvestDist[0].notes==='Updated yield record'`));
+  ev(`S.partnerAdjustments=[{id:'money-separation-probe',partnerId:'p',amount:1234}]; window._grainBalanceBefore=calcPartnerBalance('p'); S.harvestDist[0].mainYield.agreedPrice=9000; S.harvestDist[0].byproducts[0].agreedPrice=8000;`);
+  check('yield reference rates do not alter the PKR partner balance',
+    ev(`calcPartnerBalance('p')===window._grainBalanceBefore && pcoMoneyBalance('p')===window._grainBalanceBefore`), ev(`JSON.stringify([window._grainBalanceBefore,calcPartnerBalance('p'),pcoMoneyBalance('p')])`));
 
   ev(`S.activities=[]; S.settlements=[]; S.partnerAdjustments=[{id:'split-debt',partnerId:'p',amount:1000}]; S.partnerClosures=[]; S.harvestDist=[]; S.harvestLots=[{id:'splitlot',name:'Split test lot',takerId:'p',totalKg:1000,rate:4000,fixed:[]}]; setSettlementPartner('p'); pcoOpenSettlement('split');`);
-  setv('pco-split-cash', '300'); setv('pco-split-khata', '200'); setv('pco-lot', 'splitlot'); setv('pco-kg', '1');
+  setv('pco-split-cash', '300'); setv('pco-split-khata', '200'); setv('pco-grain-from', 'partner'); ev(`pcoRefreshSettlementForm()`); setv('pco-lot', 'splitlot'); setv('pco-kg', '1');
   ev(`pcoRefreshSettlementForm(); pcoSaveSettlement()`);
   check('split settlement creates linked cash, Khata and harvest portions with correct remaining balance',
-    ev(`S.settlements.length===3 && S.settlements.every(s=>s.batchId===S.settlements[0].batchId) && S.settlements.some(s=>s.method==='Cash / bank' && s.amount===300) && S.settlements.some(s=>s.method==='Khata transfer' && s.amount===200) && S.settlements.some(s=>s.method==='Harvest' && s.amount===100) && Math.abs(calcPartnerBalance('p')-400)<.01 && Math.abs(pcoMoneyBalance('p')-400)<.01 && afmSettlementItemsForPartner('p')[0].remainingAmount===400`));
-  const splitHarvestId = ev(`S.settlements.find(s=>s.method==='Harvest')?.id || ''`);
+    ev(`S.settlements.length===3 && S.settlements.every(s=>s.batchId===S.settlements[0].batchId) && S.settlements.some(s=>s.method==='Cash / bank' && s.amount===300) && S.settlements.some(s=>s.method==='Khata transfer' && s.amount===200) && S.settlements.some(s=>s.method==='Harvest transfer' && s.amount===0 && s.harvestTransfer.kg===1) && Math.abs(calcPartnerBalance('p')-500)<.01 && Math.abs(pcoMoneyBalance('p')-500)<.01 && afmSettlementItemsForPartner('p')[0].remainingAmount===500`));
+  const splitHarvestId = ev(`S.settlements.find(s=>s.method==='Harvest transfer')?.id || ''`);
   ev(`openSettlementDetails(${JSON.stringify(splitHarvestId)})`);
   check('split settlement details show its component methods and allocated correction',
-    dom_.getElementById('generic-modal-body')?.textContent.includes('Split settlement') && dom_.getElementById('generic-modal-body')?.textContent.includes('Khata transfer') && dom_.getElementById('generic-modal-body')?.textContent.includes('Balance correction'));
+    dom_.getElementById('generic-modal-body')?.textContent.includes('Split settlement') && dom_.getElementById('generic-modal-body')?.textContent.includes('Khata transfer') && dom_.getElementById('generic-modal-body')?.textContent.includes('no PKR value'));
 
-  // Harvest closeout delivers previously owed kg from the selected lot and reduces its
-  // grain-position value exactly once (the remaining value uses a balance offset).
+  // Harvest is a physical kg transfer only; it must never move the PKR balance.
   ev(`S.activities=[]; S.settlements=[]; S.partnerAdjustments=[]; S.partnerClosures=[]; S.harvestDist=[]; S.harvestLots=[{id:'lot1',name:'Test grain lot',takerId:'p',totalKg:1000,rate:4000,fixed:[{partyId:'owner',kg:100,deliveredKg:0}]}]; setSettlementPartner('p'); pcoOpenSettlement('harvest');`);
   setv('pco-lot', 'lot1'); setv('pco-kg', '50'); ev(`pcoRefreshSettlementForm(); pcoSaveSettlement()`);
   check('partial harvest settlement records delivered kg and the remaining grain balance',
-    ev(`S.harvestLots[0].fixed[0].deliveredKg===50 && Math.abs(calcPartnerBalance('p')-5000)<0.01 && S.settlements[0].balanceOffsetAmount===0`));
+    ev(`S.harvestLots[0].fixed[0].deliveredKg===50 && Math.abs(calcPartnerBalance('p'))<0.01 && S.settlements[0].amount===0 && S.settlements[0].harvestTransfer.kg===50`));
   ev(`pcoOpenSettlement('harvest')`);
   setv('pco-lot', 'lot1'); setv('pco-kg', '50'); ev(`pcoRefreshSettlementForm(); pcoSaveSettlement()`);
   check('harvest lot settlement can clear the final grain balance',
-    ev(`S.harvestLots[0].fixed[0].deliveredKg===100 && Math.abs(calcPartnerBalance('p'))<0.01`));
+    ev(`S.harvestLots[0].fixed[0].deliveredKg===100 && Math.abs(pcoGrainKgBalance('p'))<0.01 && Math.abs(calcPartnerBalance('p'))<0.01`));
   const ownerHarvestId = ev(`S.settlements[1]?.id || ''`);
   ev(`pcoReverseHarvestSettlement(${JSON.stringify(ownerHarvestId)})`);
   check('owner-partner harvest reversal restores the owed kg and partner balance',
-    ev(`S.harvestLots[0].fixed[0].deliveredKg===50 && Math.abs(calcPartnerBalance('p')-5000)<0.01 && S.settlements[1].reversedBy===S.settlements[2].id`));
+    ev(`S.harvestLots[0].fixed[0].deliveredKg===50 && Math.abs(pcoGrainKgBalance('p')-50)<0.01 && Math.abs(calcPartnerBalance('p'))<0.01 && S.settlements[1].reversedBy===S.settlements[2].id`));
 
   // Direct partner transfers update both balances and can be reversed without
   // deleting the original harvest record or lot history.
@@ -195,7 +217,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   setv('pco-transfer-lot', 'lot2'); setv('pco-transfer-kg', '100'); ev(`pcoRefreshPartnerTransferForm(); pcoSavePartnerTransfer('p','p2')`);
   const directHarvestId = ev(`S.settlements[0]?.id || ''`);
   check('direct harvest transfer records a delivered lot allocation',
-    ev(`S.harvestLots[0].fixed[0].partyId==='p2' && S.harvestLots[0].fixed[0].deliveredKg===100 && Math.abs(calcPartnerBalance('p'))<0.01 && Math.abs(calcPartnerBalance('p2'))<0.01`));
+    ev(`S.harvestLots[0].fixed[0].partyId==='p2' && S.harvestLots[0].fixed[0].deliveredKg===100 && S.settlements[0].amount===0 && calcPartnerBalance('p')===5000 && calcPartnerBalance('p2')===-5000`));
   ev(`renderSettlementPage()`);
   check('harvest settlement history offers its reversal action',
     dom_.getElementById('settlement-payments-list')?.innerHTML.includes('Reverse harvest'));
