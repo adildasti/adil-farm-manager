@@ -23,10 +23,31 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   // seed a field + an activity that references it
   ev(`S.fields=[{id:'f1',name:'Bans Wala',location:'Taunsa',acres:5,soil:'normal'}]; S.activities=[{id:'a1',type:'Fertilizer',fields:['Bans Wala'],amount:10000,unit:'money',ownerPct:50,partnerPct:50,paidBy:'owner',date:'2026-11-01'}]; S.partners=[{id:'p',name:'Partner',share:50},{id:'p2',name:'Second Partner',share:50}];`);
   const originalSeasonData = ev(`JSON.stringify({season:S.season,activities:S.activities})`);
-  ev(`S.season='Rabi 2026'; S.activities.push({id:'season-sale-in',type:'Sale',amount:500,unit:'money',date:'2026-10-01',ownerPct:50,partnerPct:50},{id:'season-sale-out',type:'Sale',amount:900,unit:'money',date:'2027-04-01',ownerPct:50,partnerPct:50}); renderDash(); renderAnalytics();`);
+  ev(`S.season='Rabi 2026'; S.activities.push({id:'season-sale-in',type:'Sale',amount:500,unit:'money',date:'2026-10-01',ownerPct:50,partnerPct:50},{id:'season-sale-out',type:'Sale',amount:900,unit:'money',date:'2027-04-01',ownerPct:50,partnerPct:50},{id:'kharif-sale',type:'Sale',amount:700,unit:'money',date:'2026-04-01',crop:'Rice',note:'Kharif-only sale',ownerPct:50,partnerPct:50}); renderDash(); renderAnalytics();`);
   check('dashboard and Analytics report financial totals only for the selected season',
     w.document.getElementById('dash-total-rev')?.textContent === ev(`fmtRs(500)`) && w.document.getElementById('an-revenue')?.textContent === ev(`fmtRs(500)`) && w.document.getElementById('an-season-title')?.textContent.includes('Rabi 2026'));
-  ev(`const restored=JSON.parse(${JSON.stringify(originalSeasonData)}); S.season=restored.season; S.activities=restored.activities; renderDash();`);
+  check('season filters offer recorded seasons and stay in sync across Dashboard and Analytics',
+    [...w.document.getElementById('dash-season-filter').options].some(o=>o.value==='Kharif 2026')
+      && [...w.document.getElementById('an-season-filter').options].some(o=>o.value==='Kharif 2026'));
+  ev(`afmSetReportSeason('Kharif 2026')`);
+  check('selecting another season updates both small reports and the overview',
+    w.document.getElementById('dash-total-rev')?.textContent === ev(`fmtRs(700)`)
+      && w.document.getElementById('an-revenue')?.textContent === ev(`fmtRs(700)`)
+      && w.document.getElementById('dash-season-filter')?.value === 'Kharif 2026'
+      && w.document.getElementById('an-season-filter')?.value === 'Kharif 2026');
+  ev(`openSeasonSummaryDetails('revenue')`);
+  check('dashboard revenue drilldown shows only selected-season transactions',
+    w.document.getElementById('generic-modal-body')?.textContent.includes('Kharif-only sale')
+      && !w.document.getElementById('generic-modal-body')?.textContent.includes('season-sale-in'));
+  ev(`closeGenericModal(); openSeasonSummaryDetails('owner')`);
+  check('Your Share drilldown explains the selected-season net amount',
+    w.document.getElementById('generic-modal-body')?.textContent.includes(ev(`fmtRs(350)`))
+      && w.document.getElementById('generic-modal-body')?.textContent.includes('Kharif-only sale'));
+  ev(`closeGenericModal(); openSeasonSummaryDetails('partner')`);
+  check('Partner Share drilldown explains the selected-season net amount',
+    w.document.getElementById('generic-modal-body')?.textContent.includes(ev(`fmtRs(350)`))
+      && w.document.getElementById('generic-modal-body')?.textContent.includes('Kharif-only sale'));
+  ev(`closeGenericModal(); const restored=JSON.parse(${JSON.stringify(originalSeasonData)}); S.season=restored.season; S.activities=restored.activities; afmSetReportSeason(${JSON.stringify(JSON.parse(originalSeasonData).season || 'Rabi 2026')});`);
   const oldWarnings = ev(`JSON.stringify(S.dataMeta?.migrationWarnings || [])`);
   ev(`S.dataMeta=S.dataMeta||{}; S.dataMeta.migrationWarnings=[{reason:'Temporary dismissal test',collection:'legacy'}]; runDataIntegrityCheck(); dismissMigrationWarning(0);`);
   check('migration review warnings can be dismissed without masking actionable integrity checks',

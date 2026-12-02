@@ -256,11 +256,21 @@ body{font-family:var(--fn);background:var(--bg);color:var(--g7);min-height:100%;
   color:#fff;padding:20px 16px 18px;
 }
 .dash-season{font-size:12px;color:rgba(255,255,255,.55);margin-bottom:6px;font-weight:600;text-transform:uppercase;letter-spacing:.6px}
+.dash-season-row{display:flex;align-items:center;justify-content:space-between;gap:10px;position:relative;z-index:2}
+.dash-season-row .dash-season{margin-bottom:0}
+.dash-season-filter{max-width:145px;padding:5px 8px;border:1px solid rgba(255,255,255,.24);border-radius:8px;background:rgba(255,255,255,.12);color:#fff;font:inherit;font-size:12px}
+.dash-season-filter option{color:#1b3325;background:#fff}
+.dash-hero-drill{display:block;position:relative;z-index:1;padding:0;border:0;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}
+.dash-hero-drill:focus-visible,.dash-stat-button:focus-visible{outline:2px solid #fff;outline-offset:3px}
 .dash-title{font-size:32px;font-weight:800;letter-spacing:-.5px;line-height:1}
 .dash-sub{font-size:12px;color:rgba(255,255,255,.6);margin-top:4px}
 
 .stat-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:14px 16px;background:linear-gradient(180deg,#2d5a27,#1b3d1b)}
 .stat-card{background:rgba(255,255,255,.11);border-radius:12px;padding:12px 14px;border:1px solid rgba(255,255,255,.1)}
+.dash-stat-button{width:100%;text-align:left;color:inherit;font:inherit;cursor:pointer}
+.dash-stat-button:hover,.dash-hero-drill:hover{filter:brightness(1.08)}
+.an-season-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.an-season-heading .fsel{width:auto;min-width:135px;max-width:45%;font-size:12px}
 .stat-label{font-size:12px;color:rgba(255,255,255,.55);text-transform:uppercase;letter-spacing:.6px;font-weight:700}
 .stat-val{font-size:20px;font-weight:800;color:#fff;margin-top:3px;letter-spacing:-.3px}
 .stat-sub{font-size:12px;color:rgba(255,255,255,.45);margin-top:2px}

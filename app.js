@@ -31,6 +31,49 @@ function afmActivitiesForSeason(activities, season) {
   });
 }
 
+let _afmReportSeason = '';
+
+function afmReportSeasonOptions() {
+  const seasons = new Set([S.season, afmDefaultSeason()].filter(season => afmSeasonDateRange(season)));
+  const addDate = value => {
+    const date = String(value || '');
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    const parsed = new Date(`${date}T00:00:00`);
+    if(!Number.isNaN(parsed.getTime())) seasons.add(afmDefaultSeason(parsed));
+  };
+  (S.activities || []).forEach(activity => addDate(activity.date));
+  (S.cycles || []).forEach(cycle => { addDate(cycle.start); addDate(cycle.harvest); });
+  if(afmSeasonDateRange(_afmReportSeason)) seasons.add(_afmReportSeason);
+  return ['all', ...[...seasons].sort((a, b) => afmSeasonDateRange(b).start.localeCompare(afmSeasonDateRange(a).start))];
+}
+
+function afmSelectedReportSeason() {
+  if(_afmReportSeason === 'all' || afmSeasonDateRange(_afmReportSeason)) return _afmReportSeason;
+  _afmReportSeason = afmSeasonDateRange(S.season) ? S.season : afmDefaultSeason();
+  return _afmReportSeason;
+}
+
+function afmActivitiesForReportSeason(season) {
+  return season === 'all' ? (S.activities || []) : afmActivitiesForSeason(S.activities, season);
+}
+
+function afmRenderReportSeasonFilters() {
+  const season = afmSelectedReportSeason();
+  const options = afmReportSeasonOptions().map(value => `<option value="${esc(value)}" ${value === season ? 'selected' : ''}>${value === 'all' ? 'All seasons' : esc(value)}</option>`).join('');
+  ['dash-season-filter', 'an-season-filter'].forEach(id => {
+    const select = document.getElementById(id);
+    if(select) select.innerHTML = options;
+  });
+  return season;
+}
+
+function afmSetReportSeason(season) {
+  if(!afmReportSeasonOptions().includes(season)) return;
+  _afmReportSeason = season;
+  renderDash();
+  renderAnalytics();
+}
+
 function defaultState() {
   return {
     fields: [],
@@ -3007,11 +3050,44 @@ function migrateAuxiliaryLogsToLedger() {
 // ================================================================
 // DASHBOARD — live from ledger data
 // ================================================================
+function openSeasonSummaryDetails(kind) {
+  const season = afmSelectedReportSeason();
+  const side = kind === 'owner' ? 'owner' : 'partner';
+  const label = kind === 'revenue' ? 'Farm revenue' : kind === 'owner' ? 'Your net share' : 'Partner net share';
+  const activities = afmActivitiesForReportSeason(season).filter(activity => afmIsMoneyActivity(activity)
+    && (kind !== 'revenue' || activity.type === 'Sale'));
+  const rows = activities.map(activity => {
+    const amount = Number(activity.amount) || 0;
+    const impact = kind === 'revenue' ? amount : (activity.type === 'Sale' ? 1 : -1) * shareAmount(activity, side);
+    const payer = activity.paidBy === 'owner' ? 'Paid/received by You'
+      : activity.paidBy === 'partner' ? `Paid/received by ${(S.partners || []).find(p => String(p.id) === String(activity.paidByPartnerId || activity.partnerId))?.name || 'Partner'}`
+        : activity.paidBy === 'split' ? 'Split payment' : '';
+    return {activity, amount, impact, payer};
+  }).filter(row => Math.abs(row.impact) >= 0.005)
+    .sort((a, b) => String(b.activity.date || '').localeCompare(String(a.activity.date || '')));
+  const total = afmRoundMoney(rows.reduce((sum, row) => sum + row.impact, 0));
+  const seasonLabel = season === 'all' ? 'All seasons' : season;
+  document.getElementById('generic-modal-title').textContent = `${label} · ${seasonLabel}`;
+  document.getElementById('generic-modal-body').innerHTML = `
+    <div class="settlement-detail-card"><div class="settlement-detail-heading">${label}: ${fmtRs(total)}</div>
+      <div class="settlement-detail-muted">${kind === 'revenue' ? 'Gross sale transactions included in this season.' : 'Sales are added and expense shares are deducted. This is a profit share, not the partner settlement balance.'}</div>
+    </div>
+    ${rows.length ? rows.map(({activity, amount, impact, payer}) => `<div class="settlement-item">
+      <div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(activity.type || 'Transaction')}${activity.crop ? ' · ' + esc(activity.crop) : ''}</b><b>${impact < 0 ? '-' : '+'}${fmtRs(Math.abs(impact))}</b></div>
+      <div style="font-size:12px;color:var(--g4);margin-top:3px">${fmtDate(activity.date)}${activity.fields?.length ? ' · ' + esc(activity.fields.join(', ')) : ''}${payer ? ' · ' + esc(payer) : ''}</div>
+      ${kind !== 'revenue' ? `<div style="font-size:12px;color:var(--g4);margin-top:3px">Transaction total: ${fmtRs(amount)} · ${activity.type === 'Sale' ? 'share added' : 'share deducted'}</div>` : ''}
+      ${activity.note ? `<div style="font-size:12px;margin-top:3px">${esc(activity.note)}</div>` : ''}
+    </div>`).join('') : '<div class="settlement-detail-muted">No matching transactions in this season.</div>'}
+    <button class="btn-s" onclick="closeGenericModal()">Close</button>`;
+  document.getElementById('generic-modal').classList.remove('hidden');
+}
+
 function renderDash() {
-  const fin = farmFinancialSummary(afmActivitiesForSeason(S.activities, S.season));
+  const season = afmRenderReportSeasonFilters();
+  const fin = farmFinancialSummary(afmActivitiesForReportSeason(season));
 
   const el = id => document.getElementById(id);
-  if(el('dash-season-label')) el('dash-season-label').textContent = 'Season Overview — '+S.season;
+  if(el('dash-season-label')) el('dash-season-label').textContent = `Season Overview — ${season === 'all' ? 'All seasons' : season}`;
   if(el('dash-total-rev')) el('dash-total-rev').textContent = fin.rev>0 ? fmtRs(fin.rev) : fmtRs(0);
   if(el('dash-owner-share')) el('dash-owner-share').textContent = fmtRs(fin.ownerNet);
   if(el('dash-partner-share')) el('dash-partner-share').textContent = fmtRs(fin.partnerNet);
@@ -6465,9 +6541,12 @@ function saveCycleModal() {
 // ANALYTICS
 // ================================================================
 function renderAnalytics() {
-  const fin = farmFinancialSummary(afmActivitiesForSeason(S.activities, S.season));
+  const season = afmRenderReportSeasonFilters();
+  const fin = farmFinancialSummary(afmActivitiesForReportSeason(season));
   const seasonTitle = document.getElementById('an-season-title');
-  if(seasonTitle) seasonTitle.textContent = `Season Summary · ${S.season}`;
+  if(seasonTitle) seasonTitle.textContent = `Season Summary · ${season === 'all' ? 'All seasons' : season}`;
+  const partnerSeason = document.getElementById('analytics-season-label');
+  if(partnerSeason) partnerSeason.textContent = season === 'all' ? 'All Seasons' : season;
   document.getElementById('an-revenue').textContent=fmtRs(fin.rev);
   document.getElementById('an-expenses').textContent=fmtRs(fin.totalExp);
   document.getElementById('an-profit').textContent=fmtRs(fin.net);
