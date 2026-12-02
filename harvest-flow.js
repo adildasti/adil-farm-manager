@@ -235,7 +235,7 @@ function hfPartyValues(held, ent, rate) {
   });
   return out;
 }
-// Minimum set of payments that clears every party's grain position
+// Reference-value comparison only; these estimates are not money settlements.
 function hfNetTransfers(items) {
   const factor = 10 ** afmCurrencyFractionDigits();   // work in whole currency units (paisa) so nothing is lost to float dust
   const net = {};
@@ -253,7 +253,30 @@ function hfNetTransfers(items) {
   }
   return out;
 }
-// Used by calcPartnerBalance: positive = this partner owes You because of grain taken
+function hfNetKgTransfers(items) {
+  const out = [];
+  (items || []).forEach(item => {
+    const debtors = [], creditors = [];
+    Object.keys(item.parties || {}).sort().forEach(id => {
+      const kg = Math.round((Number(item.parties[id].excessKg) || 0) * 1000) / 1000;
+      if(kg > 0.0005) debtors.push({id, kg});
+      else if(kg < -0.0005) creditors.push({id, kg:-kg});
+    });
+    debtors.sort((a,b) => b.kg - a.kg);
+    creditors.sort((a,b) => b.kg - a.kg);
+    let i = 0, j = 0;
+    while(i < debtors.length && j < creditors.length) {
+      const kg = Math.round(Math.min(debtors[i].kg, creditors[j].kg) * 1000) / 1000;
+      if(kg > 0) out.push({key:item.key, label:item.label, from:debtors[i].id, to:creditors[j].id, kg});
+      debtors[i].kg = Math.round((debtors[i].kg - kg) * 1000) / 1000;
+      creditors[j].kg = Math.round((creditors[j].kg - kg) * 1000) / 1000;
+      if(debtors[i].kg < 0.0005) i++;
+      if(creditors[j].kg < 0.0005) j++;
+    }
+  });
+  return out;
+}
+// Legacy reference-value helper: positive = estimated grain value owed by this partner.
 function hfGrainPairBalance(pid) {
   pid = String(pid);
   let bal = 0;
@@ -1276,24 +1299,27 @@ function renderSettlementGrain() {
     (s.shares || []).forEach(sh => { if(tot[sh.partyId]) tot[sh.partyId].share += (s.amount || 0) * sh.pct / 100; });
     if(tot[s.receivedBy || 'owner']) tot[s.receivedBy || 'owner'].cash += s.amount || 0;
   });
-  let html = sgHtml + `<div class="hf-card" style="border-left-color:var(--gm)"><h4>Per party</h4>
-    <table class="hf-tbl"><tr><th>Party</th><th>Grain taken kg</th><th>Entitled kg</th><th>Sale share Rs</th><th>Cash collected Rs</th></tr>
-    ${parties.map(p => `<tr><td>${esc(p.name)}</td><td>${Math.round(tot[p.id].held).toLocaleString()}</td><td>${Math.round(tot[p.id].ent).toLocaleString()}</td><td>${Math.round(tot[p.id].share).toLocaleString()}</td><td>${Math.round(tot[p.id].cash).toLocaleString()}</td></tr>`).join('')}</table></div>`;
-  // who owes whom
-  const gt = hfNetTransfers(items), st = hfSaleTransfers();
-  const agg = {};
-  st.forEach(t => { const k = t.from + '>' + t.to; agg[k] = (agg[k] || 0) + t.amount; });
-  const line = (t, why) => `<div class="hf-owe"><b>${esc(hfPartyName(t.from))}</b> owes <b>${esc(hfPartyName(t.to))}</b> ${fmtRs(t.amount)} <span style="opacity:.7">${why}</span>${t.from !== 'owner' && t.to !== 'owner' ? ' <i>(between partners, settle directly)</i>' : ''}</div>`;
-  const owes = gt.map(t => line(t, 'for grain taken')).concat(Object.keys(agg).map(k => { const [f, to] = k.split('>'); return line({from: f, to, amount: agg[k]}, 'from sale proceeds'); }));
-  html += `<div class="hf-sect">Who owes whom (before payments)</div>${owes.length ? owes.join('') : '<div style="font-size:12px;color:var(--g4)">Everyone is square on grain and sale proceeds.</div>'}`;
+  let html = sgHtml + `<div class="hf-card" style="border-left-color:var(--gm)"><h4>Grain position by party (kg)</h4>
+    <table class="hf-tbl"><tr><th>Party</th><th>Grain held kg</th><th>Entitled kg</th></tr>
+    ${parties.map(p => `<tr><td>${esc(p.name)}</td><td>${Math.round(tot[p.id].held).toLocaleString()}</td><td>${Math.round(tot[p.id].ent).toLocaleString()}</td></tr>`).join('')}</table></div>`;
+  if(sales.length) html += `<div class="hf-card" style="border-left-color:var(--bl)"><h4>Sale proceeds by party (PKR)</h4>
+    <table class="hf-tbl"><tr><th>Party</th><th>Sale share PKR</th><th>Cash collected PKR</th></tr>
+    ${parties.map(p => `<tr><td>${esc(p.name)}</td><td>${Math.round(tot[p.id].share).toLocaleString()}</td><td>${Math.round(tot[p.id].cash).toLocaleString()}</td></tr>`).join('')}</table></div>`;
+  // Physical grain remains a kg account; only sale proceeds appear in money here.
+  const grainTransfers = hfNetKgTransfers(items);
+  const saleTransfers = hfSaleTransfers();
+  const grainOwed = grainTransfers.map(t => `<div class="hf-owe"><b>${esc(hfPartyName(t.from))}</b> owes <b>${esc(hfPartyName(t.to))}</b> ${round1(t.kg)} kg <span style="opacity:.7">· ${esc(t.label || 'grain')}</span></div>`);
+  const moneyOwed = saleTransfers.map(t => `<div class="hf-owe"><b>${esc(hfPartyName(t.from))}</b> owes <b>${esc(hfPartyName(t.to))}</b> ${fmtRs(t.amount)} <span style="opacity:.7">· sale proceeds</span>${t.from !== 'owner' && t.to !== 'owner' ? ' <i>(between partners, settle directly)</i>' : ''}</div>`);
+  html += `<div class="hf-sect">Grain to return (kg · separate from money)</div>${grainOwed.length ? grainOwed.join('') : '<div style="font-size:12px;color:var(--g4)">No grain is currently owed.</div>'}`;
+  html += `<div class="hf-sect">Sale proceeds to settle (PKR)</div>${moneyOwed.length ? moneyOwed.join('') : '<div style="font-size:12px;color:var(--g4)">No sale proceeds are currently owed.</div>'}`;
   // grain pools and lots
   html += '<div class="hf-sect">Grain taken</div>';
   html += items.map(it => {
     const rows = Object.keys(it.parties).map(id => { const p = it.parties[id]; return `<tr><td>${esc(hfPartyName(id))}</td><td>${round1(p.heldKg)}</td><td>${round1(p.entKg)}</td><td style="color:${p.excessKg > 0.05 ? 'var(--bl)' : p.excessKg < -0.05 ? 'var(--rd)' : 'inherit'}">${p.excessKg > 0 ? '+' : ''}${round1(p.excessKg)}</td></tr>`; }).join('');
-    const note = it.unresolved ? '<div style="font-size:12px;color:#856404;margin-top:4px">The partner share for these fields could not be resolved (check Partners and their assigned fields). This grain is not valued until that is fixed.</div>'
+    const note = it.unresolved ? '<div style="font-size:12px;color:#856404;margin-top:4px">The partner share for these fields could not be resolved (check Partners and their assigned fields). This grain is not included in the comparison until that is fixed.</div>'
       : it.covered ? '<div style="font-size:12px;color:#856404;margin-top:4px">A Partner Split already covers this crop, so it is not counted a second time.</div>'
-      : (!it.rate ? '<div style="font-size:12px;color:#856404;margin-top:4px">Enter a rate per maund to count this in the balance.</div>' : '');
-    const rateInput = it.kind === 'pool' ? `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:12px;color:var(--g4)">Rate Rs/Mnd</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${it.rate || ''}" placeholder="0" onchange="setGrainRate(${jsq(encodeURIComponent(it.key))}, this.value)">${it.rate && it.rateSrc && it.rateSrc !== 'set by you' ? `<span style="font-size:11px;color:var(--g4)">from ${esc(it.rateSrc)} - type a rate to override</span>` : ''}</div>` : `<div style="font-size:12px;color:var(--g4);margin-top:4px">Lot rate ${it.rate ? fmtRs(it.rate) + '/mnd' : 'not set'}. Change it from the Harvest Ledger.</div>`;
+      : '';
+    const rateInput = it.kind === 'pool' ? `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label style="font-size:12px;color:var(--g4)">Reference rate Rs/Mnd (not in PKR settlement)</label><input class="fi" type="number" style="max-width:110px;padding:6px 8px" value="${it.rate || ''}" placeholder="0" onchange="setGrainRate(${jsq(encodeURIComponent(it.key))}, this.value)">${it.rate && it.rateSrc && it.rateSrc !== 'set by you' ? `<span style="font-size:11px;color:var(--g4)">from ${esc(it.rateSrc)} - type a rate to override</span>` : ''}</div>` : `<div style="font-size:12px;color:var(--g4);margin-top:4px">Reference lot rate ${it.rate ? fmtRs(it.rate) + '/mnd' : 'not set'}; not used in PKR settlement.</div>`;
     return `<div class="hf-card ${it.kind === 'lot' ? 'lot' : ''}"><h4>${it.kind === 'lot' ? '' : '🌾 '}${esc(it.label)}</h4>
       <table class="hf-tbl"><tr><th>Party</th><th>Holds kg</th><th>Entitled kg</th><th>Extra kg</th></tr>${rows}</table>${rateInput}${note}</div>`;
   }).join('') || '<div style="font-size:12px;color:var(--g4)">No grain handed to You or a partner yet.</div>';

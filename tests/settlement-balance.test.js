@@ -9,6 +9,7 @@ const ctx = load('app.js', [
   'afmIsMoneyActivity', 'afmHasAmbiguousPartnerAssignmentForActivity', 'afmPartnerShareRows', 'afmPartnerShareAmount', 'afmSettlementPartnerId',
   'afmBalanceUndeterminedReason', 'afmBalanceFromPayerAmounts', 'afmBalanceFromPaidBy', 'afmActivityBalanceContribution',
   'afmSettlementAllocatedAmount', 'calcPartnerBalance', 'afmAllocatedToActivity', 'afmSettlementItemsForPartner', 'afmPlanSettlementAllocations', 'afmCollectIntegrityIssues',
+  'afmSeasonDateRange', 'afmActivitiesForSeason',
 ], { statements: [/let _uidSeq = 0;/, /const AFM_ARRAY_KEYS = \[/], globals: { S: { partners: [], activities: [], settlements: [] }, hfGrainPairBalance: () => 0, FARM_SETTINGS: { get: () => 'PKR' } } });
 
 const P = (id, share) => ({ id, name: id.toUpperCase(), share });
@@ -242,4 +243,45 @@ test('integrity checks validate both parties in a direct partner transfer', () =
   const S = farm(P('p1', 50), P('p2', 50));
   S.settlements = [{id:'s1',partnerId:'p1',amount:100,partnerTransfer:{fromId:'p1',toId:'missing',balanceEffects:{}}}];
   assert.ok(Array.from(ctx.afmCollectIntegrityIssues(S)).some(issue => issue.includes('partner transfer party not found "missing"')));
+});
+
+test('season activity filtering uses the selected Rabi window instead of all-time totals', () => {
+  const rows = [
+    {id:'before',date:'2026-09-30'},
+    {id:'start',date:'2026-10-01'},
+    {id:'end',date:'2027-03-31'},
+    {id:'after',date:'2027-04-01'},
+  ];
+  assert.deepEqual(Array.from(ctx.afmActivitiesForSeason(rows, 'Rabi 2026')).map(row => row.id), ['start','end']);
+});
+
+test('owner-contributed grain seed is valid and negative yield reference rates are flagged', () => {
+  const S = farm();
+  S.grainEntries = [{id:'owner-seed',kind:'seed',partnerId:'owner',kg:40}];
+  assert.ok(!Array.from(ctx.afmCollectIntegrityIssues(S)).some(issue => /grainEntries owner-seed: linked partner not found/.test(issue)));
+  S.harvestDist = [{id:'bad-rate',mainYield:{agreedPrice:-1},byproducts:[]}];
+  assert.ok(Array.from(ctx.afmCollectIntegrityIssues(S)).some(issue => /Yield distribution bad-rate: main yield rate is negative/.test(issue)));
+});
+
+test('grain harvest settlements and their estimated lot rates never affect money balances', () => {
+  const S = farm();
+  S.partnerAdjustments = [{id:'money',partnerId:'p1',amount:500}];
+  S.settlements = [{id:'grain',partnerId:'p1',from:'partner',amount:0,allocations:[],harvestTransfer:{lotId:'L1',kg:100,rate:9000},
+    partnerTransfer:{fromId:'p1',toId:'owner',balanceEffects:{p1:-500}}}];
+  ctx.S = S;
+  assert.equal(ctx.calcPartnerBalance('p1'), 500);
+  assert.ok(!Array.from(ctx.afmCollectIntegrityIssues(S)).some(issue => /invalid partner transfer amount/.test(issue)));
+});
+
+test('legacy harvest-rate allocations no longer mark PKR transactions settled', () => {
+  const S = farm();
+  S.activities = [exp({id:'cash-expense',paidBy:'owner'})];
+  S.settlements = [{id:'old-grain-settlement',partnerId:'p1',from:'partner',amount:5000,
+    allocations:[{activityId:'cash-expense',partnerId:'p1',amount:5000}],
+    harvestTransfer:{lotId:'L1',kg:40,rate:5000}}];
+  ctx.S = S;
+  assert.equal(ctx.calcPartnerBalance('p1'), 5000);
+  const [item] = Array.from(ctx.afmSettlementItemsForPartner('p1', undefined, S));
+  assert.equal(item.remainingAmount, 5000);
+  assert.equal(item.settlementStatus, 'open');
 });
