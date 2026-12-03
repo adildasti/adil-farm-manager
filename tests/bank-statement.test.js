@@ -21,8 +21,10 @@ function makeBank(S, elements = {}) {
       'bankTotalBalance','bankEligibleKhataEntries','bankTransactionBase','bankSaveTransaction','bankSyncLinkedActivity','bankDetachLinkedActivity',
       'bankSyncLinkedKhataEntry','bankDetachLinkedKhataEntry','bankInvalidateReconciliations','bankRenderDashboardBalance','bankUnlinkTransaction',
       'bankSyncLinkedSettlement','bankDetachLinkedSettlement','bankValidateInputPurchaseContext','bankCreateInputPurchaseTransaction',
-      'bankSyncLinkedInputPurchase','bankDetachLinkedInputPurchase','bankDeleteTransaction'],
-    {globals:{
+      'bankSyncLinkedInputPurchase','bankDetachLinkedInputPurchase','bankDeleteTransaction',
+      'bankOpenAddActivity','bankValidateActivityContext','bankCreateActivityTransaction'],
+    {statements:[/const BANK_PAYABLE_ACTIVITY_TYPES/],globals:{
+      openAddActivity:elements.openAddActivity,
       S, document:{getElementById:id=>nodes[id] || null,querySelectorAll:()=>elements.selectedSettlementItems||[]},
       uid:()=>`id${++id}`, todayStr:()=> '2026-12-01', afmRoundMoney:value=>Math.round(Number(value)*100)/100,
       afmIsMoneyActivity:activity=>activity.unit==='money',
@@ -278,4 +280,74 @@ test('bank stock purchase preserves and restores the original supplier Khata met
   assert.equal(entry.method,'Cash');
   assert.equal(entry.bankTransactionId,undefined);
   assert.equal(purchase.bankTransactionId,undefined);
+});
+
+test('a new farm payment opens Add Activity with the bank context instead of saving an expense directly', () => {
+  const S = {bankAccounts:[{id:'a1',name:'Farm account'}],bankTransactions:[],bankReconciliations:[],khataParties:[],khataEntries:[],activities:[]};
+  const opened = [];
+  const bank = makeBank(S, {
+    'bank-tx-category':{value:'farm'}, 'bank-tx-description':{value:'Cheque 114'},
+    openAddActivity:(type, opts) => opened.push({type, opts}),
+  });
+  bank.bankSaveTransaction('');
+  assert.equal(S.bankTransactions.length, 0, 'no bank row until the activity is saved');
+  assert.equal(S.activities.length, 0, 'no ledger entry until the activity is saved');
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].type, '');
+  assert.deepEqual({...opened[0].opts.bankContext}, {accountId:'a1',date:'2026-12-01',description:'Cheque 114',amount:125.5,expectedAmount:125.5,expectedDate:'2026-12-01'});
+});
+
+test('Add Activity does not open without an amount', () => {
+  const S = {bankAccounts:[{id:'a1'}],bankTransactions:[],bankReconciliations:[],activities:[]};
+  const opened = [];
+  const error = {textContent:''};
+  const bank = makeBank(S, {'bank-tx-category':{value:'farm'},'bank-tx-amount':{value:''},'bank-tx-error':error,openAddActivity:() => opened.push(1)});
+  bank.bankOpenAddActivity();
+  assert.equal(opened.length, 0);
+  assert.match(error.textContent, /amount and date/);
+});
+
+test('an expense saved from Add Activity creates the linked bank payment', () => {
+  const S = {bankAccounts:[{id:'a1',name:'Farm account'}],bankTransactions:[],bankReconciliations:[],activities:[]};
+  const bank = makeBank(S);
+  const activity = {id:'act1',type:'Expense',unit:'money',isMoney:true,amount:125.5,date:'2026-12-01',itemName:'Diesel',paidBy:'owner',payerContributions:[{type:'owner',amount:125.5}]};
+  const context = {accountId:'a1',date:'2026-12-01',description:'Cheque 114',expectedAmount:125.5,expectedDate:'2026-12-01'};
+  assert.equal(bank.bankCreateActivityTransaction(activity, context).ok, true);
+  const tx = S.bankTransactions[0];
+  assert.equal(tx.kind, 'expense'); assert.equal(tx.category, 'farm');
+  assert.equal(tx.linkType, 'activity'); assert.equal(tx.linkId, 'act1'); assert.equal(tx.linkMode, 'created');
+  assert.equal(tx.amount, 125.5); assert.equal(tx.description, 'Cheque 114');
+  assert.equal(activity.bankTransactionId, tx.id);
+  assert.equal(bank.bankAccountBalance('a1'), -125.5);
+  // the existing ledger-sync rules accept it, so later ledger edits stay in step with the bank row
+  assert.equal(bank.bankSyncLinkedActivity({...activity, amount:130}), true);
+  assert.equal(tx.amount, 130);
+});
+
+test('a bank payment cannot be linked to a bill with a different amount, date, payer or type', () => {
+  const S = {bankAccounts:[{id:'a1'}],bankTransactions:[],bankReconciliations:[],activities:[]};
+  const bank = makeBank(S);
+  const base = {id:'act1',type:'Expense',unit:'money',isMoney:true,amount:100,date:'2026-12-01',paidBy:'owner'};
+  const context = {accountId:'a1',expectedAmount:100,expectedDate:'2026-12-01'};
+  assert.equal(bank.bankValidateActivityContext(context, base).ok, true);
+  assert.match(bank.bankValidateActivityContext(context, {...base,amount:90}).error, /must match|match/);
+  assert.match(bank.bankValidateActivityContext(context, {...base,date:'2026-12-02'}).error, /bank payment date/);
+  assert.equal(bank.bankValidateActivityContext(context, {...base,paidBy:'partner'}).ok, false);
+  assert.equal(bank.bankValidateActivityContext(context, {...base,payerContributions:[{type:'partner',amount:100}]}).ok, false);
+  assert.equal(bank.bankValidateActivityContext(context, {...base,type:'Sale'}).ok, false);
+  assert.equal(bank.bankValidateActivityContext(context, {...base,inventoryUse:{itemId:'i1'}}).ok, false);
+  assert.equal(bank.bankValidateActivityContext({...context,accountId:'missing'}, base).ok, false);
+  assert.equal(S.bankTransactions.length, 0, 'validation alone never writes');
+});
+
+test('a stock purchase started from a bank payment must match the bank amount and date', () => {
+  const S = {bankAccounts:[{id:'a1'}],bankTransactions:[],bankReconciliations:[],activities:[]};
+  const bank = makeBank(S);
+  const purchase = {total:500,date:'2026-12-01',status:'complete',ownerPaidAmount:500,ownerCreditAmount:0};
+  const context = {accountId:'a1',expectedAmount:500,expectedDate:'2026-12-01'};
+  assert.equal(bank.bankValidateInputPurchaseContext(context, purchase).ok, true);
+  assert.equal(bank.bankValidateInputPurchaseContext(context, {...purchase,total:450,ownerPaidAmount:450}).ok, false);
+  assert.equal(bank.bankValidateInputPurchaseContext(context, {...purchase,date:'2026-12-05'}).ok, false);
+  // the existing "buy stock from the bank form" path passes no expected values and is unchanged
+  assert.equal(bank.bankValidateInputPurchaseContext({accountId:'a1'}, {...purchase,total:450,ownerPaidAmount:450}).ok, true);
 });

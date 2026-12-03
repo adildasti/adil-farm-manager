@@ -5985,8 +5985,32 @@ function renderActivityGuidance() {
   host.classList.remove('hidden');
 }
 
-function openAddActivity(type) {
-  if(type==='Irrigation') { openIrrigationEntry(); return; }
+// Set while Add Activity was opened from a bank payment: the saved expense/stock purchase is linked to that bank row.
+let _bankActivityContext = null;
+
+function bankActivityModeApply() {
+  const ctx = _bankActivityContext;
+  const bankName = ctx && typeof bankAccount === 'function' ? (bankAccount(ctx.accountId)?.name || 'bank account') : '';
+  document.querySelectorAll('.act-bank-banner').forEach(el => {
+    el.classList.toggle('hidden', !ctx);
+    el.textContent = ctx ? `Paid from ${bankName} · ${fmtDate(ctx.date)} · ${fmtRs(ctx.amount)}. Choose the expense or stock purchase this payment was for; the bill must match this amount and date.` : '';
+  });
+  const allowed = typeof BANK_PAYABLE_ACTIVITY_TYPES !== 'undefined' ? BANK_PAYABLE_ACTIVITY_TYPES : [];
+  document.querySelectorAll('#step-1 .atb').forEach(tile => tile.classList.toggle('hidden', !!ctx && !allowed.includes(tile.dataset.type)));
+  if(ctx) {
+    actPaidBy = 'owner';
+    document.getElementById('paid-by-section')?.classList.add('hidden');
+    const date = document.getElementById('act-date'); if(date) date.value = ctx.date;
+    const total = document.getElementById('total-cost'); if(total && !total.value) total.value = String(ctx.amount);
+  }
+}
+
+function openAddActivity(type, opts) {
+  const bankContext = opts && opts.bankContext || null;
+  if(type==='Irrigation' && !bankContext) { openIrrigationEntry(); return; }
+  _bankActivityContext = bankContext;
+  // Always reset: a bank context left behind by an abandoned flow must never attach a payment to a normal activity.
+  if(typeof INPUT_PURCHASES !== 'undefined') INPUT_PURCHASES.setBankContext(bankContext);
   selFields = {};
   activityAttachmentDraft = [];
   actType = null;
@@ -6018,6 +6042,7 @@ function openAddActivity(type) {
   document.getElementById('modal-overlay').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
   renderActivityAttachmentDraft();
+  bankActivityModeApply();
   if(type) selectActType(type);
   else { document.getElementById('step-1').classList.remove('hidden'); document.getElementById('step-2').classList.add('hidden'); }
 }
@@ -6065,6 +6090,7 @@ function selectActType(t) {
   }
   toggleActWeatherFields(isWeather);
   if(typeof INPUT_PURCHASES !== 'undefined') INPUT_PURCHASES.renderActivityFields(t);
+  bankActivityModeApply();
   toggleExpenseScope(scope?.value||'field');
   renderActivityGuidance();
 }
@@ -6081,7 +6107,14 @@ function rebuildFieldChips() {
 
 function backToStep1() { document.getElementById('step-1').classList.remove('hidden'); document.getElementById('step-2').classList.add('hidden'); }
 
-function closeModalAct() { document.getElementById('modal-overlay').classList.add('hidden'); document.body.style.overflow=''; }
+function closeModalAct() {
+  document.getElementById('modal-overlay').classList.add('hidden'); document.body.style.overflow='';
+  if(_bankActivityContext) {
+    _bankActivityContext = null;
+    if(typeof INPUT_PURCHASES !== 'undefined') INPUT_PURCHASES.setBankContext(null);
+    bankActivityModeApply();
+  }
+}
 
 function toggleField(el, fid, acres) {
   if(selFields[fid]) { delete selFields[fid]; el.classList.remove('selected'); }
@@ -6267,12 +6300,18 @@ function saveActivity() {
     const regKg = yieldRegisterOverlapKg(fieldNames, newAct.crop, newAct.date, newAct.fieldIds, newAct.cropId);
     if(regKg > 0 && !confirm(`The Harvest Register already holds ${round1(regKg)} kg (${round1(kgToMaund(regKg))} Mnd) of ${newAct.crop || 'this crop'} on ${fmtDate(newAct.date)} for these fields.\n\nAdding it here as well will count the same yield twice. Add anyway?`)) return;
   }
+  const bankCtx = _bankActivityContext;
+  if(bankCtx) {
+    const bankCheck = typeof bankValidateActivityContext === 'function' ? bankValidateActivityContext(bankCtx, newAct) : {ok:false,error:'Bank payment support is unavailable.'};
+    if(!bankCheck.ok) return activityFormError(bankCheck.error, 'total-cost');
+  }
   // A second tap on Save right after the first must not record the same cost (or take the same stock) twice.
   const saveSig = JSON.stringify([newAct.type, newAct.date, newAct.fieldIds, newAct.amount, newAct.unit, stockId, stockQty, newAct.note, newAct.crop]);
   if(saveSig === _lastActivitySave.sig && Date.now() - _lastActivitySave.at < 2500 && S.activities.some(x => x.id === _lastActivitySave.id)) { toast('Already saved.'); return; }
   _lastActivitySave = {sig: saveSig, at: Date.now(), id: newAct.id};
   if(!isFarmWide) syncCycleFromActivity(newAct);
   S.activities.unshift(newAct);
+  if(bankCtx) bankCreateActivityTransaction(newAct, bankCtx);
   if(stockItem) consumeInventory(stockItem, stockQty, newAct);
   // FIX #6: auto-create matching Sale activity if harvest disposition = Sale and price entered
   if(isH) {
@@ -6303,7 +6342,15 @@ function saveActivity() {
       if(typeof MARKET_INTEL!=='undefined'&&MARKET_INTEL.recordHarvestSaleQuote) MARKET_INTEL.recordHarvestSaleQuote({id:saleAct.id,sourceRecordId:saleAct.id,crop:saleAct.crop,quantity:amount,rate:harvestPrice,date:saleAct.date});
     }
   }
-  save(); closeModalAct(); toast('✅ Activity saved'); showPage(newAct && newAct.type === 'Harvest' ? 'harvest-ledger' : 'ledger'); renderDash();
+  save(); closeModalAct();
+  if(bankCtx) {
+    toast('✅ Expense saved and linked to the bank payment');
+    showPage('bank-statement'); renderDash();
+    if(typeof bankSelectAccount === 'function') bankSelectAccount(bankCtx.accountId);
+    if(typeof bankRenderDashboardBalance === 'function') bankRenderDashboardBalance();
+    return;
+  }
+  toast('✅ Activity saved'); showPage(newAct && newAct.type === 'Harvest' ? 'harvest-ledger' : 'ledger'); renderDash();
 }
 
 // ================================================================

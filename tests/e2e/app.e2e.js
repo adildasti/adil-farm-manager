@@ -410,11 +410,33 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
       && ev(`S.activities.length`)===activityCountBeforeBank);
   ev(`bankOpenTransaction()`);
   setv('bank-tx-amount','200'); setv('bank-tx-description','Bank-paid fertilizer');
+  check('a new farm bank payment shows "Continue to Add Activity" instead of saving an expense directly',
+    dom_.getElementById('bank-tx-save')?.textContent==='Continue to Add Activity');
   ev(`bankSaveTransaction('')`);
-  check('a new farm bank payment creates one linked ledger expense',
+  check('continuing a farm bank payment opens the Add Activity sheet limited to payable types, with nothing saved yet',
+    !dom_.getElementById('modal-overlay').classList.contains('hidden')
+      && !dom_.getElementById('step-1').classList.contains('hidden')
+      && [...dom_.querySelectorAll('#step-1 .atb:not(.hidden) .atl')].map(el=>el.textContent.trim()).join('|')==='Spray|Fertilizer|Seed (bought)|Labor (Shared)|Expense'
+      && /Paid from Farm current/.test(dom_.querySelector('#step-1 .act-bank-banner')?.textContent||'')
+      && ev(`S.bankTransactions.length`)===2 && ev(`S.activities.length`)===activityCountBeforeBank);
+  ev(`selectActType('Expense'); toggleField(document.querySelector('.fchip'), S.fields[0].id, S.fields[0].acres)`);
+  setv('act-expense-category','Fertilizer'); setv('act-expense-item','Bank-paid fertilizer');
+  setv('total-cost','150');
+  ev(`saveActivity()`);
+  check('a bill that differs from the bank payment is refused and nothing is recorded',
+    /bank payment is/.test(dom_.getElementById('act-form-error')?.textContent||'')
+      && ev(`S.bankTransactions.length`)===2 && ev(`S.activities.length`)===activityCountBeforeBank);
+  setv('total-cost','200');
+  ev(`saveActivity()`);
+  check('an expense saved from Add Activity creates one linked ledger expense and the bank payment',
     ev(`S.activities.length`)===activityCountBeforeBank+1
-      && ev(`S.activities[0].source==='bankStatement' && S.activities[0].amount===200 && S.activities[0].bankTransactionId===S.bankTransactions[2].id`)
-      && ev(`bankAccountBalance(S.bankAccounts[0].id)`)===700);
+      && ev(`S.activities[0].source==='bankStatement' && S.activities[0].type==='Expense' && S.activities[0].amount===200 && S.activities[0].bankTransactionId===S.bankTransactions[2].id`)
+      && ev(`S.bankTransactions[2].linkType==='activity' && S.bankTransactions[2].linkId===S.activities[0].id && S.bankTransactions[2].amount===200`)
+      && ev(`bankAccountBalance(S.bankAccounts[0].id)`)===700
+      && dom_.getElementById('modal-overlay').classList.contains('hidden')
+      && ev(`_bankActivityContext===null`)
+      && [...dom_.querySelectorAll('#step-1 .atb.hidden')].length===0,
+    ev(`JSON.stringify({err:document.getElementById('act-form-error')?.textContent,acts:S.activities.length,tx:S.bankTransactions.length})`));
   const khataEntryCountBeforeBank = ev(`S.khataEntries.length`);
   ev(`S.khataParties.push({id:uid(),name:'Bank-flow vendor',type:'Vendor'}); bankOpenTransaction(); document.getElementById('bank-tx-category').value='khata'; bankRefreshTransactionLink()`);
   const bankFlowPartyId = ev(`S.khataParties[S.khataParties.length-1].id`);
