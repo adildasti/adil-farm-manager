@@ -539,6 +539,12 @@ const INPUT_PURCHASES = (() => {
       const paid = document.getElementById('paid-by-section'); if (paid) paid.classList.add('hidden');
       document.getElementById('stock-use-section')?.classList.add('hidden');
       applyDestinationUI('apf','field_now');
+      if (_bankContext) {
+        document.getElementById('apf-mode-wrap')?.classList.add('hidden');
+        host.querySelector('.ip-funding-section')?.classList.add('hidden');
+        const date = document.getElementById('apf-date'); if (date && _bankContext.date) date.value = _bankContext.date;
+        const total = document.getElementById('apf-total'); if (total && _bankContext.amount && !total.value) total.value = _bankContext.amount;
+      }
     } else {
       const amount = document.getElementById('amount-only-cost-row'); if (amount) amount.style.display='';
       document.getElementById('paid-by-section')?.classList.remove('hidden');
@@ -610,9 +616,9 @@ const INPUT_PURCHASES = (() => {
       partnerContributions:readPartnerFunding(prefix),dueDate:document.getElementById(`${prefix}-due`)?.value||'',
       preserveLegacyFunding:document.getElementById(`${prefix}-preserve-legacy-funding`)?.value==='1',
       ownSeed:document.getElementById(`${prefix}-own-seed`)?.checked||false,category:typeCategory};
-    if(prefix === 'ap' && _bankContext) {
-      input.destination = 'store';
-      input.date = document.getElementById('ap-date')?.value || _bankContext.date || dateToday();
+    if((prefix === 'ap' || prefix === 'apf') && _bankContext) {
+      if(prefix === 'ap') input.destination = 'store';
+      input.date = document.getElementById(`${prefix}-date`)?.value || _bankContext.date || dateToday();
       input.paidHow = 'cash';
       input.paidAmount = input.total;
       input.ownerPaidAmount = input.total;
@@ -729,7 +735,7 @@ const INPUT_PURCHASES = (() => {
       if(typeof bankValidateInputPurchaseContext!=='function' || typeof bankCreateInputPurchaseTransaction!=='function') {
         return {ok:false,error:'Bank payment support is unavailable; the stock purchase was not recorded.'};
       }
-      const bankCheck=bankValidateInputPurchaseContext(_bankContext,normalized);
+      const bankCheck=bankValidateInputPurchaseContext(_bankContext,{...normalized,date:normalized.date||input.date});
       if(!bankCheck.ok) return bankCheck;
     }
     if(prior?.bankTransactionId) {
@@ -785,10 +791,16 @@ const INPUT_PURCHASES = (() => {
     if(repeatedSubmit(input)) return {ok:false,duplicate:true};
     if(!input.itemId) { toast('Choose an input from the catalogue.'); return {ok:false}; }
     if(input.destination==='field_now' && !input.fieldIds.length) { toast('Select at least one field for an input used now.'); return {ok:false}; }
+    const bankContext=_bankContext;
     const result=confirmAndCommit(input);
     if(result.ok) {
       save(); closeModalAct();
-      if(input.destination==='store') { refreshViews(); toast(result.record.status==='incomplete'?'Saved as incomplete; no stock or quote added.':'Purchase added to store. Crop costs are recorded when used.'); showPage('inventory'); }
+      if(bankContext) {
+        refreshViews(); showPage('bank-statement');
+        if(typeof bankSelectAccount==='function') bankSelectAccount(bankContext.accountId);
+        if(typeof bankRenderDashboardBalance==='function') bankRenderDashboardBalance();
+        toast(input.destination==='store'?'Stock purchase and bank payment recorded; crop expense will be recorded when the item is used.':'Input use and bank payment recorded.');
+      } else if(input.destination==='store') { refreshViews(); toast(result.record.status==='incomplete'?'Saved as incomplete; no stock or quote added.':'Purchase added to store. Crop costs are recorded when used.'); showPage('inventory'); }
       else { renderLedger(); renderDash(); toast(result.record.status==='incomplete'?'Field cost saved with incomplete purchase details.':'Input use and purchase details saved.'); }
     } else if(result.error) toast(`⚠️ ${result.error}`);
     return result;
@@ -925,6 +937,7 @@ const INPUT_PURCHASES = (() => {
   }
 
   function cancelBankPurchase() { _bankContext=null; closeGenericModal(); }
+  function setBankContext(context) { _bankContext=context||null; }
 
   function openCatalogModal(type = 'Other input', prefix = 'ap') {
     _catalogReturnDestination=prefix==='apf'?(document.getElementById('apf-destination')?.value||'field_now'):'store';
@@ -1327,5 +1340,5 @@ const INPUT_PURCHASES = (() => {
   return {ensureState,item,visibleCatalog,computeAmounts,warningList,normalizeDraft,applyPurchase,updatePurchase,removePurchase,reverseStock,isInputType:type=>inputTypes.has(type),
     renderActivityFields,activityDraft,readForm,collectContext,recalculate,onItemChange,onUnknown,paymentModeChanged,onOwnSeed,setDestination,setActivityMode,
     setPayerMode,inferPayerMode,markFundingEdited,autoOwnerFunding,updateFundingCheck,addFundingPartnerRow,removeFundingPartnerRow,readPartnerFunding,saveActivityPurchase,openModal,openAddChoice,openRestock,ensureInventoryCatalogLink,saveModal,openCatalogModal,saveCatalogItem,listIncomplete,renderLegacyBackfill,beginBackfill,openBackfill,saveBackfill,
-    editPurchase,deletePurchase,dropPurchase,findStockLine,openActivityDetails,purchaseReportRows,renderPurchaseLedger,refreshPurchaseReport,exportPurchaseReport,renderPriceRound,marketRoundStatus,priceRoundCandidates,enablePriceRounds,setPriceRoundWeekday,disablePriceRounds,onPriceReminderDone,saveRoundItem,skipPriceRound,confirmAndCommit,commitDraft,cancelBankPurchase};
+    editPurchase,deletePurchase,dropPurchase,findStockLine,openActivityDetails,purchaseReportRows,renderPurchaseLedger,refreshPurchaseReport,exportPurchaseReport,renderPriceRound,marketRoundStatus,priceRoundCandidates,enablePriceRounds,setPriceRoundWeekday,disablePriceRounds,onPriceReminderDone,saveRoundItem,skipPriceRound,confirmAndCommit,commitDraft,cancelBankPurchase,setBankContext};
 })();
