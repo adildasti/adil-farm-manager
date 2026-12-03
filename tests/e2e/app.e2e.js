@@ -393,7 +393,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   check('error log records uncaught errors', /boom test/.test(ev(`afmErrorLogText()`)));
 
   // Bank register: multiple accounts, a separate personal withdrawal, transfers, and reconciliation.
-  const bankBackup = ev(`JSON.stringify({bankAccounts:S.bankAccounts,bankTransactions:S.bankTransactions,bankReconciliations:S.bankReconciliations,activities:S.activities,khataParties:S.khataParties,khataEntries:S.khataEntries})`);
+  const bankBackup = ev(`JSON.stringify({bankAccounts:S.bankAccounts,bankTransactions:S.bankTransactions,bankReconciliations:S.bankReconciliations,activities:S.activities,khataParties:S.khataParties,khataEntries:S.khataEntries,settlements:S.settlements,partners:S.partners,inputCatalog:S.inputCatalog,inputPurchases:S.inputPurchases,inventory:S.inventory})`);
   ev(`S.bankAccounts=[]; S.bankTransactions=[]; S.bankReconciliations=[]; showPage('finance')`);
   check('Finance hub exposes the bank statement workspace',
     [...dom_.querySelectorAll('#page-finance .erp-hub-card span')].some(el=>el.textContent.trim()==='Bank Statement'));
@@ -427,6 +427,35 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
       && ev(`S.khataEntries[S.khataEntries.length-1].bankTransactionId===S.bankTransactions[3].id`)
       && ev(`S.activities.length`)===activityCountBeforeBank+1
       && ev(`bankAccountBalance(S.bankAccounts[0].id)`)===650);
+  ev(`S.partners.push({id:'bank-test-partner',name:'Bank flow partner',share:50}); bankOpenTransaction(); document.getElementById('bank-tx-category').value='partner'; bankRefreshTransactionLink()`);
+  setv('bank-tx-partner','bank-test-partner'); setv('bank-tx-amount','30'); setv('bank-tx-description','Partner payment');
+  ev(`bankSaveTransaction('')`);
+  check('a bank payment creates a linked partner settlement and offsets the balance',
+    ev(`S.settlements[S.settlements.length-1].from==='owner' && S.settlements[S.settlements.length-1].balanceOffsetAmount===30 && S.settlements[S.settlements.length-1].bankTransactionId===S.bankTransactions[S.bankTransactions.length-1].id`)
+      && ev(`bankAccountBalance(S.bankAccounts[0].id)`)===620,
+    ev(`JSON.stringify({error:document.getElementById('bank-tx-error')?.textContent,kind:document.getElementById('bank-tx-kind')?.value,category:document.getElementById('bank-tx-category')?.value,partner:document.getElementById('bank-tx-partner')?.value,amount:document.getElementById('bank-tx-amount')?.value,settlement:S.settlements[S.settlements.length-1],transaction:S.bankTransactions[S.bankTransactions.length-1],balance:bankAccountBalance(S.bankAccounts[0].id)})`));
+  ev(`bankOpenTransaction(); document.getElementById('bank-tx-kind').value='income'; bankRefreshTransactionForm(); document.getElementById('bank-tx-category').value='partner'; bankRefreshTransactionLink()`);
+  setv('bank-tx-partner','bank-test-partner'); setv('bank-tx-amount','20'); setv('bank-tx-description','Partner deposit');
+  ev(`bankSaveTransaction('')`);
+  check('a partner deposit creates a settlement that reduces the partner balance',
+    ev(`S.settlements[S.settlements.length-1].from==='partner' && S.settlements[S.settlements.length-1].balanceOffsetAmount===20 && S.settlements[S.settlements.length-1].bankTransactionId===S.bankTransactions[S.bankTransactions.length-1].id`)
+      && ev(`bankAccountBalance(S.bankAccounts[0].id)`)===640,
+    ev(`JSON.stringify({settlement:S.settlements[S.settlements.length-1],transaction:S.bankTransactions[S.bankTransactions.length-1],balance:bankAccountBalance(S.bankAccounts[0].id)})`));
+  let stockFlowError='';
+  try {
+    ev(`bankOpenTransaction(); document.getElementById('bank-tx-category').value='stock'; bankRefreshTransactionLink(); bankOpenInputPurchase(); INPUT_PURCHASES.openCatalogModal('Other input','ap')`);
+    setv('ipc-name','Bank flow stock test'); setv('ipc-base','kg'); setv('ipc-pack-label','kg'); setv('ipc-pack-factor','1');
+    ev(`INPUT_PURCHASES.saveCatalogItem('Other input','ap')`);
+    setv('ap-qty','2'); setv('ap-unit','kg'); setv('ap-rate','25'); setv('ap-total','50');
+    ev(`INPUT_PURCHASES.saveModal('')`);
+  } catch(error) { stockFlowError=String(error?.message||error); ev(`closeGenericModal()`); }
+  check('bank-paid stock purchase adds inventory without creating a crop expense',
+    !stockFlowError
+      && ev(`S.inputPurchases[0]?.destination==='store' && S.bankTransactions[S.bankTransactions.length-1]?.category==='stock' && S.bankTransactions[S.bankTransactions.length-1]?.linkType==='inputPurchase'`)
+      && ev(`S.activities.length`)===activityCountBeforeBank+1
+      && ev(`S.inventory.some(item=>item.name==='Bank flow stock test' && item.qty===2)`)
+      && ev(`bankAccountBalance(S.bankAccounts[0].id)`)===590,
+    stockFlowError || ev(`JSON.stringify({purchase:S.inputPurchases[0],transaction:S.bankTransactions[S.bankTransactions.length-1],inventory:S.inventory.find(item=>item.name==='Bank flow stock test'),balance:bankAccountBalance(S.bankAccounts[0].id)})`));
   ev(`bankOpenAccount()`);
   setv('bank-account-name','Savings'); setv('bank-account-bank','Test Bank'); setv('bank-account-opening','0');
   ev(`bankSaveAccount('')`);
@@ -435,21 +464,21 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   setv('bank-tx-amount','250'); setv('bank-tx-destination',bankIds[1]);
   ev(`bankSaveTransaction('')`);
   check('transfers create matching entries without changing total across accounts',
-    ev(`bankAccountBalance(${JSON.stringify(bankIds[0])})`)===400
+    ev(`bankAccountBalance(${JSON.stringify(bankIds[0])})`)===340
       && ev(`bankAccountBalance(${JSON.stringify(bankIds[1])})`)===250);
   ev(`bankSelectAccount(${JSON.stringify(bankIds[0])}); bankOpenReconciliation()`);
   setv('bank-recon-date',ev(`todayStr()`));
-  setv('bank-recon-balance','400');
+  setv('bank-recon-balance','340');
   ev(`bankSaveReconciliation(${JSON.stringify(bankIds[0])})`);
   check('an exact statement closing balance reconciles the account',
     ev(`S.bankReconciliations[0].status`)==='reconciled'
       && ev(`S.bankTransactions.filter(t=>t.accountId===${JSON.stringify(bankIds[0])}).every(t=>t.reconciled)`));
   ev(`showPage('dash')`);
   check('dashboard shows the cumulative balance and each account balance',
-    dom_.getElementById('dash-bank-balance')?.textContent.includes(ev(`fmtRs(650)`))
+    dom_.getElementById('dash-bank-balance')?.textContent.includes(ev(`fmtRs(590)`))
       && dom_.getElementById('dash-bank-balance')?.textContent.includes('Farm current')
       && dom_.getElementById('dash-bank-balance')?.textContent.includes('Savings'));
-  ev(`const b=JSON.parse(${JSON.stringify(bankBackup)}); S.bankAccounts=b.bankAccounts||[]; S.bankTransactions=b.bankTransactions||[]; S.bankReconciliations=b.bankReconciliations||[]; S.activities=b.activities||[]; S.khataParties=b.khataParties||[]; S.khataEntries=b.khataEntries||[]; save(); showPage('admin')`);
+  ev(`const b=JSON.parse(${JSON.stringify(bankBackup)}); S.bankAccounts=b.bankAccounts||[]; S.bankTransactions=b.bankTransactions||[]; S.bankReconciliations=b.bankReconciliations||[]; S.activities=b.activities||[]; S.khataParties=b.khataParties||[]; S.khataEntries=b.khataEntries||[]; S.settlements=b.settlements||[]; S.partners=b.partners||[]; S.inputCatalog=b.inputCatalog||[]; S.inputPurchases=b.inputPurchases||[]; S.inventory=b.inventory||[]; save(); showPage('admin')`);
 
   console.log(res.join('\n')); console.log('startup/runtime errors:', JSON.stringify([...new Set(errors)]));
   if(res.some(line=>line.startsWith('FAIL '))||errors.length) process.exitCode=1;

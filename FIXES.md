@@ -47,7 +47,7 @@ This file records the audit changes in the current app source. It does not certi
 - **Branding.** Install name is now "Villicus Agritech Solutions" (matches the logo tagline; change `name` in `manifest.json` to go back). Report fallbacks say "Villicus" instead of "Farm Manager". Old "Adil Farm Manager" code comments updated. Left unchanged on purpose: the farm name shown in the header (it is the user's own setting), the `Documents/AdilFarm` backup folder, the `adil_farm_manager_db` database name and the legacy `agrivanta`/`fasorix` storage keys (renaming would orphan existing users' data), and the package ID.
 - **Android storage.** Removed the deprecated `requestLegacyExternalStorage` flag. Normal exports already fall back to cache plus the share sheet. Automatic backups now fall back to app storage when Documents is refused (Android 10), and the Backup settings text says where the copy went. Needs a check on a real Android 9/10/11+ device.
 - **Docs.** `docs/privacy-policy.html` (fill the `[PLACEHOLDERS]`, then host over HTTPS) and `docs/PLAY_DATA_SAFETY.md` (answers plus the code evidence). Not legal advice.
-- Service-worker cache is now `villicus-shell-v42` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
+- Service-worker cache is now `villicus-shell-v43` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
 
 ## Audit fixes (November 2026)
 
@@ -98,13 +98,13 @@ Rule: seed from your own stock and grain paid out at harvest are **kg, never mon
 - **One grain key.** `afmGrainKeyOf` decides which crop cycle (or crop) an entry belongs to; grain stock, settlement positions and the seed account all use it, replacing two copies of the same code.
 - **Cotton and other crops where seed is priced** keep the existing "Farm-saved seed, valued in money" option, now labelled so it is not mistaken for the kg record.
 - A partner with a seed record cannot be deleted (same protection as other financial records).
-- Tests: `tests/seed-grain.test.js` (11 unit tests of the math) and `tests/e2e/seed-grain.e2e.js` (real screens, validation, sale of a part-used sac, partner protection). Service-worker cache is `villicus-shell-v42`.
+- Tests: `tests/seed-grain.test.js` (11 unit tests of the math) and `tests/e2e/seed-grain.e2e.js` (real screens, validation, sale of a part-used sac, partner protection). Service-worker cache is `villicus-shell-v43`.
 
 ## Bank Statements
 
 - Finance includes a manual bank register for multiple accounts, opening balances, deposits, payments, own-account transfers, and closing-balance reconciliation. It does not connect to a bank or import statements.
 - Dashboard shows the cumulative current balance across all bank accounts, alongside each account's balance.
-- Farm Ledger and Khata payments can create a linked record or link to a matching existing record without duplicating that financial entry. Personal expenses stay in the bank register and do not affect farm profit or partner balances.
-- Khata bank links follow the ledger signs: outgoing payments match positive "You gave" entries; incoming receipts match negative "You got" entries.
-- Editing linked Ledger/Khata amounts or dates updates the bank row; deleting or unlinking a linked record preserves the actual bank movement as an uncategorized payment/deposit. Backdated changes reopen affected reconciliations, and reconciled rows cannot be edited or deleted.
+- Bank payments to a Khata party create a corresponding entry in that party's ledger; receipts create the matching negative-sign entry. Partner payments and deposits create linked settlement records, with item allocations when selected and balance offsets for the remainder.
+- Farm expenses post to the farm Ledger. Purchased inputs are recorded as store stock and linked to the bank payment; their farm expense is recorded later when the stock is used. Personal expenses stay in the bank register and do not affect farm profit or partner balances.
+- Editing linked Ledger, Khata, settlement, or stock-purchase details keeps the bank row synchronized. Deleting a bank-created settlement or stock purchase removes the paired record through its normal cleanup path; unlinking preserves the underlying records and the actual bank movement. Backdated changes reopen affected reconciliations, and reconciled rows cannot be edited or deleted.
 - Tests: `tests/bank-statement.test.js` and the Bank Statement section of `tests/e2e/app.e2e.js`.

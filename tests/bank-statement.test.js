@@ -19,12 +19,15 @@ function makeBank(S, elements = {}) {
   return load('bank-statement.js',
     ['bankEnsure','bankMoney','bankAccount','bankTransaction','bankTransactionEffect','bankAccountBalance',
       'bankTotalBalance','bankEligibleKhataEntries','bankTransactionBase','bankSaveTransaction','bankSyncLinkedActivity','bankDetachLinkedActivity',
-      'bankSyncLinkedKhataEntry','bankDetachLinkedKhataEntry','bankInvalidateReconciliations','bankRenderDashboardBalance','bankUnlinkTransaction'],
+      'bankSyncLinkedKhataEntry','bankDetachLinkedKhataEntry','bankInvalidateReconciliations','bankRenderDashboardBalance','bankUnlinkTransaction',
+      'bankSyncLinkedSettlement','bankDetachLinkedSettlement','bankValidateInputPurchaseContext','bankCreateInputPurchaseTransaction',
+      'bankSyncLinkedInputPurchase','bankDetachLinkedInputPurchase','bankDeleteTransaction'],
     {globals:{
-      S, document:{getElementById:id=>nodes[id] || null},
+      S, document:{getElementById:id=>nodes[id] || null,querySelectorAll:()=>elements.selectedSettlementItems||[]},
       uid:()=>`id${++id}`, todayStr:()=> '2026-12-01', afmRoundMoney:value=>Math.round(Number(value)*100)/100,
       afmIsMoneyActivity:activity=>activity.unit==='money',
-      save(){}, closeGenericModal(){}, bankSelectAccount(){}, bankRenderPage(){}, renderLedger(){}, renderDashIfActive(){},
+      save(){}, closeGenericModal(){}, bankSelectAccount(){}, bankRenderPage(){}, renderLedger(){}, renderDashIfActive(){},renderSettlementPage(){},
+      confirm:()=>true, INPUT_PURCHASES:elements.inputPurchasesApi,
       recordAuditTrail(){}, toast(){}, fmtRs:value=>`Rs ${value}`, fmtDate:value=>value,
     }});
 }
@@ -94,6 +97,32 @@ test('Khata choices follow Khata sign semantics for payments and receipts', () =
   assert.equal(bank.bankTotalBalance(),70);
 });
 
+test('bank payments and receipts create linked money entries in the selected Khata party ledger', () => {
+  const paymentElements={
+    'bank-tx-amount':{value:'125'}, 'bank-tx-date':{value:'2026-12-01'},
+    'bank-tx-description':{value:'Solar invoice'}, 'bank-tx-kind':{value:'expense'},
+    'bank-tx-account':{value:'a1'}, 'bank-tx-category':{value:'khata'},
+    'bank-tx-khata-party':{value:'party-1'},
+  };
+  const S={bankAccounts:[{id:'a1'}],bankTransactions:[],bankReconciliations:[],
+    khataParties:[{id:'party-1',name:'Javed Solar'}],khataEntries:[],activities:[]};
+  const bank=makeBank(S,paymentElements);
+  bank.bankSaveTransaction('');
+  assert.equal(S.khataEntries.length,1);
+  assert.equal(S.khataEntries[0].partyId,'party-1');
+  assert.equal(S.khataEntries[0].sign,1);
+  assert.equal(S.khataEntries[0].amount,125);
+  assert.equal(S.khataEntries[0].bankTransactionId,S.bankTransactions[0].id);
+
+  paymentElements['bank-tx-kind'].value='income';
+  paymentElements['bank-tx-description'].value='Khata repayment';
+  bank.bankSaveTransaction('');
+  assert.equal(S.khataEntries.length,2);
+  assert.equal(S.khataEntries[1].sign,-1);
+  assert.equal(S.khataEntries[1].partyId,'party-1');
+  assert.equal(S.khataEntries[1].bankTransactionId,S.bankTransactions[1].id);
+});
+
 test('unlinking keeps the statement movement and the previously linked record', () => {
   const activity={id:'act1',bankTransactionId:'tx1',bankAccountId:'a1'};
   const tx={id:'tx1',accountId:'a1',kind:'expense',category:'farm',linkType:'activity',linkId:'act1',linkMode:'created',amount:40,date:'2026-11-01'};
@@ -118,4 +147,135 @@ test('adding a backdated movement reopens a previously reconciled period', () =>
   assert.equal(reconciliation.calculatedBalance,75);
   assert.equal(reconciliation.difference,25);
   assert.equal(tx.reconciled,false);
+});
+
+test('bank partner payments reduce the balance through selected items and a balance offset', () => {
+  const elements = {
+    'bank-tx-amount':{value:'125.50'}, 'bank-tx-date':{value:'2026-12-01'},
+    'bank-tx-description':{value:'Partner payment'}, 'bank-tx-kind':{value:'expense'},
+    'bank-tx-account':{value:'a1'}, 'bank-tx-category':{value:'partner'},
+    'bank-tx-partner':{value:'p1'}, 'bank-tx-allocate-partner':{checked:true},
+    selectedSettlementItems:[{value:'activity:e1'}],
+  };
+  const S={bankAccounts:[{id:'a1',name:'Farm account'}],bankTransactions:[],bankReconciliations:[],
+    partners:[{id:'p1',name:'Partner'}],settlements:[],activities:[],khataParties:[],khataEntries:[]};
+  const bank=makeBank(S,elements);
+  bank.afmSettlementItemsForPartner=()=>[
+    {activityId:'e1',settlementFrom:'owner',remainingAmount:80},
+    {adjustmentId:'c1',settlementFrom:'owner',remainingAmount:100},
+  ];
+  bank.afmPlanSettlementAllocations=(_partner, _from, _amount, _exclude, _state, selected)=>({
+    allocations:selected.map(item=>({activityId:item.activityId,partnerId:'p1',amount:80})),
+    unallocatedAmount:45.5,
+  });
+  bank.bankSaveTransaction('');
+  assert.equal(S.bankTransactions.length,1);
+  assert.equal(S.settlements.length,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(S.settlements[0].allocations)),[{activityId:'e1',partnerId:'p1',amount:80}]);
+  assert.equal(S.settlements[0].balanceOffsetAmount,45.5);
+  assert.equal(S.settlements[0].unallocatedAmount,0);
+  assert.equal(S.settlements[0].bankTransactionId,S.bankTransactions[0].id);
+});
+
+test('bank partner receipt records a balance offset that reduces the partner balance', () => {
+  const elements = {
+    'bank-tx-amount':{value:'75'}, 'bank-tx-date':{value:'2026-12-01'},
+    'bank-tx-description':{value:'Partner deposit'}, 'bank-tx-kind':{value:'income'},
+    'bank-tx-account':{value:'a1'}, 'bank-tx-category':{value:'partner'},
+    'bank-tx-partner':{value:'p1'},
+  };
+  const S={bankAccounts:[{id:'a1',name:'Farm account'}],bankTransactions:[],bankReconciliations:[],
+    partners:[{id:'p1',name:'Partner'}],settlements:[],activities:[],khataParties:[],khataEntries:[]};
+  const bank=makeBank(S,elements);
+  bank.bankSaveTransaction('');
+  assert.equal(S.settlements[0].from,'partner');
+  assert.equal(S.settlements[0].balanceOffsetAmount,75);
+  assert.equal(S.settlements[0].unallocatedAmount,0);
+  assert.equal(S.bankTransactions[0].kind,'income');
+});
+
+test('editing a linked settlement synchronizes its bank row and blocks reconciled changes', () => {
+  const tx={id:'tx1',accountId:'a1',partnerId:'p1',kind:'expense',category:'partner',
+    linkType:'settlement',linkId:'s1',amount:50,date:'2026-11-01'};
+  const S={bankAccounts:[{id:'a1'}],bankTransactions:[tx],bankReconciliations:[]};
+  const bank=makeBank(S);
+  const updated={id:'s1',partnerId:'p1',from:'owner',amount:60,date:'2026-11-02',bankTransactionId:'tx1'};
+  assert.equal(bank.bankSyncLinkedSettlement(updated),true);
+  assert.equal(tx.amount,60);
+  assert.equal(tx.date,'2026-11-02');
+  tx.reconciled=true;
+  assert.equal(bank.bankSyncLinkedSettlement({...updated,amount:70}),false);
+  assert.equal(tx.amount,60);
+});
+
+test('deleting a bank-linked partner payment also deletes its settlement record', () => {
+  const tx={id:'tx1',accountId:'a1',kind:'expense',category:'partner',linkType:'settlement',
+    linkId:'s1',linkMode:'created',amount:50,date:'2026-11-01'};
+  const settlement={id:'s1',bankTransactionId:'tx1',partnerId:'p1',from:'owner',amount:50,source:'bankStatement'};
+  const S={bankAccounts:[{id:'a1'}],bankTransactions:[tx],bankReconciliations:[],settlements:[settlement]};
+  const bank=makeBank(S);
+  bank.bankDeleteTransaction('tx1');
+  assert.equal(S.bankTransactions.length,0);
+  assert.equal(S.settlements.length,0);
+});
+
+test('bank stock purchase creates a linked outgoing statement row and refuses invalid or reconciled edits', () => {
+  const S={bankAccounts:[{id:'a1'}],bankTransactions:[],bankReconciliations:[],khataEntries:[]};
+  const bank=makeBank(S);
+  const purchase={id:'purchase1',status:'complete',total:25000,date:'2026-12-01',
+    ownerPaidAmount:25000,ownerCreditAmount:0,itemName:'DAP',khataEntryIds:[]};
+  const result=bank.bankCreateInputPurchaseTransaction(purchase,{accountId:'a1',description:'DAP'});
+  assert.equal(result.ok,true);
+  assert.equal(result.transaction.kind,'expense');
+  assert.equal(result.transaction.category,'stock');
+  assert.equal(result.transaction.linkId,'purchase1');
+  assert.equal(purchase.bankTransactionId,result.transaction.id);
+  assert.equal(S.bankTransactions.length,1);
+  assert.equal(bank.bankValidateInputPurchaseContext({accountId:'a1'},{...purchase,status:'incomplete'}).ok,false);
+  result.transaction.reconciled=true;
+  assert.equal(bank.bankCreateInputPurchaseTransaction({...purchase,total:26000},{accountId:'a1'}).ok,false);
+  assert.equal(result.transaction.amount,25000);
+});
+
+test('deleting a linked bank stock purchase removes the purchase through its inventory cleanup path', () => {
+  const purchase={id:'purchase1'};
+  let dropped=false;
+  const tx={id:'tx1',accountId:'a1',kind:'expense',category:'stock',linkType:'inputPurchase',
+    linkId:'purchase1',linkMode:'created',amount:50,date:'2026-11-01'};
+  const S={bankAccounts:[{id:'a1'}],bankTransactions:[tx],bankReconciliations:[],inputPurchases:[purchase]};
+  const bank=makeBank(S,{inputPurchasesApi:{dropPurchase:id=>{dropped=id==='purchase1';return {ok:true};}}});
+  bank.bankDeleteTransaction('tx1');
+  assert.equal(dropped,true);
+  assert.equal(S.bankTransactions.length,0);
+});
+
+test('unlinking a bank-linked stock purchase restores the supplier Khata payment method', () => {
+  const purchase={id:'purchase1',bankTransactionId:'tx1',bankAccountId:'a1'};
+  const entry={id:'entry1',mode:'money',sign:1,method:'Bank transfer',bankTransactionId:'tx1',bankAccountId:'a1'};
+  const tx={id:'tx1',accountId:'a1',kind:'expense',category:'stock',linkType:'inputPurchase',linkId:'purchase1',
+    linkMode:'created',relatedKhataEntryId:'entry1',priorKhataMethod:'Cash'};
+  const S={bankAccounts:[{id:'a1'}],bankTransactions:[tx],bankReconciliations:[],
+    inputPurchases:[purchase],khataEntries:[entry]};
+  const bank=makeBank(S);
+  bank.bankDetachLinkedInputPurchase('purchase1');
+  assert.equal(tx.category,'other');
+  assert.equal(entry.method,'Cash');
+  assert.equal(entry.bankTransactionId,undefined);
+  assert.equal(purchase.bankTransactionId,undefined);
+});
+
+test('bank stock purchase preserves and restores the original supplier Khata method', () => {
+  const entry={id:'entry1',mode:'money',sign:1,method:'Cash'};
+  const purchase={id:'purchase1',status:'complete',total:25000,date:'2026-12-01',
+    ownerPaidAmount:25000,ownerCreditAmount:0,itemName:'DAP',khataEntryIds:['entry1']};
+  const S={bankAccounts:[{id:'a1'}],bankTransactions:[],bankReconciliations:[],khataEntries:[entry],inputPurchases:[purchase]};
+  const bank=makeBank(S);
+  const result=bank.bankCreateInputPurchaseTransaction(purchase,{accountId:'a1'});
+  assert.equal(result.ok,true);
+  assert.equal(entry.method,'Bank transfer');
+  assert.equal(result.transaction.priorKhataMethod,'Cash');
+  bank.bankDetachLinkedInputPurchase('purchase1');
+  assert.equal(entry.method,'Cash');
+  assert.equal(entry.bankTransactionId,undefined);
+  assert.equal(purchase.bankTransactionId,undefined);
 });
