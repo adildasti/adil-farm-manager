@@ -654,7 +654,13 @@ function khDeleteParty(id) {
   const entries = khEntriesOf(id);
   const linked = entries.filter(e => e.ledgerActivityId).length;
   if(!confirm(`Delete ${p.name} and all ${entries.length} entries?${linked ? `\n\n${linked} linked farm ledger entries will be removed too.` : ''}\n\nThis cannot be undone. Export a statement first if you need a record.`)) return;
-  entries.forEach(e => { if(e.ledgerActivityId) S.activities = S.activities.filter(a => a.id !== e.ledgerActivityId); });
+  entries.forEach(e => {
+    if(typeof bankDetachLinkedKhataEntry === 'function') bankDetachLinkedKhataEntry(e.id);
+    if(e.ledgerActivityId) {
+      if(typeof bankDetachLinkedActivity === 'function') bankDetachLinkedActivity(e.ledgerActivityId);
+      S.activities = S.activities.filter(a => a.id !== e.ledgerActivityId);
+    }
+  });
   recordAuditTrail('khataParty', id, 'delete', p, null);
   S.khataEntries = S.khataEntries.filter(e => e.partyId !== id);
   S.khataParties = S.khataParties.filter(x => x.id !== id);
@@ -804,6 +810,10 @@ function khSaveEntry(addAnother) {
   if(!(amount > 0)) { toast('⚠️ Enter an amount'); return; }
   const date = document.getElementById('kh-date').value || todayStr();
   const prev = khEditEntryId ? S.khataEntries.find(x => x.id === khEditEntryId) : null;
+  if(prev?.bankTransactionId && (khEntryMode !== prev.mode || khEntrySign !== prev.sign)) {
+    toast('Unlink this bank row before changing the linked Khata transaction type.');
+    return;
+  }
   if(!prev && S.khataEntries.some(x => x.partyId === partyId && x.date === date && x.amount === amount && khSign(x) === khEntrySign && x.mode === khEntryMode) &&
      !confirm('An identical entry (same day, amount and type) already exists for this party. Add it again?')) return;
   const goods = khEntryMode === 'goods';
@@ -817,17 +827,23 @@ function khSaveEntry(addAnother) {
       crop: document.getElementById('kh-farm-crop').value, cycleId: cyc, cycleAuto: !cyc, paidBy: document.getElementById('kh-farm-paidby').value || 'owner'};
   }
   const entry = Object.assign({}, prev || {}, {
-    id: prev ? prev.id : uid(), partyId, date, sign: khEntrySign, mode: khEntryMode, amount,
+    id: prev ? prev.id : uid(), partyId, date,
+    sign: prev?.bankTransactionId ? prev.sign : khEntrySign,
+    mode: prev?.bankTransactionId ? prev.mode : khEntryMode, amount,
     note: document.getElementById('kh-note').value.trim(), ref: document.getElementById('kh-ref').value.trim(),
     item: goods ? document.getElementById('kh-item').value.trim() : '',
     qty: goods ? (parseFloat(document.getElementById('kh-qty').value) || '') : '',
     unit: goods ? document.getElementById('kh-unit').value.trim() : '',
     rate: goods ? (parseFloat(document.getElementById('kh-rate').value) || '') : '',
-    method: khEntryMode === 'money' ? document.getElementById('kh-method').value : '',
+    method: prev?.bankTransactionId ? 'Bank transfer' : khEntryMode === 'money' ? document.getElementById('kh-method').value : '',
     dueDate: (khEntryMode === 'interest' || khEntryMode === 'adjust') ? '' : document.getElementById('kh-due').value,
     attachments: khDraftPhotos.slice(),
     farm, createdAt: prev ? prev.createdAt : new Date().toISOString(), updatedAt: new Date().toISOString(),
   });
+  if(entry.bankTransactionId && typeof bankSyncLinkedKhataEntry === 'function' && !bankSyncLinkedKhataEntry(entry)) {
+    toast('This bank-linked Khata entry no longer matches its bank transaction. Reconcile or unlink the bank row before changing its amount or date.');
+    return;
+  }
   if(prev) { recordAuditTrail('khataEntry', entry.id, 'update', prev, entry); S.khataEntries = S.khataEntries.map(x => x.id === entry.id ? entry : x); }
   else S.khataEntries.push(entry);
   khUpsertFarmActivity(entry, p);
@@ -844,7 +860,11 @@ function khSaveEntry(addAnother) {
 function khDeleteEntry(id) {
   const e = S.khataEntries.find(x => x.id === id); if(!e) return;
   if(!confirm(`Delete this entry of ${fmtRs(e.amount)}?${e.ledgerActivityId ? '\n\nThe linked farm ledger entry will be removed too.' : ''}`)) return;
-  if(e.ledgerActivityId) S.activities = S.activities.filter(a => a.id !== e.ledgerActivityId);
+  if(typeof bankDetachLinkedKhataEntry === 'function') bankDetachLinkedKhataEntry(e.id);
+  if(e.ledgerActivityId) {
+    if(typeof bankDetachLinkedActivity === 'function') bankDetachLinkedActivity(e.ledgerActivityId);
+    S.activities = S.activities.filter(a => a.id !== e.ledgerActivityId);
+  }
   recordAuditTrail('khataEntry', id, 'delete', e, null);
   S.khataEntries = S.khataEntries.filter(x => x.id !== id);
   refreshCycleHarvestState && refreshCycleHarvestState();

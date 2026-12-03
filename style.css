@@ -1553,3 +1553,29 @@ html[data-theme="light"] .net-pill.offline{background:var(--status-danger-bg);co
 .ip-payer-btn{flex:1;padding:10px 4px;border:1.5px solid var(--g2);border-radius:9px;background:var(--g0);font-size:12px;font-family:var(--fn);cursor:pointer;color:var(--g7);font-weight:600;transition:all .12s;text-align:center}
 .ip-payer-btn.selected{border-color:var(--gl);background:var(--gp);color:var(--accent-ink);font-weight:800}
 .ip-payer-btn:active{transform:scale(.94)}
+/* Bank statement */
+.bank-actions{display:flex;gap:8px;flex-wrap:wrap;padding:0 12px 12px}
+.bank-account-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;padding:0 12px 12px}
+.bank-account-card{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;background:var(--card);border:1px solid var(--g2);border-radius:12px;padding:12px;color:var(--g7);cursor:pointer;box-shadow:var(--sh0)}
+.bank-account-card.active{border-color:var(--gm);box-shadow:0 0 0 1px var(--gm)}
+.bank-account-card span,.bank-mobile-row span{display:flex;flex-direction:column;gap:4px;min-width:0}
+.bank-account-card small,.bank-mobile-row small,.bank-table td small,.bank-reconciliation-row small{display:block;color:var(--g4);font-size:11px;font-weight:400}
+.bank-account-card strong{white-space:nowrap}
+.bank-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:0 12px 12px}
+.bank-summary>div{display:flex;flex-direction:column;gap:4px;background:var(--card);border:1px solid var(--g1);border-radius:10px;padding:10px}
+.bank-summary small{color:var(--g4);font-size:11px}
+.bank-summary b{font-size:14px}
+.bank-table-wrap{overflow:auto;padding:0 12px}
+.bank-table{width:100%;border-collapse:collapse;background:var(--card);font-size:12px}
+.bank-table th,.bank-table td{padding:9px 7px;border-bottom:1px solid var(--g1);text-align:left;white-space:nowrap}
+.bank-table th{color:var(--g4);font-weight:600}
+.bank-row-link{border:0;background:none;color:var(--gm);font:inherit;text-align:left;cursor:pointer}
+.bank-out{color:var(--rd)}
+.bank-in{color:var(--gm)}
+.bank-empty{padding:18px 12px;color:var(--g4);text-align:center}
+.bank-mobile-list{display:none;padding:0 12px}
+.bank-mobile-row{display:flex;width:100%;justify-content:space-between;gap:12px;text-align:left;background:var(--card);border:0;border-bottom:1px solid var(--g1);padding:12px 8px;color:var(--g7)}
+.bank-mobile-row>span:last-child{text-align:right;white-space:nowrap}
+.bank-section-title{font-size:14px;font-weight:700;color:var(--g7);padding:16px 12px 8px}
+.bank-reconciliation-row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 12px 7px;padding:10px;background:var(--card);border:1px solid var(--g1);border-radius:10px;font-size:12px}
+@media(max-width:640px){.bank-table-wrap{display:none}.bank-mobile-list{display:block}.bank-summary{gap:5px}.bank-summary>div{padding:8px 6px}.bank-summary b{font-size:12px}}
