@@ -180,6 +180,34 @@ test('a payment is applied to the oldest item first, then the next', () => {
   assert.deepEqual(plan.allocations.map(a => [a.activityId, a.amount]), [['old', 5000], ['new', 2000]]);
   assert.equal(plan.unallocatedAmount, 0);
 });
+
+test('a bank payment offsets the partner balance while retaining its item allocation', () => {
+  const S = farm();
+  S.activities = [exp({ id: 'e1', paidBy: 'partner', paidByPartnerId: 'p1' })];
+  S.settlements = [{
+    id: 'bank-settlement', partnerId: 'p1', from: 'owner', amount: 3000,
+    allocations: [{ activityId: 'e1', partnerId: 'p1', amount: 1000 }],
+    balanceOffsetAmount: 2000, balanceOffsetPartnerId: 'p1', unallocatedAmount: 0
+  }];
+  ctx.S = S;
+  assert.equal(ctx.calcPartnerBalance('p1'), -2000);
+});
+
+test('integrity check counts balance offsets and accepts non-activity settlement allocations', () => {
+  const S = farm();
+  S.activities = [exp({ id: 'e1', paidBy: 'owner' })];
+  S.partnerAdjustments = [{ id: 'c1', partnerId: 'p1', amount: 100, date: '2026-01-01' }];
+  S.settlements = [
+    { id: 'with-offset', partnerId: 'p1', from: 'owner', amount: 100,
+      allocations: [{ activityId: 'e1', partnerId: 'p1', amount: 40 }],
+      balanceOffsetAmount: 60, unallocatedAmount: 0 },
+    { id: 'adjustment-allocation', partnerId: 'p1', from: 'partner', amount: 100,
+      allocations: [{ adjustmentId: 'c1', partnerId: 'p1', amount: 100 }],
+      balanceOffsetAmount: 0, unallocatedAmount: 0 }
+  ];
+  const issues = Array.from(ctx.afmCollectIntegrityIssues(S));
+  assert.ok(!issues.some(issue => /Settlement (with-offset|adjustment-allocation):/.test(issue)), issues.join(' | '));
+});
 test('a payment bigger than everything owed keeps the excess visibly unallocated', () => {
   const S = farm(); S.activities = [exp({ id: 'e1', paidBy: 'owner' })];
   const plan = JSON.parse(JSON.stringify(ctx.afmPlanSettlementAllocations('p1', 'partner', 6500.5, undefined, S)));

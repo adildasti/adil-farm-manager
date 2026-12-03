@@ -1607,14 +1607,17 @@ function afmCollectIntegrityIssues(state) {
     if(s.reversalOf) return;
     let allocated = 0;
     (s.allocations||[]).forEach(a => {
-      if(!(state.activities||[]).some(act => String(act.id) === String(a.activityId))) problems.push(`Settlement ${s.id}: allocated activity not found`);
+      if(a.activityId && !(state.activities||[]).some(act => String(act.id) === String(a.activityId))) problems.push(`Settlement ${s.id}: allocated activity not found`);
+      if(a.adjustmentId && !(state.partnerAdjustments||[]).some(adjustment => String(adjustment.id) === String(a.adjustmentId))) problems.push(`Settlement ${s.id}: allocated adjustment not found`);
+      if(a.distributionId && !(state.harvestDist||[]).some(distribution => String(distribution.id) === String(a.distributionId))) problems.push(`Settlement ${s.id}: allocated yield distribution not found`);
       if(a.partnerId && !partners.has(String(a.partnerId))) problems.push(`Settlement ${s.id}: allocation partner not found`);
       if(!(Number(a.amount) > 0) || !Number.isFinite(Number(a.amount))) problems.push(`Settlement ${s.id}: invalid allocation amount`);
       allocated += Number(a.amount) || 0;
     });
+    const balanceOffset = Number(s.balanceOffsetAmount) || 0;
     const unallocated = Number(s.unallocatedAmount) || 0;
-    if(allocated - (Number(s.amount)||0) > 0.01) problems.push(`Settlement ${s.id}: allocations exceed payment amount`);
-    if(Array.isArray(s.allocations) && Math.abs(allocated + unallocated - (Number(s.amount)||0)) > 0.01) problems.push(`Settlement ${s.id}: allocation total does not match payment amount`);
+    if(allocated + balanceOffset + unallocated - (Number(s.amount)||0) > 0.01) problems.push(`Settlement ${s.id}: allocations exceed payment amount`);
+    if(Array.isArray(s.allocations) && Math.abs(allocated + balanceOffset + unallocated - (Number(s.amount)||0)) > 0.01) problems.push(`Settlement ${s.id}: allocation total does not match payment amount`);
   });
   (state.dataMeta?.migrationWarnings||[]).forEach(w => {
     if(w?.reason && !w.dismissedAt) problems.push(`Migration review${w.collection ? ` · ${w.collection}` : ''}${w.recordId ? ` ${w.recordId}` : w.settlementId ? ` ${w.settlementId}` : ''}: ${w.reason}`);
@@ -3666,7 +3669,9 @@ function saveSettlement() {
   if(!partnerId && (S.partners||[]).length > 1) { toast('⚠️ Choose the partner for this payment'); return; }
   const from = document.getElementById('sett-from').value;
   const planned = afmPlanSettlementAllocations(partnerId, from, amount, _editSettId);
+  const existing = _editSettId ? (S.settlements || []).find(x => String(x.id) === String(_editSettId)) : null;
   const rec = {
+    ...(existing || {}),
     id: _editSettId || uid(),
     partnerId,
     from,
@@ -3676,16 +3681,34 @@ function saveSettlement() {
     allocations: planned.allocations,
     unallocatedAmount: planned.unallocatedAmount,
   };
+  if(existing?.bankTransactionId) {
+    rec.balanceOffsetAmount = Math.max(0, afmRoundMoney(amount - planned.allocations.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)));
+    rec.unallocatedAmount = 0;
+    if(typeof bankSyncLinkedSettlement === 'function' && !bankSyncLinkedSettlement(rec)) {
+      toast('⚠️ This linked bank payment cannot be changed. Unreconcile it or edit the payment from the bank statement.');
+      return;
+    }
+  }
   if(!S.settlements) S.settlements = [];
   if(_editSettId) S.settlements = S.settlements.map(x=>x.id===_editSettId?rec:x);
   else S.settlements.push(rec);
   save(); closeGenericModal(); renderSettlementPage(); renderDash();
+  if(existing?.bankTransactionId) {
+    if(typeof bankRenderPage === 'function') bankRenderPage();
+    if(typeof bankRenderDashboardBalance === 'function') bankRenderDashboardBalance();
+  }
   toast(`✅ Payment recorded · ${planned.allocations.length} item(s) allocated`); _editSettId = null;
 }
 
 function deleteSettlement(id) {
+  const linked = (S.settlements || []).find(settlement => String(settlement.id) === String(id));
+  if(linked?.bankTransactionId) {
+    if(typeof bankDeleteTransaction === 'function') bankDeleteTransaction(linked.bankTransactionId);
+    else toast('Delete this settlement from its linked bank transaction.');
+    return;
+  }
   if(!confirm('Delete this settlement record?')) return;
-  S.settlements = (S.settlements||[]).filter(x=>x.id!==id);
+  S.settlements = (S.settlements||[]).filter(x=>String(x.id)!==String(id));
   save(); renderSettlementPage(); renderDash(); toast('Deleted');
 }
 

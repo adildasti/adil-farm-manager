@@ -166,6 +166,13 @@ function pcoSaveSettlementEdit(settlementId) {
     toast('A linked partner transfer needs both Khata entries; the settlement was not changed');
     return;
   }
+  if(settlement.bankTransactionId && typeof bankSyncLinkedSettlement === 'function') {
+    const candidate = {...settlement, amount, date};
+    if(!bankSyncLinkedSettlement(candidate)) {
+      toast('This linked bank payment cannot be changed. Unreconcile it or edit the payment from the bank statement.');
+      return;
+    }
+  }
   const before = JSON.parse(JSON.stringify(settlement));
   let planned = null;
   if(!settlement.partnerTransfer) {
@@ -208,6 +215,10 @@ function pcoSaveSettlementEdit(settlementId) {
   pcoMarkNeedsReconciliation(partnerIds);
   pcoMarkReconciled(partnerIds);
   save(); closeGenericModal(); renderSettlementPage(); renderDash();
+  if(settlement.bankTransactionId) {
+    if(typeof bankRenderPage === 'function') bankRenderPage();
+    if(typeof bankRenderDashboardBalance === 'function') bankRenderDashboardBalance();
+  }
   if(typeof khRender === 'function' && document.getElementById('page-khata')?.classList.contains('active')) khRender();
   toast(`Settlement updated · ${fmtRs(amount)}`);
 }
