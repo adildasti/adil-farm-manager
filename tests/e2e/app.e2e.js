@@ -423,6 +423,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   check('a new Khata payment links one bank transfer entry without creating a farm expense',
     ev(`S.khataEntries.length`)===khataEntryCountBeforeBank+1
       && ev(`S.khataEntries[S.khataEntries.length-1].method`)==='Bank transfer'
+      && ev(`S.khataEntries[S.khataEntries.length-1].sign`)===1
       && ev(`S.khataEntries[S.khataEntries.length-1].bankTransactionId===S.bankTransactions[3].id`)
       && ev(`S.activities.length`)===activityCountBeforeBank+1
       && ev(`bankAccountBalance(S.bankAccounts[0].id)`)===650);
@@ -443,6 +444,11 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   check('an exact statement closing balance reconciles the account',
     ev(`S.bankReconciliations[0].status`)==='reconciled'
       && ev(`S.bankTransactions.filter(t=>t.accountId===${JSON.stringify(bankIds[0])}).every(t=>t.reconciled)`));
+  ev(`showPage('dash')`);
+  check('dashboard shows the cumulative balance and each account balance',
+    dom_.getElementById('dash-bank-balance')?.textContent.includes(ev(`fmtRs(650)`))
+      && dom_.getElementById('dash-bank-balance')?.textContent.includes('Farm current')
+      && dom_.getElementById('dash-bank-balance')?.textContent.includes('Savings'));
   ev(`const b=JSON.parse(${JSON.stringify(bankBackup)}); S.bankAccounts=b.bankAccounts||[]; S.bankTransactions=b.bankTransactions||[]; S.bankReconciliations=b.bankReconciliations||[]; S.activities=b.activities||[]; S.khataParties=b.khataParties||[]; S.khataEntries=b.khataEntries||[]; save(); showPage('admin')`);
 
   console.log(res.join('\n')); console.log('startup/runtime errors:', JSON.stringify([...new Set(errors)]));

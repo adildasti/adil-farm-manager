@@ -3096,6 +3096,7 @@ function renderDash() {
   if(el('dash-total-rev')) el('dash-total-rev').textContent = fin.rev>0 ? fmtRs(fin.rev) : fmtRs(0);
   if(el('dash-owner-share')) el('dash-owner-share').textContent = fmtRs(fin.ownerNet);
   if(el('dash-partner-share')) el('dash-partner-share').textContent = fmtRs(fin.partnerNet);
+  if(typeof bankRenderDashboardBalance === 'function') bankRenderDashboardBalance();
   renderDashboardOps();
   if(typeof AI_CROP_ENGINE !== 'undefined') AI_CROP_ENGINE.renderDashboard();
 

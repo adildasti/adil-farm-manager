@@ -1579,3 +1579,14 @@ html[data-theme="light"] .net-pill.offline{background:var(--status-danger-bg);co
 .bank-section-title{font-size:14px;font-weight:700;color:var(--g7);padding:16px 12px 8px}
 .bank-reconciliation-row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 12px 7px;padding:10px;background:var(--card);border:1px solid var(--g1);border-radius:10px;font-size:12px}
 @media(max-width:640px){.bank-table-wrap{display:none}.bank-mobile-list{display:block}.bank-summary{gap:5px}.bank-summary>div{padding:8px 6px}.bank-summary b{font-size:12px}}
+.bank-dashboard-card{display:block;width:100%;border:1px solid var(--g2);border-radius:14px;padding:12px 14px;background:var(--card);color:var(--g7);box-shadow:var(--sh0);text-align:left;cursor:pointer}
+.bank-dashboard-card:focus-visible{outline:2px solid var(--gm);outline-offset:2px}
+.bank-dashboard-main{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.bank-dashboard-main>span:first-child,.bank-dashboard-empty>span:first-child{display:flex;flex-direction:column;gap:3px}
+.bank-dashboard-card small{color:var(--g4);font-size:11px}
+.bank-dashboard-card b{font-size:17px}
+.bank-dashboard-link{color:var(--gm);font-size:12px;font-weight:700;white-space:nowrap}
+.bank-dashboard-accounts{display:flex;gap:8px 18px;flex-wrap:wrap;margin-top:8px;color:var(--g4);font-size:11px}
+.bank-dashboard-accounts>span{display:flex;gap:5px;align-items:center}
+.bank-dashboard-accounts b{color:var(--g7);font-size:11px}
+.bank-dashboard-empty{display:flex;align-items:center;justify-content:space-between;gap:10px}

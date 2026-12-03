@@ -34,6 +34,20 @@ function bankAccountBalance(accountId, uptoDate) {
     .reduce((balance, tx) => balance + bankTransactionEffect(tx), 0));
 }
 
+function bankTotalBalance() {
+  return bankMoney((S.bankAccounts || []).reduce((total, account) => total + bankAccountBalance(account.id), 0));
+}
+
+function bankRenderDashboardBalance() {
+  const root = document.getElementById('dash-bank-balance');
+  if(!root) return;
+  const accounts = S.bankAccounts || [];
+  root.innerHTML = accounts.length ? `<button type="button" class="bank-dashboard-card" onclick="showPage('bank-statement')">
+    <span class="bank-dashboard-main"><span><small>Combined balance · ${accounts.length} account${accounts.length === 1 ? '' : 's'}</small><b>${fmtRs(bankTotalBalance())}</b></span><span class="bank-dashboard-link">View statements →</span></span>
+    <span class="bank-dashboard-accounts">${accounts.map(account => `<span>${esc(account.name)} <b>${fmtRs(bankAccountBalance(account.id))}</b></span>`).join('')}</span>
+  </button>` : `<button type="button" class="bank-dashboard-card bank-dashboard-empty" onclick="showPage('bank-statement')"><span><small>Bank balances</small><b>Add an account to see combined balance</b></span><span class="bank-dashboard-link">Set up →</span></button>`;
+}
+
 function bankAccountReconciledThrough(accountId) {
   return (S.bankReconciliations || []).filter(r => String(r.accountId) === String(accountId) && r.status === 'reconciled')
     .map(r => r.date).sort().pop() || '';
@@ -205,7 +219,7 @@ function bankSaveAccount(accountId) {
   }
   const root = document.getElementById('bank-statement-root');
   if(root) root.dataset.accountId = account.id;
-  save(); closeGenericModal(); bankRenderPage();
+  save(); closeGenericModal(); bankRenderPage(); bankRenderDashboardBalance();
 }
 
 function bankDeleteAccount(accountId) {
@@ -220,7 +234,7 @@ function bankDeleteAccount(accountId) {
   S.bankTransactions = (S.bankTransactions || []).filter(tx => String(tx.accountId) !== String(accountId));
   S.bankAccounts = S.bankAccounts.filter(a => String(a.id) !== String(accountId));
   if(typeof recordAuditTrail === 'function') recordAuditTrail('bankAccount', account.id, 'delete', account, null);
-  save(); closeGenericModal(); bankRenderPage();
+  save(); closeGenericModal(); bankRenderPage(); bankRenderDashboardBalance();
 }
 
 function bankOpenTransaction(transactionId) {
@@ -365,7 +379,7 @@ function bankEligibleActivities(kind) {
 
 function bankEligibleKhataEntries(direction) {
   return (S.khataEntries || []).filter(entry => (entry.mode || 'money') === 'money'
-    && (direction === 'in' ? Number(entry.sign) > 0 : Number(entry.sign) < 0)
+    && (direction === 'in' ? Number(entry.sign) < 0 : Number(entry.sign) > 0)
     && !entry.bankTransactionId)
     .map(entry => {
       const party = (S.khataParties || []).find(p => String(p.id) === String(entry.partyId));
@@ -460,7 +474,7 @@ function bankSaveTransaction(transactionId) {
     if(typeof recordAuditTrail === 'function') recordAuditTrail('activities', activity.id, 'createFromBank', null, activity);
   } else if(linkMode === 'created' && linkType === 'khata') {
     const partyId = document.getElementById('bank-tx-khata-party')?.value || '';
-    const entry = {id:uid(), partyId, date, sign:direction === 'out' ? -1 : 1, mode:'money', amount,
+    const entry = {id:uid(), partyId, date, sign:direction === 'out' ? 1 : -1, mode:'money', amount,
       note:description || (direction === 'out' ? 'Paid from bank' : 'Received in bank'),
       ref:next.id, method:'Bank transfer', dueDate:'', attachments:[], bankTransactionId:next.id,
       createdAt:new Date().toISOString(), updatedAt:new Date().toISOString()};
@@ -482,6 +496,7 @@ function bankSaveTransaction(transactionId) {
   bankInvalidateReconciliations(accountId, date);
   if(typeof recordAuditTrail === 'function') recordAuditTrail('bankTransaction', next.id, tx ? 'edit' : 'create', before, next);
   save(); closeGenericModal(); bankSelectAccount(accountId);
+  bankRenderDashboardBalance();
   if(typeof renderLedger === 'function') renderLedger();
   if(typeof renderDashIfActive === 'function') renderDashIfActive();
   if(typeof khRender === 'function' && document.getElementById('page-khata')?.classList.contains('active')) khRender();
@@ -532,7 +547,7 @@ function bankSyncLinkedKhataEntry(entry) {
   if(!tx || tx.linkType !== 'khata' || String(tx.linkId) !== String(entry.id)
     || (entry.mode || 'money') !== 'money'
     || entry.method !== 'Bank transfer'
-    || (tx.kind === 'income' ? Number(entry.sign) <= 0 : Number(entry.sign) >= 0)) return false;
+    || (tx.kind === 'income' ? Number(entry.sign) >= 0 : Number(entry.sign) <= 0)) return false;
   const amount = bankMoney(Number(entry.amount) || 0);
   if(!(amount > 0)) return false;
   const date = entry.date || tx.date;
@@ -586,7 +601,7 @@ function bankUnlinkTransaction(transactionId) {
   tx.linkMode = '';
   tx.updatedAt = new Date().toISOString();
   if(typeof recordAuditTrail === 'function') recordAuditTrail('bankTransaction', tx.id, 'unlink', before, tx);
-  save(); closeGenericModal(); bankRenderPage();
+  save(); closeGenericModal(); bankRenderPage(); bankRenderDashboardBalance();
 }
 
 function bankOpenReconciliation() {
@@ -632,7 +647,7 @@ function bankSaveReconciliation(accountId) {
     });
   }
   if(typeof recordAuditTrail === 'function') recordAuditTrail('bankReconciliation', record.id, 'create', null, record);
-  save(); closeGenericModal(); bankRenderPage();
+  save(); closeGenericModal(); bankRenderPage(); bankRenderDashboardBalance();
   toast(record.status === 'reconciled' ? 'Bank statement reconciled' : `Difference ${fmtRs(difference)} · review the statement rows before reconciling`);
 }
 
@@ -667,6 +682,9 @@ function bankDeleteTransaction(transactionId) {
   if(tx.transferId && typeof recordAuditTrail === 'function') recordAuditTrail('bankTransfer', tx.transferId, 'delete', {transactionIds:[...removedIds]}, null);
   if(typeof refreshCycleHarvestState === 'function') refreshCycleHarvestState();
   save(); closeGenericModal(); bankRenderPage();
+  bankRenderDashboardBalance();
   if(typeof renderLedger === 'function') renderLedger();
   if(typeof renderDashIfActive === 'function') renderDashIfActive();
 }
+
+if(typeof document !== 'undefined') bankRenderDashboardBalance();
