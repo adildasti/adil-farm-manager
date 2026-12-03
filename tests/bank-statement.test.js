@@ -18,8 +18,8 @@ function makeBank(S, elements = {}) {
   const nodes = {...defaults, ...elements};
   return load('bank-statement.js',
     ['bankEnsure','bankMoney','bankAccount','bankTransaction','bankTransactionEffect','bankAccountBalance',
-      'bankTransactionBase','bankSaveTransaction','bankSyncLinkedActivity','bankDetachLinkedActivity',
-      'bankSyncLinkedKhataEntry','bankDetachLinkedKhataEntry','bankInvalidateReconciliations','bankUnlinkTransaction'],
+      'bankTotalBalance','bankEligibleKhataEntries','bankTransactionBase','bankSaveTransaction','bankSyncLinkedActivity','bankDetachLinkedActivity',
+      'bankSyncLinkedKhataEntry','bankDetachLinkedKhataEntry','bankInvalidateReconciliations','bankRenderDashboardBalance','bankUnlinkTransaction'],
     {globals:{
       S, document:{getElementById:id=>nodes[id] || null},
       uid:()=>`id${++id}`, todayStr:()=> '2026-12-01', afmRoundMoney:value=>Math.round(Number(value)*100)/100,
@@ -65,7 +65,7 @@ test('deleting a linked ledger entry preserves its actual bank movement as uncat
 });
 
 test('bank-linked Khata amount follows entry edits and retains the bank payment when detached', () => {
-  const entry={id:'e1',mode:'money',sign:-1,amount:50,date:'2026-11-01',method:'Bank transfer',bankTransactionId:'tx1'};
+  const entry={id:'e1',mode:'money',sign:1,amount:50,date:'2026-11-01',method:'Bank transfer',bankTransactionId:'tx1'};
   const tx={id:'tx1',kind:'expense',linkType:'khata',linkId:'e1',amount:50,date:'2026-11-01'};
   const S={bankAccounts:[{id:'a1'}],bankTransactions:[tx],bankReconciliations:[],khataEntries:[entry],khataParties:[]};
   const bank=makeBank(S);
@@ -76,6 +76,22 @@ test('bank-linked Khata amount follows entry edits and retains the bank payment 
   assert.equal(tx.category,'other');
   assert.equal(entry.bankTransactionId,undefined);
   assert.equal(S.bankTransactions.length,1);
+});
+
+test('Khata choices follow Khata sign semantics for payments and receipts', () => {
+  const S={bankAccounts:[{id:'a1'},{id:'a2'}],bankTransactions:[],bankReconciliations:[],khataParties:[],
+    khataEntries:[
+      {id:'pay',partyId:'p1',mode:'money',sign:1,amount:50,date:'2026-11-01'},
+      {id:'receipt',partyId:'p2',mode:'money',sign:-1,amount:25,date:'2026-11-02'},
+      {id:'already-linked',partyId:'p1',mode:'money',sign:1,amount:20,date:'2026-11-03',bankTransactionId:'tx1'},
+      {id:'goods',partyId:'p1',mode:'goods',sign:1,amount:15,date:'2026-11-04'},
+    ]};
+  const bank=makeBank(S);
+  assert.deepEqual(JSON.parse(JSON.stringify(bank.bankEligibleKhataEntries('out').map(row=>row.id))),['pay']);
+  assert.deepEqual(JSON.parse(JSON.stringify(bank.bankEligibleKhataEntries('in').map(row=>row.id))),['receipt']);
+  assert.equal(bank.bankTotalBalance(),0);
+  S.bankTransactions.push({accountId:'a1',kind:'opening',direction:'in',amount:100},{accountId:'a2',kind:'expense',amount:30});
+  assert.equal(bank.bankTotalBalance(),70);
 });
 
 test('unlinking keeps the statement movement and the previously linked record', () => {
