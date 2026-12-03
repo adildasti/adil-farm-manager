@@ -92,6 +92,9 @@ function defaultState() {
     receivablePayments: [],
     khataParties: [],
     khataEntries: [],
+    bankAccounts: [],
+    bankTransactions: [],
+    bankReconciliations: [],
     settlements: [],
     partnerAdjustments: [],
     partnerClosures: [],
@@ -143,6 +146,7 @@ const AFM_ARRAY_KEYS = ['activities','cycles','fields','partners','crops','fertP
   'pestPlans','cropSeasonPlans','loans','repayments','receivables','receivablePayments','settlements','notes',
   'reminders','tasks','inventory','inputCatalog','inputPurchases','priceRounds','tubewells','tubewellLogs','harvestLogs','harvestDist',
   'harvestSacLogs','cottonPickings','cottonPickerPayments','harvestSales','harvestLots','grainEntries','khataParties','khataEntries',
+  'bankAccounts','bankTransactions','bankReconciliations',
   'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail','partnerAdjustments','partnerClosures'];
 let _afmDbPromise = null;
 let _afmStorageReady = false;
@@ -2234,7 +2238,7 @@ function showPageNow(p) {
     analytics:'intelligence', weather:'intelligence', market:'intelligence',
     engine:'intelligence', 'crop-calendar':'intelligence', 'wx-action-log':'intelligence',
     cashflow:'finance', receivables:'finance', liab:'finance', khata:'finance', 'khata-party':'finance', settlement:'finance',
-    'cycle-analytics':'finance', 'cycle-cost-log':'finance',
+    'cycle-analytics':'finance', 'cycle-cost-log':'finance', 'bank-statement':'finance',
     crops:'admin', mgmt:'admin', tubewell:'admin',
     datasync:'admin', settings:'admin', nb:'admin'
   };
@@ -2267,6 +2271,7 @@ function showPageNow(p) {
   if(p==='inventory') renderInventory();
   if(p==='tubewell') renderTubewellPage();
   if(p==='cashflow') renderCashflow();
+  if(p==='bank-statement' && typeof bankRenderPage === 'function') bankRenderPage();
   if(p==='settlement') renderSettlementPage();
   if(p==='harvest-register') renderHarvestRegister();
   if(p==='harvest-ledger') renderHarvestLedger();
@@ -5598,6 +5603,10 @@ function saveEditAct(id) {
     const inferred = findCycleForActivity(updated);
     if(inferred) updated.cycleId = inferred.id;
   }
+  if(updated.bankTransactionId && typeof bankSyncLinkedActivity === 'function' && !bankSyncLinkedActivity(updated)) {
+    toast('This bank-linked ledger entry no longer matches its bank transaction. Unlink it in the bank statement before changing its type, amount, or date.');
+    return;
+  }
   syncCycleFromActivity(updated);
   recordAuditTrail('activity', id, 'update', prev, updated);
   S.activities = S.activities.map(a => a.id===id ? updated : a);
@@ -5622,6 +5631,7 @@ function deleteAct(id) {
   const linkedPurchase = target && target.inputPurchaseId ? (S.inputPurchases||[]).find(p => p.id === target.inputPurchaseId) : null;
   const purchaseNote = linkedPurchase ? `\n\nIts purchase record (${linkedPurchase.itemName}) and any supplier credit in Khata are removed too.` : '';
   if(!confirm('Delete this activity? This cannot be undone.' + stockNote + purchaseNote)) return;
+  if(target?.bankTransactionId && typeof bankDetachLinkedActivity === 'function') bankDetachLinkedActivity(target.id);
   if(linkedPurchase && typeof INPUT_PURCHASES!=='undefined') {
     const dropped = INPUT_PURCHASES.dropPurchase(linkedPurchase.id, {keepLedger:false});
     if(dropped && dropped.ok === false) { toast(`⚠️ ${dropped.error}`); return; }

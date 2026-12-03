@@ -392,6 +392,59 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   w.dispatchEvent(new w.ErrorEvent('error', { message: 'boom test', filename: 'app.js', lineno: 7 }));
   check('error log records uncaught errors', /boom test/.test(ev(`afmErrorLogText()`)));
 
+  // Bank register: multiple accounts, a separate personal withdrawal, transfers, and reconciliation.
+  const bankBackup = ev(`JSON.stringify({bankAccounts:S.bankAccounts,bankTransactions:S.bankTransactions,bankReconciliations:S.bankReconciliations,activities:S.activities,khataParties:S.khataParties,khataEntries:S.khataEntries})`);
+  ev(`S.bankAccounts=[]; S.bankTransactions=[]; S.bankReconciliations=[]; showPage('finance')`);
+  check('Finance hub exposes the bank statement workspace',
+    [...dom_.querySelectorAll('#page-finance .erp-hub-card span')].some(el=>el.textContent.trim()==='Bank Statement'));
+  ev(`showPage('bank-statement'); bankOpenAccount()`);
+  setv('bank-account-name','Farm current'); setv('bank-account-bank','Test Bank'); setv('bank-account-opening','1000');
+  setv('bank-account-opening-date',ev(`todayStr()`));
+  ev(`bankSaveAccount('')`);
+  const activityCountBeforeBank = ev(`S.activities.length`);
+  ev(`bankOpenTransaction(); document.getElementById('bank-tx-category').value='personal'; bankRefreshTransactionLink()`);
+  setv('bank-tx-amount','100'); setv('bank-tx-description','Personal purchase');
+  ev(`bankSaveTransaction('')`);
+  check('personal bank spending updates cash without adding a farm ledger expense',
+    ev(`S.bankTransactions.length`)===2 && ev(`bankAccountBalance(S.bankAccounts[0].id)`)===900
+      && ev(`S.activities.length`)===activityCountBeforeBank);
+  ev(`bankOpenTransaction()`);
+  setv('bank-tx-amount','200'); setv('bank-tx-description','Bank-paid fertilizer');
+  ev(`bankSaveTransaction('')`);
+  check('a new farm bank payment creates one linked ledger expense',
+    ev(`S.activities.length`)===activityCountBeforeBank+1
+      && ev(`S.activities[0].source==='bankStatement' && S.activities[0].amount===200 && S.activities[0].bankTransactionId===S.bankTransactions[2].id`)
+      && ev(`bankAccountBalance(S.bankAccounts[0].id)`)===700);
+  const khataEntryCountBeforeBank = ev(`S.khataEntries.length`);
+  ev(`S.khataParties.push({id:uid(),name:'Bank-flow vendor',type:'Vendor'}); bankOpenTransaction(); document.getElementById('bank-tx-category').value='khata'; bankRefreshTransactionLink()`);
+  const bankFlowPartyId = ev(`S.khataParties[S.khataParties.length-1].id`);
+  setv('bank-tx-khata-party',bankFlowPartyId); setv('bank-tx-amount','50'); setv('bank-tx-description','Vendor payment');
+  ev(`bankSaveTransaction('')`);
+  check('a new Khata payment links one bank transfer entry without creating a farm expense',
+    ev(`S.khataEntries.length`)===khataEntryCountBeforeBank+1
+      && ev(`S.khataEntries[S.khataEntries.length-1].method`)==='Bank transfer'
+      && ev(`S.khataEntries[S.khataEntries.length-1].bankTransactionId===S.bankTransactions[3].id`)
+      && ev(`S.activities.length`)===activityCountBeforeBank+1
+      && ev(`bankAccountBalance(S.bankAccounts[0].id)`)===650);
+  ev(`bankOpenAccount()`);
+  setv('bank-account-name','Savings'); setv('bank-account-bank','Test Bank'); setv('bank-account-opening','0');
+  ev(`bankSaveAccount('')`);
+  const bankIds = JSON.parse(ev(`JSON.stringify(S.bankAccounts.map(a=>a.id))`));
+  ev(`bankSelectAccount(${JSON.stringify(bankIds[0])}); bankOpenTransaction(); document.getElementById('bank-tx-kind').value='transfer'; bankRefreshTransactionForm()`);
+  setv('bank-tx-amount','250'); setv('bank-tx-destination',bankIds[1]);
+  ev(`bankSaveTransaction('')`);
+  check('transfers create matching entries without changing total across accounts',
+    ev(`bankAccountBalance(${JSON.stringify(bankIds[0])})`)===400
+      && ev(`bankAccountBalance(${JSON.stringify(bankIds[1])})`)===250);
+  ev(`bankSelectAccount(${JSON.stringify(bankIds[0])}); bankOpenReconciliation()`);
+  setv('bank-recon-date',ev(`todayStr()`));
+  setv('bank-recon-balance','400');
+  ev(`bankSaveReconciliation(${JSON.stringify(bankIds[0])})`);
+  check('an exact statement closing balance reconciles the account',
+    ev(`S.bankReconciliations[0].status`)==='reconciled'
+      && ev(`S.bankTransactions.filter(t=>t.accountId===${JSON.stringify(bankIds[0])}).every(t=>t.reconciled)`));
+  ev(`const b=JSON.parse(${JSON.stringify(bankBackup)}); S.bankAccounts=b.bankAccounts||[]; S.bankTransactions=b.bankTransactions||[]; S.bankReconciliations=b.bankReconciliations||[]; S.activities=b.activities||[]; S.khataParties=b.khataParties||[]; S.khataEntries=b.khataEntries||[]; save(); showPage('admin')`);
+
   console.log(res.join('\n')); console.log('startup/runtime errors:', JSON.stringify([...new Set(errors)]));
   if(res.some(line=>line.startsWith('FAIL '))||errors.length) process.exitCode=1;
   dom.window.close();
