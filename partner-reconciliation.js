@@ -114,8 +114,8 @@ function pcoOpenSettlementEdit(settlementId) {
     </div>
     <div class="fg"><label class="fl">Amount (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0.01" step="0.01" id="pco-edit-amount" value="${Number(settlement.amount) || 0}"></div>
     <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="pco-edit-date" value="${esc(settlement.date || todayStr())}"></div>
-    ${!settlement.partnerTransfer && settlement.from === 'owner' && ['Cash / bank','Bank transfer'].includes(settlement.method) && typeof bankOwnerMovementField === 'function'
-      ? bankOwnerMovementField('pco-edit-bank-account','Paid from',settlement.bankAccountId || S.bankTransactions?.find(tx=>String(tx.id)===String(settlement.bankTransactionId))?.accountId || '') : ''}
+    ${!settlement.partnerTransfer && ['owner','partner'].includes(settlement.from) && ['Cash / bank','Bank transfer'].includes(settlement.method) && typeof bankOwnerMovementField === 'function'
+      ? bankOwnerMovementField('pco-edit-bank-account',settlement.from === 'owner' ? 'Paid from' : 'Deposited into',settlement.bankAccountId || S.bankTransactions?.find(tx=>String(tx.id)===String(settlement.bankTransactionId))?.accountId || '') : ''}
     <div class="fg"><label class="fl">Note</label><input class="fi" id="pco-edit-note" value="${esc(settlement.note || '')}"></div>
     <div id="pco-edit-warning" class="settlement-detail-muted">The method and transaction links are preserved.</div>
     <button class="btn-p" onclick="pcoSaveSettlementEdit(${jsq(settlement.id)})">Save changes</button>
@@ -169,7 +169,7 @@ function pcoSaveSettlementEdit(settlementId) {
     return;
   }
   let ownerBankOptions = null;
-  if(!settlement.partnerTransfer && settlement.from === 'owner'
+  if(!settlement.partnerTransfer && ['owner','partner'].includes(settlement.from)
     && ['Cash / bank','Bank transfer'].includes(settlement.method)
     && typeof bankApplyOwnerMovement === 'function') {
     ownerBankOptions = {
@@ -177,8 +177,10 @@ function pcoSaveSettlementEdit(settlementId) {
       accountId:document.getElementById('pco-edit-bank-account')?.value || '',
       amount,
       date,
-      direction:'out',
-      description:`Settlement to ${(S.partners || []).find(p => String(p.id) === String(settlement.partnerId))?.name || 'partner'}`,
+      direction:settlement.from === 'owner' ? 'out' : 'in',
+      description:settlement.from === 'owner'
+        ? `Settlement to ${(S.partners || []).find(p => String(p.id) === String(settlement.partnerId))?.name || 'partner'}`
+        : `Settlement from ${(S.partners || []).find(p => String(p.id) === String(settlement.partnerId))?.name || 'partner'}`,
       partnerId:settlement.partnerId,
     };
     const bankCheck = bankApplyOwnerMovement(settlement, {...ownerBankOptions,dryRun:true});
@@ -506,8 +508,8 @@ function pcoRefreshOwnerBankAccountField(method, from) {
   const cashAmount = method === 'split'
     ? Number(document.getElementById('pco-split-cash')?.value) || 0
     : method === 'cash' ? Number(document.getElementById('pco-amount')?.value) || 0 : 0;
-  wrap.innerHTML = from === 'owner' && cashAmount > 0
-    ? bankOwnerMovementField('pco-bank-account','Paid from',current)
+  wrap.innerHTML = ['owner','partner'].includes(from) && cashAmount > 0
+    ? bankOwnerMovementField('pco-bank-account',from === 'owner' ? 'Paid from' : 'Deposited into',current)
     : '';
 }
 
@@ -822,14 +824,16 @@ function pcoSaveSettlement() {
   if(harvestTransfer) records.push({id:uid(), ...(batchId ? {batchId} : {}), partnerId:String(partnerId), from:grainOnly ? from : grainFrom,
     amount:0, date, note, allocations:[], balanceOffsetAmount:0, unallocatedAmount:0, balanceOffsetPartnerId:String(partnerId),
     method:'Harvest transfer', harvestTransfer, createdAt:new Date().toISOString()});
-  const ownerCashRecord = from === 'owner' ? records.find(rec => rec.method === 'Cash / bank') : null;
+  const ownerCashRecord = ['owner','partner'].includes(from) ? records.find(rec => rec.method === 'Cash / bank') : null;
   const ownerBankOptions = ownerCashRecord && typeof bankApplyOwnerMovement === 'function' ? {
     linkType:'settlement',
     accountId:document.getElementById('pco-bank-account')?.value || '',
     amount:ownerCashRecord.amount,
     date:ownerCashRecord.date,
-    direction:'out',
-    description:`Settlement to ${(S.partners || []).find(p => String(p.id) === String(partnerId))?.name || 'partner'}`,
+    direction:from === 'owner' ? 'out' : 'in',
+    description:from === 'owner'
+      ? `Settlement to ${(S.partners || []).find(p => String(p.id) === String(partnerId))?.name || 'partner'}`
+      : `Settlement from ${(S.partners || []).find(p => String(p.id) === String(partnerId))?.name || 'partner'}`,
     partnerId,
   } : null;
   if(ownerCashRecord && ownerBankOptions) {

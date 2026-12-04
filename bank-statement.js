@@ -984,7 +984,7 @@ function bankApplyOwnerMovement(record, options) {
       delete record.source;
       delete record.sourceId;
     }
-    if(tx.linkMode === 'created') {
+    if(tx.linkMode === 'created' || tx.linkMode === 'ownerForm') {
       S.bankTransactions = (S.bankTransactions || []).filter(row => String(row.id) !== String(tx.id));
       bankInvalidateReconciliations(tx.accountId, tx.date);
       if(typeof recordAuditTrail === 'function') recordAuditTrail('bankTransaction', tx.id, 'delete', tx, null);
@@ -1013,7 +1013,7 @@ function bankApplyOwnerMovement(record, options) {
     id:tx?.id || uid(), accountId, date, amount,
     description:options.description || tx?.description || (direction === 'in' ? 'Owner deposit' : 'Owner payment'),
     kind:direction, category, linkType:options.linkType, linkId:String(record.id),
-    linkMode:tx?.linkMode || 'created', reconciled:!!tx?.reconciled,
+    linkMode:tx ? (tx.linkMode || 'existing') : 'ownerForm', reconciled:!!tx?.reconciled,
     ...(options.partnerId ? {partnerId:String(options.partnerId)} : {}),
     ...(options.linkType === 'inputPurchase' ? {ownerAmountOnly:true} : {}),
     updatedAt:new Date().toISOString(),
@@ -1246,11 +1246,11 @@ function bankDeleteTransaction(transactionId) {
     toast('This settlement is linked to a different bank transaction; nothing was deleted.');
     return;
   }
-  if(purchase && (typeof INPUT_PURCHASES === 'undefined' || typeof INPUT_PURCHASES.dropPurchase !== 'function')) {
+  if(purchase && tx.linkMode === 'created' && (typeof INPUT_PURCHASES === 'undefined' || typeof INPUT_PURCHASES.dropPurchase !== 'function')) {
     toast('The stock purchase cleanup path is unavailable; nothing was deleted.');
     return;
   }
-  if(purchase) {
+  if(purchase && tx.linkMode === 'created') {
     const removed = INPUT_PURCHASES.dropPurchase(purchase.id,{keepLedger:false});
     if(removed?.ok === false) { toast(`⚠️ ${removed.error}`); return; }
   }

@@ -74,6 +74,7 @@ test('owner-side bank movement records only the owner contribution and dry-run d
   assert.equal(bank.bankApplyOwnerMovement(activity,options).ok,true);
   assert.equal(S.bankTransactions[0].amount,70);
   assert.equal(S.bankTransactions[0].linkId,'act1');
+  assert.equal(S.bankTransactions[0].linkMode,'ownerForm');
   assert.equal(activity.bankTransactionId,S.bankTransactions[0].id);
 });
 
@@ -118,6 +119,52 @@ test('owner-paid stock bank movement links the matching supplier payment and res
   assert.equal(S.bankTransactions.length,0);
   assert.equal(entry.method,'Cash');
   assert.equal(entry.bankTransactionId,undefined);
+});
+
+test('deleting owner-form bank rows preserves their activity, Khata, settlement and purchase records', () => {
+  const activity={id:'act1',type:'Expense',unit:'money',amount:40,date:'2026-11-01'};
+  const entry={id:'entry1',mode:'money',sign:1,amount:50,date:'2026-11-01',method:'Cash'};
+  const settlement={id:'settlement1',partnerId:'p1',from:'owner',amount:60,date:'2026-11-01'};
+  const purchaseEntry={id:'purchase-entry',mode:'money',sign:1,method:'Cash'};
+  const purchase={id:'purchase1',khataEntryIds:['purchase-entry']};
+  const S={bankAccounts:[{id:'a1'}],bankTransactions:[],bankReconciliations:[],
+    activities:[activity],khataEntries:[entry,purchaseEntry],settlements:[settlement],inputPurchases:[purchase]};
+  const bank=makeBank(S);
+  for(const [record, options] of [
+    [activity,{linkType:'activity',amount:40,direction:'out'}],
+    [entry,{linkType:'khata',amount:50,direction:'out'}],
+    [settlement,{linkType:'settlement',amount:60,direction:'out'}],
+    [purchase,{linkType:'inputPurchase',amount:70,direction:'out'}],
+  ]) {
+    assert.equal(bank.bankApplyOwnerMovement(record,{...options,accountId:'a1',date:'2026-11-01'}).ok,true);
+    const tx=bank.bankTransaction(record.bankTransactionId);
+    assert.equal(tx.linkMode,'ownerForm');
+    bank.bankDeleteTransaction(tx.id);
+    assert.equal(S.bankTransactions.includes(tx),false);
+  }
+  assert.deepEqual(S.activities.map(row=>row.id),['act1']);
+  assert.deepEqual(S.khataEntries.map(row=>row.id),['entry1','purchase-entry']);
+  assert.deepEqual(S.settlements.map(row=>row.id),['settlement1']);
+  assert.deepEqual(S.inputPurchases.map(row=>row.id),['purchase1']);
+  assert.equal(entry.method,'Cash');
+  assert.equal(purchaseEntry.method,'Cash');
+  assert.equal(activity.bankTransactionId,undefined);
+  assert.equal(entry.bankTransactionId,undefined);
+  assert.equal(settlement.bankTransactionId,undefined);
+  assert.equal(purchase.bankTransactionId,undefined);
+});
+
+test('switching a form-created bank movement to cash removes its row but an unknown legacy link is kept', () => {
+  const activity={id:'act1',bankTransactionId:'tx1',bankAccountId:'a1'};
+  const tx={id:'tx1',accountId:'a1',kind:'expense',category:'farm',linkType:'activity',linkId:'act1',amount:40,date:'2026-11-01'};
+  const S={bankAccounts:[{id:'a1'}],bankTransactions:[tx],bankReconciliations:[],activities:[activity]};
+  const bank=makeBank(S);
+  assert.equal(bank.bankApplyOwnerMovement(activity,{linkType:'activity',accountId:'a1',amount:40,date:tx.date,direction:'out'}).ok,true);
+  assert.equal(tx.linkMode,'existing');
+  assert.equal(bank.bankApplyOwnerMovement(activity,{linkType:'activity',accountId:'',amount:0,date:tx.date,direction:'out'}).ok,true);
+  assert.equal(S.bankTransactions.length,1);
+  assert.equal(tx.linkType,'');
+  assert.equal(activity.bankTransactionId,undefined);
 });
 
 test('deleting a linked ledger entry preserves its actual bank movement as uncategorized', () => {

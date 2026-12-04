@@ -30,7 +30,7 @@ This file records the audit changes in the current app source. It does not certi
 ## Accounts and sync
 
 - Supabase Auth client code and the row-level secured farm-snapshot schema are included in `cloud-sync.js` and `supabase/migrations/`. Farm state, region settings, and crop tracker records share the cloud snapshot.
-- The client/schema need a Supabase project URL, publishable key, and deployed SQL migration. No hosted backend has been provisioned in this workspace, so sign-up and cloud sync are not yet live.
+- The app has its Supabase project URL and publishable key configured in `cloud-sync.js`. Shared-farm sign-up and sync require the new SQL migration to be applied in that project.
 
 ## Verification limits
 
@@ -47,7 +47,7 @@ This file records the audit changes in the current app source. It does not certi
 - **Branding.** Install name is now "Villicus Agritech Solutions" (matches the logo tagline; change `name` in `manifest.json` to go back). Report fallbacks say "Villicus" instead of "Farm Manager". Old "Adil Farm Manager" code comments updated. Left unchanged on purpose: the farm name shown in the header (it is the user's own setting), the `Documents/AdilFarm` backup folder, the `adil_farm_manager_db` database name and the legacy `agrivanta`/`fasorix` storage keys (renaming would orphan existing users' data), and the package ID.
 - **Android storage.** Removed the deprecated `requestLegacyExternalStorage` flag. Normal exports already fall back to cache plus the share sheet. Automatic backups now fall back to app storage when Documents is refused (Android 10), and the Backup settings text says where the copy went. Needs a check on a real Android 9/10/11+ device.
 - **Docs.** `docs/privacy-policy.html` (fill the `[PLACEHOLDERS]`, then host over HTTPS) and `docs/PLAY_DATA_SAFETY.md` (answers plus the code evidence). Not legal advice.
-- Service-worker cache is now `villicus-shell-v43` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
+- Service-worker cache is now `villicus-shell-v44` (it was v14 when this note was first written; `tests/sw-shell.test.js` keeps this line and `sw.js` in step).
 
 ## Audit fixes (November 2026)
 
@@ -98,7 +98,7 @@ Rule: seed from your own stock and grain paid out at harvest are **kg, never mon
 - **One grain key.** `afmGrainKeyOf` decides which crop cycle (or crop) an entry belongs to; grain stock, settlement positions and the seed account all use it, replacing two copies of the same code.
 - **Cotton and other crops where seed is priced** keep the existing "Farm-saved seed, valued in money" option, now labelled so it is not mistaken for the kg record.
 - A partner with a seed record cannot be deleted (same protection as other financial records).
-- Tests: `tests/seed-grain.test.js` (11 unit tests of the math) and `tests/e2e/seed-grain.e2e.js` (real screens, validation, sale of a part-used sac, partner protection). Service-worker cache is `villicus-shell-v43`.
+- Tests: `tests/seed-grain.test.js` (11 unit tests of the math) and `tests/e2e/seed-grain.e2e.js` (real screens, validation, sale of a part-used sac, partner protection). Service-worker cache is `villicus-shell-v44`.
 
 ## Bank Statements
 

@@ -274,6 +274,17 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   check('backup does NOT contain API keys', !/SECRET/.test(blobJson));
   check('backup version bumped and valid', bk._backupVersion === 5 && ev(`afmValidateBackup(${JSON.stringify(bk)})`) === '');
 
+  ev(`window.__backupStateBeforeProbe=JSON.parse(JSON.stringify(S)); S.bankAccounts=[{id:'backup-bank',name:'Farm current'}]; S.bankTransactions=[{id:'backup-tx',accountId:'backup-bank',amount:1250}]; S.activities=[{id:'backup-ledger',type:'Fertilizer',amount:400}]; S.khataEntries=[{id:'backup-khata',partyId:'supplier-1',amount:75}]; S.settlements=[{id:'backup-settlement',partnerId:'partner-1',amount:123}]; S.harvestDist=[{id:'backup-yield',mainYield:{total:42,ownerTakes:24,partnerTakes:18}}]; S.livestock={v:1,groups:[{id:'herd-1'}],animals:[{id:'animal-1'}],events:[{id:'event-1'}]}`);
+  const recordsBackup = await ev(`buildBackupBlob()`);
+  const recordsJson = await new Promise(r => { const fr = new w.FileReader(); fr.onload = () => r(fr.result); fr.readAsText(recordsBackup.blob); });
+  const records = JSON.parse(recordsJson);
+  check('backup preserves bank, ledger, Khata, settlement, yield, and livestock records',
+    records.bankAccounts?.[0]?.id === 'backup-bank' && records.bankTransactions?.[0]?.amount === 1250
+      && records.activities?.[0]?.id === 'backup-ledger' && records.khataEntries?.[0]?.id === 'backup-khata'
+      && records.settlements?.[0]?.id === 'backup-settlement' && records.harvestDist?.[0]?.mainYield?.partnerTakes === 18
+      && records.livestock?.animals?.[0]?.id === 'animal-1');
+  ev(`S=window.__backupStateBeforeProbe; delete window.__backupStateBeforeProbe`);
+
   // 7. pre-import snapshot can be restored
   ev(`S.fields=[{id:'keep',name:'Keep Me',location:'z',acres:1}]`);
   const snapped = await ev(`afmSnapshotBeforeImport()`);
