@@ -89,6 +89,15 @@ test('cloud settings group farm administration and keep authentication controls 
   assert.match(styles, /\.cloud-section>summary/);
 });
 
+test('invitation joining stays visible and tolerates pasted whitespace or uppercase characters', () => {
+  const joinField = client.indexOf('id="afm-cloud-join-code"');
+  const createFarmDisclosure = client.indexOf('data-cloud-section="farm-setup"');
+  assert.ok(joinField >= 0 && joinField < createFarmDisclosure, 'join code field should not be hidden inside the collapsed create-farm section');
+  assert.match(client, /previousJoinCode[\s\S]*value="\$\{esc\(previousJoinCode\)\}"/);
+  assert.match(client, /replace\(\/\\s\+\/g, ''\)\.toLowerCase\(\)/);
+  assert.match(client, /Invitation codes are 64 characters/);
+});
+
 test('Data Sync leaves clear space below reset controls for the fixed bottom navigation', () => {
   assert.match(appHtml, /class="datasync-content"/);
   assert.match(appHtml, /class="datasync-danger-card"/);

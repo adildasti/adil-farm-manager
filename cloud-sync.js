@@ -86,6 +86,7 @@ const AFM_CLOUD = (() => {
     if(!root) return;
     if(!activeUser()) { root.innerHTML = ''; return; }
     const expandedSections = new Set(Array.from(root.querySelectorAll('details[open]'), el => el.dataset.cloudSection));
+    const previousJoinCode = root.querySelector('#afm-cloud-join-code')?.value || '';
     const selected = activeFarmId();
     const options = farms.map(f => {
       const role = memberships.find(m => m.farm_id === f.id)?.role || 'member';
@@ -105,12 +106,15 @@ const AFM_CLOUD = (() => {
     root.innerHTML = `
       <div class="cloud-account-summary">${activeUser().email ? `Signed in as <strong>${esc(activeUser().email)}</strong>.` : 'Signed in.'} ${selected ? `Current access: <strong>${isOwner ? 'Owner' : isEditor ? 'Editor' : membership?.role === 'viewer' ? 'Viewer · read-only' : 'Not selected'}</strong>.` : 'Choose, create, or join a farm to sync.'}</div>
       ${farms.length ? `<div class="fg"><label class="fl" for="afm-cloud-farm-select">Selected farm</label><select class="fi" id="afm-cloud-farm-select" onchange="AFM_CLOUD.selectFarm(this.value)"><option value="">Choose a farm…</option>${options}</select></div>` : '<div class="cloud-empty-note">No farms are linked to this account yet.</div>'}
+      <div class="cloud-join-row cloud-join-panel">
+        <div class="fg"><label class="fl" for="afm-cloud-join-code">Invitation code</label><input class="fi" type="text" id="afm-cloud-join-code" value="${esc(previousJoinCode)}" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Paste the code from the farm owner"><div class="cloud-help">Paste the complete one-time code here. On a phone, press and hold the field to paste.</div></div>
+        <button class="btn-p" onclick="AFM_CLOUD.acceptInvite()">Join farm</button>
+      </div>
       <details class="cloud-section" data-cloud-section="farm-setup" ${expandedSections.has('farm-setup') || !selected ? 'open' : ''}>
-        <summary>Create or join a farm</summary>
+        <summary>Create another farm</summary>
         <div class="cloud-section-body">
           <div class="fg"><label class="fl" for="afm-cloud-new-farm-name">New farm name</label><input class="fi" id="afm-cloud-new-farm-name" value="${esc(FARM_SETTINGS.get().farmName || 'My Farm')}" maxlength="120"></div>
           <div class="cloud-actions"><button class="btn-s" onclick="AFM_CLOUD.createFarmFromLocal()">Copy this device's records</button><button class="btn-s" onclick="AFM_CLOUD.createEmptyFarm()">Create empty farm</button></div>
-          <div class="fg cloud-join-row"><div class="fg"><label class="fl" for="afm-cloud-join-code">Invitation code</label><input class="fi" id="afm-cloud-join-code" autocomplete="off" placeholder="Paste one-time code"></div><button class="btn-s" onclick="AFM_CLOUD.acceptInvite()">Join farm</button></div>
         </div>
       </details>
       ${isOwner ? `
@@ -428,15 +432,18 @@ const AFM_CLOUD = (() => {
     } catch(e) { if(out) out.textContent = friendlyCloudError(e); else setStatus(friendlyCloudError(e), true); }
   }
   async function acceptInvite() {
-    const code = document.getElementById('afm-cloud-join-code')?.value?.trim() || '';
+    const code = document.getElementById('afm-cloud-join-code')?.value?.replace(/\s+/g, '').toLowerCase() || '';
     try {
       if(!session?.access_token) throw new Error('Sign in before joining a farm.');
       if(!code) throw new Error('Paste the invitation code first.');
+      if(!/^[a-f0-9]{64}$/.test(code)) throw new Error('Invitation codes are 64 characters. Paste the complete code only, without an invitation link or extra text.');
       const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
       const tokenHash = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
       const result = await api('/rest/v1/rpc/accept_farm_workspace_invite', {method:'POST',body:JSON.stringify({p_token_hash:tokenHash})});
       const row = Array.isArray(result) ? result[0] : result;
       if(!row?.farm_id) throw new Error('The cloud service did not confirm the invitation.');
+      const input = document.getElementById('afm-cloud-join-code');
+      if(input) input.value = '';
       await refreshFarms();
       if(!await selectFarm(row.farm_id)) return;
       setStatus('Joined the farm and loaded its shared records.');
