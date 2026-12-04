@@ -56,7 +56,7 @@ npm run build         # web build
 npm run cap:sync      # sync to Android
 npm run android:open  # open in Android Studio
 
-Requires Node.js 22. Android builds also need JDK 21. A debug APK is built automatically by GitHub Actions on every push to main.
+Requires Node.js 22. Android builds also need JDK 21. A debug APK is built automatically by GitHub Actions on every push to main. Android web-layer updates can be delivered in-app after completing the one-time signing setup in [docs/ANDROID_LIVE_UPDATES.md](docs/ANDROID_LIVE_UPDATES.md); native changes still require a consistently signed APK.
 
 🧰 Built with
 

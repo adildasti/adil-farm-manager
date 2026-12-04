@@ -10421,6 +10421,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   fetchWeather(false);
   if(typeof AI_CROP_ENGINE !== 'undefined') AI_CROP_ENGINE.render();
   if(typeof AI_CROP_ENGINE !== 'undefined') AI_CROP_ENGINE.onPageChange('dash');
+  if(window.FARM_APP_UPDATES) void window.FARM_APP_UPDATES.initialize();
 });
 // Weather is context only. Show source-bound threshold examples without scoring
 // live pest risk or treating a research threshold as a spray trigger.

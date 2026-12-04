@@ -1,0 +1,75 @@
+name: Publish signed Android web update
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      LIVE_UPDATE_SIGNING_KEY_BASE64: ${{ secrets.LIVE_UPDATE_SIGNING_KEY_BASE64 }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Install dependencies and build web assets
+        run: |
+          npm ci
+          npm run build
+
+      - name: Publish signed update
+        if: env.LIVE_UPDATE_SIGNING_KEY_BASE64 != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          CONFIGURED_PUBLIC_KEY="$RUNNER_TEMP/live-update-public.pem"
+          PRIVATE_KEY="$RUNNER_TEMP/live-update-private.pem"
+          DERIVED_PUBLIC_KEY="$RUNNER_TEMP/live-update-derived-public.pem"
+          node -e "const fs=require('node:fs');let key=require('./capacitor.config.json').plugins?.LiveUpdate?.publicKey;if(typeof key!=='string'||!key.includes('BEGIN PUBLIC KEY'))throw new Error('Set the generated RSA public key in capacitor.config.json plugins.LiveUpdate.publicKey');key=key.replace(/\r\n/g,'\n').replace(/\r/g,'\n');fs.writeFileSync(process.env.RUNNER_TEMP+'/live-update-public.pem',key.endsWith('\n')?key:key+'\n')"
+          printf '%s' "$LIVE_UPDATE_SIGNING_KEY_BASE64" | base64 --decode > "$PRIVATE_KEY"
+          chmod 600 "$PRIVATE_KEY"
+          openssl pkey -in "$PRIVATE_KEY" -pubout -out "$DERIVED_PUBLIC_KEY"
+          diff -u "$CONFIGURED_PUBLIC_KEY" "$DERIVED_PUBLIC_KEY"
+
+          (cd www && zip -qr "$RUNNER_TEMP/villicus-web-update.zip" .)
+          CHECKSUM="$(sha256sum "$RUNNER_TEMP/villicus-web-update.zip" | cut -d ' ' -f 1)"
+          SIGNATURE="$(openssl dgst -sha256 -sign "$PRIVATE_KEY" "$RUNNER_TEMP/villicus-web-update.zip" | base64 -w 0)"
+          BUNDLE_ID="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          RELEASE_TAG="villicus-web-${BUNDLE_ID}"
+          NATIVE_VERSION="$(node -p "require('./package.json').version")"
+          UPDATE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/villicus-web-update.zip"
+          PAYLOAD="$(BUNDLE_ID="$BUNDLE_ID" NATIVE_VERSION="$NATIVE_VERSION" UPDATE_URL="$UPDATE_URL" CHECKSUM="$CHECKSUM" SIGNATURE="$SIGNATURE" node -e "process.stdout.write(JSON.stringify({bundleId:process.env.BUNDLE_ID,nativeVersion:process.env.NATIVE_VERSION,url:process.env.UPDATE_URL,checksum:process.env.CHECKSUM,signature:process.env.SIGNATURE}))")"
+          printf '%s' "$PAYLOAD" > "$RUNNER_TEMP/live-update-manifest-payload.json"
+          MANIFEST_SIGNATURE="$(openssl dgst -sha256 -sign "$PRIVATE_KEY" "$RUNNER_TEMP/live-update-manifest-payload.json" | base64 -w 0)"
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/villicus-web-update.zip" \
+            --title "Villicus web update ${BUNDLE_ID}" \
+            --notes "Signed web-layer update for native version ${NATIVE_VERSION}." \
+            --target "$GITHUB_SHA" \
+            --prerelease
+
+          MANIFEST="$(PAYLOAD="$PAYLOAD" MANIFEST_SIGNATURE="$MANIFEST_SIGNATURE" node -e "const payload=JSON.parse(process.env.PAYLOAD);payload.manifestSignature=process.env.MANIFEST_SIGNATURE;process.stdout.write(JSON.stringify(payload))")"
+          if gh release view villicus-web-latest >/dev/null 2>&1; then
+            gh release edit villicus-web-latest --title "Villicus web update channel" --notes "$MANIFEST" --prerelease
+          else
+            gh release create villicus-web-latest \
+              --title "Villicus web update channel" \
+              --notes "$MANIFEST" \
+              --target "$GITHUB_SHA" \
+              --prerelease
+          fi
+
+      - name: Explain skipped publish
+        if: env.LIVE_UPDATE_SIGNING_KEY_BASE64 == ''
+        run: echo "::notice::Signed OTA publishing is skipped until LIVE_UPDATE_SIGNING_KEY_BASE64 is configured in repository Actions secrets."
