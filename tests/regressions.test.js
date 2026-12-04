@@ -55,7 +55,7 @@ test('arrangementOwnerPct: real 0% is kept; blank/null ownerPct falls back to 50
 });
 
 // ---- Cloud sync ----------------------------------------------------------------------------------------
-function cloudEnv({ farm, fetchImpl }) {
+function cloudEnv({ farm, fetchImpl, memberships = [{ farm_id: 'farm-1', role: 'owner' }, { farm_id: 'farm-2', role: 'owner' }], confirmImpl = () => true }) {
   const calls = [];
   const settings = { cloudUserId: 'u1', cloudFarmId: 'farm-1', cloudLastRevision: 1, supabaseUrl: 'https://x.supabase.co', supabaseAnonKey: 'anon' };
   const timers = [];
@@ -65,6 +65,7 @@ function cloudEnv({ farm, fetchImpl }) {
     localStorage: { getItem: () => JSON.stringify(session), setItem() {}, removeItem() {} },
     document: { getElementById: () => null },
     FARM_SETTINGS: { get: () => settings, setAll: v => Object.assign(settings, v) },
+    confirm: confirmImpl,
     setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {},
     S: farm, save() {}, toast() {},
     afmStateWithInlineAttachments: async state => {
@@ -75,7 +76,7 @@ function cloudEnv({ farm, fetchImpl }) {
     fetch: async (url, opts) => {
       calls.push({ url, body: opts?.body ? JSON.parse(opts.body) : null });
       if (url.includes('/farm_workspaces?')) return reply([{ id: 'farm-1', name: 'Test farm', created_by: 'u1' }, { id: 'farm-2', name: 'Second farm', created_by: 'u1' }]);
-      if (url.includes('/farm_workspace_members?')) return reply([{ farm_id: 'farm-1', role: 'owner' }, { farm_id: 'farm-2', role: 'owner' }]);
+      if (url.includes('/farm_workspace_members?')) return reply(memberships);
       return fetchImpl(url, opts, calls);
     }
   });
@@ -96,6 +97,32 @@ test('cloud sync: uploaded snapshot contains the photo data, not just local stor
   assert.equal(att.dataUrl, 'data:image/jpeg;base64,PHOTO');
   assert.equal(att.storeKey, undefined);
   assert.equal(farm.activities[0].attachments[0].storeKey, 'k1', 'local state must not be mutated');
+});
+
+test('cloud sync: viewer edits remain local and are never uploaded to the shared farm', async () => {
+  const farm = { fields: [{ id: 'local-viewer-edit' }], activities: [] };
+  const { cloud, calls } = cloudEnv({
+    farm,
+    memberships: [{ farm_id: 'farm-1', role: 'viewer' }],
+    fetchImpl: url => url.includes('/farm_workspace_snapshots?')
+      ? reply([{ revision: 3, state: { schema: 'villicus-farm-v2', farm: { fields: [] }, settings: {} } }])
+      : reply([])
+  });
+  await cloud.syncNow();
+  assert.equal(calls.some(c => c.url.includes('save_farm_workspace_snapshot')), false);
+  assert.equal(farm.fields[0].id, 'local-viewer-edit');
+});
+
+test('cloud sync: replacing the cloud copy requires explicit confirmation', async () => {
+  const { cloud, calls } = cloudEnv({
+    farm: { fields: [], activities: [] },
+    confirmImpl: () => false,
+    fetchImpl: url => url.includes('/farm_workspace_snapshots?')
+      ? reply([{ revision: 3, state: { schema: 'villicus-farm-v2', farm: { fields: [] }, settings: {} } }])
+      : reply([])
+  });
+  await cloud.syncNow('upload');
+  assert.equal(calls.some(c => c.url.includes('save_farm_workspace_snapshot')), false);
 });
 
 test('cloud farms: switching saves the current farm first, then loads only the selected farm', async () => {

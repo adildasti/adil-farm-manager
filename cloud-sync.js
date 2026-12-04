@@ -18,6 +18,9 @@ const AFM_CLOUD = (() => {
   let memberships = [];
   let farmsLoaded = false;
   let farmsPromise = null;
+  let farmMembers = [];
+  let membersFarmId = '';
+  let membersPromise = null;
 
   function readSession() {
     try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch(_) { return null; }
@@ -35,22 +38,35 @@ const AFM_CLOUD = (() => {
   }
   function activeUser() { return session?.user || null; }
   function activeFarmId() { return String(FARM_SETTINGS.get().cloudFarmId || ''); }
+  function cloudStatusText() {
+    const cfg = config();
+    if(!cfg.url || !cfg.key) return 'Cloud sync is not set up yet. The app developer must configure its Supabase URL and publishable key.';
+    if(!activeUser()) return 'Sign in or create an account to sync your farm across devices.';
+    const farm = farms.find(f => f.id === activeFarmId());
+    if(!farm) return `Signed in as ${activeUser().email || 'account'}. Choose a farm, create one, or join with an invitation code.`;
+    const role = memberships.find(m => m.farm_id === farm.id)?.role || 'member';
+    const lastSync = FARM_SETTINGS.get().cloudLastSyncedAt;
+    const lastSyncText = lastSync && Number.isFinite(Date.parse(lastSync)) ? new Date(lastSync).toLocaleString() : 'not synced on this device yet';
+    return `Signed in as ${activeUser().email || 'account'} · ${farm.name} (${role}) · Last synced: ${lastSyncText}.`;
+  }
   function esc(value) { return String(value || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   function setStatus(message, isError = false) {
     const el = document.getElementById('afm-cloud-status');
     if(el) { el.textContent = message; el.style.color = isError ? 'var(--rd)' : 'var(--g4)'; }
   }
+  function friendlyCloudError(error) {
+    const message = String(error?.message || error || 'Cloud operation failed.');
+    if(error?.status === 401) return 'Your cloud session expired. Sign in again; local farm records remain on this device.';
+    if(error?.status === 403 || error?.code === '42501') return 'This account does not have permission for that action. Check the selected farm and your access level.';
+    if(error?.code === 'PGRST202' || /function .* not found|schema cache/i.test(message)) return 'The cloud database is missing an app update. Ask the project administrator to apply the latest Supabase migration.';
+    if(/failed to fetch|networkerror|load failed/i.test(message)) return 'Could not reach the cloud service. Check your connection; local records remain on this device.';
+    return message;
+  }
   function renderControls() {
-    const cfg = config();
     const status = document.getElementById('afm-cloud-status');
     const conflict = document.getElementById('afm-cloud-conflict');
-    if(status) {
-      status.textContent = !cfg.url || !cfg.key
-        ? 'Cloud sync is not set up yet. The app developer must configure its Supabase URL and publishable key.'
-        : activeUser() ? `Signed in as ${activeUser().email || 'account'}. Farm access is controlled by Supabase membership rules.`
-        : 'Sign in or create an account to sync your farm across devices.';
-    }
-    if(conflict) conflict.innerHTML = conflictText ? `<div style="background:var(--al);border-radius:8px;padding:9px;font-size:12px;color:#856404">${esc(conflictText)}<div style="display:flex;gap:8px;margin-top:8px"><button class="btn-p" onclick="AFM_CLOUD.syncNow('download')">Use Cloud Copy</button><button class="btn-s" onclick="AFM_CLOUD.syncNow('upload')">Replace Cloud Copy</button></div></div>` : '';
+    if(status) status.textContent = cloudStatusText();
+    if(conflict) conflict.innerHTML = conflictText ? `<div style="background:var(--al);border-radius:8px;padding:10px;font-size:12px;color:#765500"><strong>Sync conflict</strong><div style="margin-top:5px">${esc(conflictText)}</div><div style="margin-top:5px">Your current device copy is kept locally before downloading. Replacing the cloud copy overwrites the newer shared version.</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px"><button class="btn-p" onclick="AFM_CLOUD.syncNow('download')">Use Cloud Copy</button><button class="btn-s" onclick="AFM_CLOUD.syncNow('upload')">Replace Cloud Copy</button><button class="btn-s" onclick="AFM_CLOUD.saveConflictCopy()">Keep Local as a New Farm</button></div></div>` : '';
     renderFarmControls();
     if(activeUser() && !farmsLoaded && !farmsPromise) refreshFarms().catch(e => setStatus(e.message, true));
   }
@@ -59,15 +75,43 @@ const AFM_CLOUD = (() => {
     if(!root) return;
     if(!activeUser()) { root.innerHTML = ''; return; }
     const selected = activeFarmId();
-    const options = farms.map(f => `<option value="${esc(f.id)}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}${memberships.find(m => m.farm_id === f.id)?.role === 'owner' ? ' · Owner' : ' · Partner'}</option>`).join('');
+    const options = farms.map(f => {
+      const role = memberships.find(m => m.farm_id === f.id)?.role || 'member';
+      const label = role === 'owner' ? 'Owner' : role === 'editor' ? 'Editor' : role === 'viewer' ? 'Viewer' : 'Partner';
+      return `<option value="${esc(f.id)}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)} · ${label}</option>`;
+    }).join('');
     const membership = memberships.find(m => m.farm_id === selected);
+    const isOwner = membership?.role === 'owner';
+    const isEditor = membership?.role === 'editor';
+    const memberRows = isOwner && membersFarmId === selected
+      ? farmMembers.map(member => {
+        const isMemberOwner = member.role === 'owner';
+        return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid var(--g1)"><div style="flex:1;min-width:130px"><strong>${esc(member.email || 'Account')}</strong><div style="font-size:11px;color:var(--g4)">${isMemberOwner ? 'Owner' : 'Partner'}</div></div>${isMemberOwner ? '<span>Owner</span>' : `<select class="fi" style="width:auto;min-width:100px" aria-label="Access for ${esc(member.email)}" onchange="AFM_CLOUD.updateMemberRole(${jsq(member.user_id)},this.value)"><option value="editor" ${member.role === 'editor' ? 'selected' : ''}>Editor</option><option value="viewer" ${member.role === 'viewer' ? 'selected' : ''}>Viewer</option></select><button class="btn-s" onclick="AFM_CLOUD.transferOwnership(${jsq(member.user_id)})">Make owner</button><button class="btn-s" onclick="AFM_CLOUD.removeMember(${jsq(member.user_id)})">Remove</button>`}</div>`;
+      }).join('')
+      : '';
     root.innerHTML = `
+      <div style="font-size:12px;color:var(--g4);line-height:1.5;margin:6px 0 10px">${activeUser().email ? `Signed in as ${esc(activeUser().email)}.` : 'Signed in.'} ${selected ? `Current access: ${isOwner ? 'Owner' : isEditor ? 'Editor (can edit records)' : membership?.role === 'viewer' ? 'Viewer (read-only)' : 'not selected'}.` : 'Choose an existing farm, create one, or join with an invitation.'}</div>
       ${farms.length ? `<div class="fg"><label class="fl">Your farms</label><select class="fi" onchange="AFM_CLOUD.selectFarm(this.value)"><option value="">Choose a farm…</option>${options}</select></div>` : '<div style="font-size:12px;color:var(--g4);margin:8px 0">No farms are linked to this account yet.</div>'}
       <div class="fg" style="margin-top:8px"><label class="fl">New farm name</label><input class="fi" id="afm-cloud-new-farm-name" value="${esc(FARM_SETTINGS.get().farmName || 'My Farm')}" maxlength="120"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-s" onclick="AFM_CLOUD.createFarmFromLocal()">Copy this device's records</button><button class="btn-s" onclick="AFM_CLOUD.createEmptyFarm()">Create empty farm</button></div>
       <div style="display:flex;gap:8px;align-items:end;margin-top:8px"><div class="fg" style="flex:1;margin:0"><label class="fl">Join with invitation code</label><input class="fi" id="afm-cloud-join-code" autocomplete="off" placeholder="Paste one-time code"></div><button class="btn-s" onclick="AFM_CLOUD.acceptInvite()">Join Farm</button></div>
-      ${membership?.role === 'owner' ? `<div style="border-top:1px solid var(--g1);margin:12px 0"></div><div style="font-size:12px;font-weight:700;margin-bottom:6px">Invite a partner (full read/write access)</div><div class="fg"><label class="fl">Optional: restrict code to this email</label><input class="fi" type="email" id="afm-cloud-invite-email" placeholder="partner@example.com"></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-s" onclick="AFM_CLOUD.createInvite()">Create share code</button><button class="btn-s" onclick="AFM_CLOUD.emailInvite()">Create email invitation</button></div><div id="afm-cloud-invite-result" style="font-size:12px;margin-top:8px"></div>` : ''}
+      ${isOwner ? `<div style="border-top:1px solid var(--g1);margin:12px 0"></div><div style="font-size:12px;font-weight:700;margin-bottom:6px">Invite a partner</div><div style="font-size:12px;color:var(--g4);margin-bottom:7px">Viewers can see all farm records but cannot edit. Editors can change all farm records. Only owners can invite or manage members.</div><div class="fg"><label class="fl">Access level</label><select class="fi" id="afm-cloud-invite-role"><option value="viewer" selected>Viewer · read-only (recommended)</option><option value="editor">Editor · full read/write</option></select></div><div class="fg"><label class="fl">Optional: restrict code to this email</label><input class="fi" type="email" id="afm-cloud-invite-email" placeholder="partner@example.com"></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-s" onclick="AFM_CLOUD.createInvite()">Create share code</button><button class="btn-s" onclick="AFM_CLOUD.emailInvite()">Create email invitation</button></div><div id="afm-cloud-invite-result" style="font-size:12px;margin-top:8px"></div><div style="border-top:1px solid var(--g1);margin:12px 0"></div><div style="font-size:12px;font-weight:700;margin-bottom:6px">Farm members</div><div id="afm-cloud-members">${membersFarmId === selected ? memberRows || 'No other members.' : 'Loading members…'}</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn-s" onclick="AFM_CLOUD.showHistory()">Activity &amp; recovery</button><button class="btn-s" style="color:var(--rd)" onclick="AFM_CLOUD.deleteFarm()">Delete this farm</button></div><div id="afm-cloud-history" style="margin-top:8px"></div>` : membership ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn-s" onclick="AFM_CLOUD.showHistory()">Activity &amp; recovery</button>${membership.role !== 'owner' ? '<button class="btn-s" onclick="AFM_CLOUD.leaveFarm()">Leave this farm</button>' : ''}</div><div id="afm-cloud-history" style="margin-top:8px"></div>` : ''}
+      <div style="font-size:11px;margin-top:12px"><a href="mailto:adildasti@gmail.com?subject=Villicus%20account%20or%20farm%20data%20deletion">Request account or farm-data deletion</a></div>
     `;
+    if(isOwner && membersFarmId !== selected) refreshFarmMembers(selected).catch(e => setStatus(friendlyCloudError(e), true));
+  }
+
+  async function refreshFarmMembers(farmId) {
+    if(membersPromise) return membersPromise;
+    membersPromise = (async () => {
+      const rows = await api('/rest/v1/rpc/list_farm_workspace_members', {method:'POST',body:JSON.stringify({p_farm_id:farmId})});
+      if(farmId !== activeFarmId()) return;
+      farmMembers = Array.isArray(rows) ? rows : [];
+      membersFarmId = farmId;
+      renderFarmControls();
+    })();
+    try { await membersPromise; }
+    finally { membersPromise = null; }
   }
   function requireConfig() {
     const cfg = config();
@@ -86,7 +130,12 @@ const AFM_CLOUD = (() => {
     const raw = await response.text();
     let body = null;
     try { body = raw ? JSON.parse(raw) : null; } catch(_) { body = raw; }
-    if(!response.ok) throw new Error(body?.msg || body?.message || body?.error_description || body?.error || `Cloud request failed (${response.status})`);
+    if(!response.ok) {
+      const error = new Error(body?.msg || body?.message || body?.error_description || body?.error || `Cloud request failed (${response.status})`);
+      error.status = response.status;
+      error.code = body?.code || '';
+      throw error;
+    }
     return body;
   }
   async function refreshSession() {
@@ -127,7 +176,7 @@ const AFM_CLOUD = (() => {
   async function signOut() {
     try { if(session?.access_token) await api('/auth/v1/logout', {method:'POST'}, true); } catch(_) { /* non-critical: ignored */ }
     writeSession(null); conflictText = ''; farms = []; memberships = []; farmsLoaded = true;
-    FARM_SETTINGS.setAll({cloudUserId:'',cloudFarmId:'',cloudLastRevision:0});
+    FARM_SETTINGS.setAll({cloudUserId:'',cloudFarmId:'',cloudLastRevision:0,cloudLastSyncedAt:''});
     renderControls();
     if(typeof toast === 'function') toast('Signed out of cloud account');
   }
@@ -174,7 +223,7 @@ const AFM_CLOUD = (() => {
       farms = Array.isArray(farmRows) ? farmRows : [];
       memberships = Array.isArray(memberRows) ? memberRows : [];
       farmsLoaded = true;
-      renderFarmControls();
+      renderControls();
     })();
     try { await farmsPromise; }
     finally { farmsPromise = null; }
@@ -204,7 +253,7 @@ const AFM_CLOUD = (() => {
       save();
       if(typeof _afmFlushPendingSave === 'function') await _afmFlushPendingSave();
     } finally { applyingRemote = false; }
-    FARM_SETTINGS.setAll({cloudUserId:session.user.id,cloudFarmId:farmId,cloudLastRevision:Number(remote.revision)});
+    FARM_SETTINGS.setAll({cloudUserId:session.user.id,cloudFarmId:farmId,cloudLastRevision:Number(remote.revision),cloudLastSyncedAt:new Date().toISOString()});
     conflictText = '';
     renderControls();
     if(typeof renderDash === 'function') renderDash();
@@ -212,7 +261,7 @@ const AFM_CLOUD = (() => {
   }
   async function upload(local, farmId, expectedRevision) {
     const farm = await farmForUpload(local);
-    const result = await api('/rest/v1/rpc/save_farm_workspace_snapshot', {method:'POST',body:JSON.stringify({p_farm_id:farmId,p_state:snapshotEnvelope(farm),p_expected_revision:expectedRevision})});
+    const result = await api('/rest/v1/rpc/save_farm_workspace_snapshot', {method:'POST',body:JSON.stringify({p_farm_id:farmId,p_state:snapshotEnvelope(farm),p_expected_revision:expectedRevision,p_change_kind:'edit'})});
     const row = Array.isArray(result) ? result[0] : result;
     if(row?.status === 'conflict') {
       conflictText = `The farm changed since this device last synced (cloud revision ${row.revision}). Choose which copy to keep.`;
@@ -220,12 +269,12 @@ const AFM_CLOUD = (() => {
       return false;
     }
     if(row?.status !== 'saved' || !Number(row.revision)) throw new Error('The cloud service did not confirm the farm save. Apply the shared-farms SQL migration and try again.');
-    FARM_SETTINGS.setAll({cloudUserId:session.user.id,cloudFarmId:farmId,cloudLastRevision:Number(row.revision)});
+    FARM_SETTINGS.setAll({cloudUserId:session.user.id,cloudFarmId:farmId,cloudLastRevision:Number(row.revision),cloudLastSyncedAt:new Date().toISOString()});
     conflictText = '';
     renderControls();
     return true;
   }
-  async function selectFarm(farmId) {
+  async function selectFarm(farmId, options = {}) {
     if(!farmId) return false;
     if(!farms.some(f => f.id === farmId)) { setStatus('That farm is not available to this account.', true); return false; }
     if(syncing || switchingFarm) { setStatus('Wait for the current cloud operation to finish before switching farms.', true); return false; }
@@ -236,13 +285,18 @@ const AFM_CLOUD = (() => {
       const current = FARM_SETTINGS.get();
       if(current.cloudFarmId && current.cloudFarmId !== farmId
         && current.cloudUserId === session?.user?.id && Number(current.cloudLastRevision)) {
-        const previous = await getRemote(current.cloudFarmId);
-        if(!previous || Number(previous.revision) !== Number(current.cloudLastRevision)) {
-          conflictText = 'The current farm changed in the cloud. Resolve its sync conflict before switching farms so local edits are not lost.';
-          renderControls();
-          throw new Error(conflictText);
+        const currentMembership = memberships.find(m => m.farm_id === current.cloudFarmId);
+        if(options.keepCurrentLocal || currentMembership?.role === 'viewer') {
+          if(!await keepLocalCopy()) throw new Error('Could not keep a local recovery copy. The selected farm was not changed.');
+        } else {
+          const previous = await getRemote(current.cloudFarmId);
+          if(!previous || Number(previous.revision) !== Number(current.cloudLastRevision)) {
+            conflictText = 'The current farm changed in the cloud. Resolve its sync conflict before switching farms so local edits are not lost.';
+            renderControls();
+            throw new Error(conflictText);
+          }
+          if(!await upload(S, current.cloudFarmId, Number(previous.revision))) throw new Error('The current farm could not be saved; switching was cancelled.');
         }
-        if(!await upload(S, current.cloudFarmId, Number(previous.revision))) throw new Error('The current farm could not be saved; switching was cancelled.');
       }
       setStatus('Loading selected farm…');
       const remote = await getRemote(farmId);
@@ -250,11 +304,11 @@ const AFM_CLOUD = (() => {
       await useRemote(remote, farmId);
       setStatus(`Using ${farms.find(f => f.id === farmId)?.name || 'selected farm'}.`);
       return true;
-    } catch(e) { setStatus(e.message, true); }
+    } catch(e) { setStatus(friendlyCloudError(e), true); }
     finally { switchingFarm = false; }
     return false;
   }
-  async function createFarm(name, farmState, confirmMessage) {
+  async function createFarm(name, farmState, confirmMessage, keepCurrentLocal = false) {
     try {
       if(!session?.access_token) throw new Error('Sign in before creating a farm.');
       name = String(name || '').trim();
@@ -267,9 +321,9 @@ const AFM_CLOUD = (() => {
       const row = Array.isArray(result) ? result[0] : result;
       if(!row?.farm_id || !Number(row.revision)) throw new Error('The cloud service did not confirm farm creation.');
       await refreshFarms();
-      if(!await selectFarm(row.farm_id)) return;
+      if(!await selectFarm(row.farm_id, {keepCurrentLocal})) return;
       setStatus(`Created ${name} and synced this device.`);
-    } catch(e) { setStatus(e.message, true); }
+    } catch(e) { setStatus(friendlyCloudError(e), true); }
   }
   async function createFarmFromLocal() {
     const name = document.getElementById('afm-cloud-new-farm-name')?.value || '';
@@ -280,7 +334,14 @@ const AFM_CLOUD = (() => {
     if(typeof defaultState !== 'function') { setStatus('Could not create an empty farm because the farm state schema is unavailable.', true); return; }
     return createFarm(name, defaultState(), `Create an empty farm named "${String(name).trim()}"? The farm currently open on this device will be kept in the local pre-switch recovery copy.`);
   }
-  async function invite(email = '') {
+  async function saveConflictCopy() {
+    const currentName = String(FARM_SETTINGS.get().farmName || 'Farm').trim();
+    const suggested = `${currentName} (local copy ${new Date().toLocaleDateString()})`.slice(0, 120);
+    const name = prompt('Name the new farm that will preserve this device’s copy:', suggested);
+    if(name === null) return;
+    return createFarm(name, S, `Create "${String(name).trim()}" from this device's current records? The existing shared farm will not be overwritten.`, true);
+  }
+  async function invite(email = '', role = 'viewer') {
     if(!session?.access_token) throw new Error('Sign in before inviting a partner.');
     const farmId = activeFarmId();
     if(!memberships.some(m => m.farm_id === farmId && m.role === 'owner')) throw new Error('Only a farm owner can invite partners.');
@@ -292,29 +353,34 @@ const AFM_CLOUD = (() => {
     const tokenHash = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
     const normalizedEmail = String(email || '').trim().toLowerCase();
     if(normalizedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) throw new Error('Enter a valid partner email address.');
-    await api('/rest/v1/rpc/create_farm_workspace_invite', {method:'POST',body:JSON.stringify({p_farm_id:farmId,p_token_hash:tokenHash,p_invited_email:normalizedEmail || null})});
-    return {token,email:normalizedEmail};
+    if(!['viewer','editor'].includes(role)) throw new Error('Choose viewer or editor access.');
+    await api('/rest/v1/rpc/create_farm_workspace_invite', {method:'POST',body:JSON.stringify({p_farm_id:farmId,p_token_hash:tokenHash,p_invited_email:normalizedEmail || null,p_role:role})});
+    return {token,email:normalizedEmail,role};
   }
   async function createInvite() {
     const out = document.getElementById('afm-cloud-invite-result');
     try {
       const email = document.getElementById('afm-cloud-invite-email')?.value || '';
-      const result = await invite(email);
-      if(out) out.innerHTML = `One-time code (expires in 7 days):<br><code style="word-break:break-all">${esc(result.token)}</code>${result.email ? `<br>Restricted to ${esc(result.email)}.` : ''}<br>Send this code to the partner. They sign in, paste it under “Join with invitation code,” and receive full read/write access.`;
-    } catch(e) { if(out) out.textContent = e.message; else setStatus(e.message, true); }
+      const role = document.getElementById('afm-cloud-invite-role')?.value || 'viewer';
+      const result = await invite(email, role);
+      const roleLabel = result.role === 'viewer' ? 'read-only viewer' : 'editor with full read/write access';
+      if(out) out.innerHTML = `One-time code for a ${roleLabel} (expires in 7 days):<br><code style="word-break:break-all">${esc(result.token)}</code>${result.email ? `<br>Restricted to ${esc(result.email)}.` : ''}<br>Send this code to the partner. They sign in, paste it under “Join with invitation code,” and get the selected access.`;
+    } catch(e) { if(out) out.textContent = friendlyCloudError(e); else setStatus(friendlyCloudError(e), true); }
   }
   async function emailInvite() {
     const out = document.getElementById('afm-cloud-invite-result');
     try {
       const email = document.getElementById('afm-cloud-invite-email')?.value || '';
       if(!email.trim()) throw new Error('Enter the partner email address first.');
-      const result = await invite(email);
+      const role = document.getElementById('afm-cloud-invite-role')?.value || 'viewer';
+      const result = await invite(email, role);
       const farmName = farms.find(f => f.id === activeFarmId())?.name || 'a Villicus farm';
       const subject = encodeURIComponent(`Invitation to ${farmName}`);
-      const body = encodeURIComponent(`You are invited to join ${farmName} in Villicus with full read/write access.\n\nOne-time invitation code (expires in 7 days): ${result.token}\n\nSign in or create your Villicus account using ${result.email}, then paste the code under Settings → Account & Cloud Sync → Join with invitation code.`);
+      const roleLabel = result.role === 'viewer' ? 'read-only viewer' : 'editor with full read/write access';
+      const body = encodeURIComponent(`You are invited to join ${farmName} in Villicus as a ${roleLabel}.\n\nOne-time invitation code (expires in 7 days): ${result.token}\n\nSign in or create your Villicus account using ${result.email}, then paste the code under Settings → Account & Cloud Sync → Join with invitation code.`);
       if(out) out.innerHTML = `Invitation prepared for ${esc(result.email)}. Your email app will open with the code and instructions. The invite is one-time and expires in 7 days.`;
       location.href = `mailto:${encodeURIComponent(result.email)}?subject=${subject}&body=${body}`;
-    } catch(e) { if(out) out.textContent = e.message; else setStatus(e.message, true); }
+    } catch(e) { if(out) out.textContent = friendlyCloudError(e); else setStatus(friendlyCloudError(e), true); }
   }
   async function acceptInvite() {
     const code = document.getElementById('afm-cloud-join-code')?.value?.trim() || '';
@@ -343,6 +409,106 @@ const AFM_CLOUD = (() => {
     url.searchParams.delete('farm_invite');
     history.replaceState({}, '', url.toString());
   }
+  async function updateMemberRole(userId, role) {
+    try {
+      await api('/rest/v1/rpc/set_farm_workspace_member_role', {method:'POST',body:JSON.stringify({p_farm_id:activeFarmId(),p_user_id:userId,p_role:role})});
+      await refreshFarmMembers(activeFarmId());
+      setStatus(`Member access changed to ${role}.`);
+    } catch(e) { setStatus(friendlyCloudError(e), true); await refreshFarmMembers(activeFarmId()).catch(() => {}); }
+  }
+  async function removeMember(userId) {
+    const member = farmMembers.find(m => m.user_id === userId);
+    if(!confirm(`Remove ${member?.email || 'this member'} from this farm? Their account and other farms will not be affected.`)) return;
+    try {
+      await api('/rest/v1/rpc/remove_farm_workspace_member', {method:'POST',body:JSON.stringify({p_farm_id:activeFarmId(),p_user_id:userId})});
+      await refreshFarmMembers(activeFarmId());
+      setStatus('Member removed. Their access to this farm has ended.');
+    } catch(e) { setStatus(friendlyCloudError(e), true); }
+  }
+  async function transferOwnership(userId) {
+    const member = farmMembers.find(m => m.user_id === userId);
+    if(!confirm(`Transfer ownership to ${member?.email || 'this member'}? They will be able to manage members and delete this farm; your access will become editor.`)) return;
+    try {
+      await api('/rest/v1/rpc/transfer_farm_workspace_ownership', {method:'POST',body:JSON.stringify({p_farm_id:activeFarmId(),p_new_owner:userId})});
+      await refreshFarms();
+      await refreshFarmMembers(activeFarmId());
+      renderControls();
+      setStatus('Farm ownership transferred. Your access is now editor.');
+    } catch(e) { setStatus(friendlyCloudError(e), true); }
+  }
+  async function leaveFarm() {
+    const farm = farms.find(f => f.id === activeFarmId());
+    if(!confirm(`Leave ${farm?.name || 'this farm'}? Your local copy remains on this device, but this account will lose access to the shared farm.`)) return;
+    try {
+      const farmId = activeFarmId();
+      if(!await keepLocalCopy()) throw new Error('Could not save a local recovery copy. You have not left the farm.');
+      await api('/rest/v1/rpc/leave_farm_workspace', {method:'POST',body:JSON.stringify({p_farm_id:farmId})});
+      memberships = memberships.filter(m => m.farm_id !== farmId);
+      farms = farms.filter(f => f.id !== farmId);
+      membersFarmId = '';
+      FARM_SETTINGS.setAll({cloudUserId:'',cloudFarmId:'',cloudLastRevision:0,cloudLastSyncedAt:''});
+      renderControls();
+      setStatus('You left the farm. This device’s records remain local.');
+    } catch(e) { setStatus(friendlyCloudError(e), true); }
+  }
+  async function deleteFarm() {
+    const farmId = activeFarmId();
+    const farm = farms.find(f => f.id === farmId);
+    if(!farm || !confirm(`Permanently delete "${farm.name}" and all its cloud records, members, and recovery versions? Download a backup first. This cannot be undone.`)) return;
+    if(prompt(`Type the farm name exactly to confirm deletion: ${farm.name}`) !== farm.name) {
+      setStatus('Farm deletion cancelled; the confirmation did not match.');
+      return;
+    }
+    try {
+      const latest = await getRemote(farmId);
+      if(!latest) throw new Error('The shared farm could not be loaded. Nothing was deleted.');
+      if(!await keepLocalCopy()) throw new Error('Could not keep a local recovery copy. Nothing was deleted.');
+      await useRemote(latest, farmId);
+      await api('/rest/v1/rpc/delete_farm_workspace', {method:'POST',body:JSON.stringify({p_farm_id:farmId})});
+      farms = farms.filter(f => f.id !== farmId);
+      memberships = memberships.filter(m => m.farm_id !== farmId);
+      farmMembers = [];
+      membersFarmId = '';
+      FARM_SETTINGS.setAll({cloudUserId:'',cloudFarmId:'',cloudLastRevision:0,cloudLastSyncedAt:''});
+      renderControls();
+      setStatus('Farm and its cloud recovery history were deleted. A local copy remains on this device.');
+    } catch(e) { setStatus(friendlyCloudError(e), true); }
+  }
+  async function showHistory() {
+    const root = document.getElementById('afm-cloud-history');
+    if(!root) return;
+    root.textContent = 'Loading farm history…';
+    try {
+      const farmId = activeFarmId();
+      const [historyRows, activityRows] = await Promise.all([
+        api('/rest/v1/rpc/list_farm_workspace_history', {method:'POST',body:JSON.stringify({p_farm_id:farmId})}),
+        api('/rest/v1/rpc/list_farm_workspace_activity', {method:'POST',body:JSON.stringify({p_farm_id:farmId})})
+      ]);
+      const history = Array.isArray(historyRows) ? historyRows : [];
+      const activity = Array.isArray(activityRows) ? activityRows : [];
+      const canRestore = memberships.some(m => m.farm_id === activeFarmId() && ['owner','editor'].includes(m.role));
+      const versionsHtml = history.length
+        ? `<div style="font-size:12px;font-weight:700;margin:10px 0 6px">Current version and up to 19 recoverable prior versions</div>` + history.map(item => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid var(--g1);font-size:12px"><div style="flex:1;min-width:170px"><strong>Revision ${Number(item.revision)}</strong> · ${esc(item.change_kind)}<div>${esc(new Date(item.updated_at).toLocaleString())} · ${esc(item.actor)} · ${esc((item.changed_sections || []).join(', ') || 'farm data')}</div></div>${item.recoverable && canRestore ? `<button class="btn-s" onclick="AFM_CLOUD.restoreVersion(${Number(item.revision)})">Restore</button>` : item.recoverable ? 'Viewer' : 'Current'}</div>`).join('')
+        : '<div style="font-size:12px;color:var(--g4);margin-top:8px">No prior synced versions yet. Previous versions appear after synced edits.</div>';
+      const activityHtml = activity.length
+        ? `<div style="font-size:12px;font-weight:700;margin:12px 0 6px">Member activity</div>` + activity.slice(0, 30).map(item => `<div style="font-size:12px;padding:6px 0;border-bottom:1px solid var(--g1)">${esc(item.actor)} · ${esc(String(item.event_type).replace(/_/g,' '))}${item.target ? ` · ${esc(item.target)}` : ''}${item.details?.role ? ` · ${esc(item.details.role)}` : ''}<div style="color:var(--g4)">${esc(new Date(item.created_at).toLocaleString())}</div></div>`).join('')
+        : '';
+      root.innerHTML = `${versionsHtml}${activityHtml}`;
+    } catch(e) { root.textContent = friendlyCloudError(e); }
+  }
+  async function restoreVersion(revision) {
+    if(!confirm(`Restore revision ${revision}? The current farm will be retained as a recovery version first.`)) return;
+    try {
+      const farmId = activeFarmId();
+      const result = await api('/rest/v1/rpc/restore_farm_workspace_snapshot', {method:'POST',body:JSON.stringify({p_farm_id:farmId,p_revision:revision})});
+      const row = Array.isArray(result) ? result[0] : result;
+      if(row?.status !== 'saved') throw new Error('The cloud did not confirm the restore.');
+      const remote = await getRemote(farmId);
+      await useRemote(remote, farmId);
+      await showHistory();
+      setStatus(`Restored revision ${revision}. The previous current version is retained in history.`);
+    } catch(e) { setStatus(friendlyCloudError(e), true); }
+  }
   async function syncNow(mode) {
     if(switchingFarm) { if(mode) setStatus('Wait for the farm switch to finish before syncing.', true); return; }
     if(syncing) { if(!mode) resyncRequested = true; return; }
@@ -355,12 +521,19 @@ const AFM_CLOUD = (() => {
       if(!farmId || !farms.some(f => f.id === farmId)) throw new Error('Choose a farm, create one from this device, or join with an invitation code.');
       const remote = await getRemote(farmId);
       if(!remote) throw new Error('This farm has no cloud snapshot. Create it from this device or contact its owner.');
+      const membership = memberships.find(m => m.farm_id === farmId);
+      if(membership?.role === 'viewer' && mode !== 'download') {
+        setStatus('Viewer access is read-only. You can download the latest shared copy, but edits on this device cannot be uploaded to this farm.', true);
+        return;
+      }
+      if(!membership) throw new Error('This account is no longer a member of the selected farm. Refresh your farm list or sign in again.');
       const settings = FARM_SETTINGS.get();
       const sameFarm = settings.cloudUserId === session.user.id && settings.cloudFarmId === farmId;
       const knownRevision = sameFarm ? Number(settings.cloudLastRevision) : 0;
       if(mode === 'download') {
         await useRemote(remote, farmId);
       } else if(mode === 'upload') {
+        if(!confirm('Replace the shared farm with this device’s copy? Other members’ newer changes will be replaced, but the current cloud version will be saved in recovery history.')) return;
         if(await upload(S, farmId, Number(remote.revision))) setStatus('This device is synced to the selected farm.');
       } else if(!sameFarm || knownRevision !== Number(remote.revision)) {
         conflictText = `The selected farm is at cloud revision ${remote.revision}; this device last synced ${sameFarm ? 'revision ' + knownRevision : 'a different farm or account'}. Choose which copy to keep.`;
@@ -368,7 +541,7 @@ const AFM_CLOUD = (() => {
       } else {
         if(await upload(S, farmId, Number(remote.revision))) setStatus('This device is synced to the selected farm.');
       }
-    } catch(e) { setStatus(e.message, true); }
+    } catch(e) { setStatus(friendlyCloudError(e), true); }
     finally {
       syncing = false;
       if(resyncRequested) { resyncRequested = false; scheduleSync(); }
@@ -378,8 +551,9 @@ const AFM_CLOUD = (() => {
     if(applyingRemote || !session?.access_token) return;
     const settings = FARM_SETTINGS.get();
     if(settings.cloudUserId !== session.user.id || !settings.cloudFarmId || !Number(settings.cloudLastRevision)) return;
+    if(memberships.find(m => m.farm_id === settings.cloudFarmId)?.role === 'viewer') return;
     clearTimeout(syncTimer);
     syncTimer = setTimeout(() => syncNow().then(() => {}), 1800);
   }
-  return {renderControls,signIn,signUp,signOut,syncNow,scheduleSync,refreshFarms,selectFarm,createFarmFromLocal,createEmptyFarm,createInvite,emailInvite,acceptInvite};
+  return {renderControls,signIn,signUp,signOut,syncNow,scheduleSync,refreshFarms,selectFarm,createFarmFromLocal,createEmptyFarm,createInvite,emailInvite,acceptInvite,saveConflictCopy,updateMemberRole,removeMember,transferOwnership,leaveFarm,deleteFarm,showHistory,restoreVersion};
 })();
