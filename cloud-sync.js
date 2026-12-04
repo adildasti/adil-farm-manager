@@ -14,7 +14,7 @@ const AFM_CLOUD = (() => {
   }
   function writeSession(value) {
     session = value || null;
-    try { if(session) localStorage.setItem(SESSION_KEY, JSON.stringify(session)); else localStorage.removeItem(SESSION_KEY); } catch(_) {}
+    try { if(session) localStorage.setItem(SESSION_KEY, JSON.stringify(session)); else localStorage.removeItem(SESSION_KEY); } catch(_) { /* non-critical: ignored */ }
   }
   function config() {
     const s = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
@@ -84,7 +84,7 @@ const AFM_CLOUD = (() => {
     } catch(e) { setStatus(e.message, true); }
   }
   async function signOut() {
-    try { if(session?.access_token) await api('/auth/v1/logout', {method:'POST'}, true); } catch(_) {}
+    try { if(session?.access_token) await api('/auth/v1/logout', {method:'POST'}, true); } catch(_) { /* non-critical: ignored */ }
     writeSession(null); conflictText = ''; renderControls();
     if(typeof toast === 'function') toast('Signed out of cloud account');
   }
@@ -102,7 +102,7 @@ const AFM_CLOUD = (() => {
       cropTracker = typeof CROP_TRACKER !== 'undefined' && CROP_TRACKER.getStateSnapshot
         ? CROP_TRACKER.getStateSnapshot()
         : JSON.parse(localStorage.getItem('afm_crop_tracker_v1') || 'null');
-    } catch(_) {}
+    } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('cloud-sync:snapshotEnvelope', _); }
     return {
       schema:'fasorix-farm-v1',
       farm:JSON.parse(JSON.stringify(farm)),
@@ -127,8 +127,8 @@ const AFM_CLOUD = (() => {
   async function keepLocalCopy() {
     const settings=typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get():{};
     const copy = {at:new Date().toISOString(),state:JSON.parse(JSON.stringify(S)),settings:syncableSettings(settings),cropTracker:typeof CROP_TRACKER !== 'undefined' ? CROP_TRACKER.getStateSnapshot?.() || null : null};
-    try { if(typeof afmDbSet === 'function') await afmDbSet('pre-cloud-download-' + Date.now(), copy); return; } catch(_) {}
-    try { localStorage.setItem('agrivanta_pre_cloud_download_v1', JSON.stringify(copy)); } catch(_) {}
+    try { if(typeof afmDbSet === 'function') await afmDbSet('pre-cloud-download-' + Date.now(), copy); return; } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('cloud-sync:keepLocalCopy', _); }
+    try { localStorage.setItem('agrivanta_pre_cloud_download_v1', JSON.stringify(copy)); } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('cloud-sync:keepLocalCopy', _); }
   }
   async function useRemote(remote) {
     if(!remote?.state) throw new Error('The cloud copy is empty.');

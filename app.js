@@ -2,6 +2,9 @@
 // VILLICUS — local-first farm operations
 // ================================================================
 
+// Weight conversion used by the harvest and grain code (same as units.js: 1 maund = 40 kg).
+const AFM_KG_PER_MAUND = 40;
+
 // ================================================================
 // DEFAULT DATA
 // ================================================================
@@ -921,15 +924,15 @@ function afmApplyIdentityMigration(state) {
 
 async function afmSavePreIdentityMigrationCopy(state) {
   const copy = {at:new Date().toISOString(), state:afmCloneState(state)};
-  try { await afmDbSet('pre-field-crop-id-v1', copy); return true; } catch(_) {}
-  try { localStorage.setItem('afm_pre_field_crop_id_v1', JSON.stringify(copy)); return true; } catch(_) {}
+  try { await afmDbSet('pre-field-crop-id-v1', copy); return true; } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:afmSavePreIdentityMigrationCopy', _); }
+  try { localStorage.setItem('afm_pre_field_crop_id_v1', JSON.stringify(copy)); return true; } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:afmSavePreIdentityMigrationCopy', _); }
   return false;
 }
 
 async function afmSavePreCanonicalRepairCopy(state) {
   const copy = {at:new Date().toISOString(), state:afmCloneState(state)};
-  try { await afmDbSet('pre-canonical-repair-latest', copy); return true; } catch(_) {}
-  try { localStorage.setItem('afm_pre_canonical_repair_v1', JSON.stringify(copy)); return true; } catch(_) {}
+  try { await afmDbSet('pre-canonical-repair-latest', copy); return true; } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:afmSavePreCanonicalRepairCopy', _); }
+  try { localStorage.setItem('afm_pre_canonical_repair_v1', JSON.stringify(copy)); return true; } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:afmSavePreCanonicalRepairCopy', _); }
   return false;
 }
 
@@ -1086,7 +1089,7 @@ async function initStateStorage() {
       // the mirror but not IndexedDB (database was unavailable or the write failed) - adopt it, but keep the old copy.
       const mirror = readLegacyState();
       if(mirror && _afmStamp(mirror) > _afmStamp(S)) {
-        try { await afmDbSet('recovery-before-mirror-adopt', S); } catch(_) {}
+        try { await afmDbSet('recovery-before-mirror-adopt', S); } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:initStateStorage', _); }
         S = mirror;
         await afmDbSet(AFM_STATE_ID, S);
         _afmStorageProblem = 'Recovered newer entries that were saved while the database was unavailable.';
@@ -1095,7 +1098,7 @@ async function initStateStorage() {
       const legacy = readLegacyState();
       S = normalizeStateShape(legacy || S || defaultState());
       if(legacy) {
-        try { localStorage.setItem('afm2_migrated_to_indexeddb', new Date().toISOString()); } catch(_) {}
+        try { localStorage.setItem('afm2_migrated_to_indexeddb', new Date().toISOString()); } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:initStateStorage', _); }
       }
     }
     const beforeCanonicalization = afmCloneState(S);
@@ -1142,7 +1145,7 @@ function _afmWriteNow() {
           const json = JSON.stringify(S);
           if(json.length <= AFM_MIRROR_MAX_CHARS) localStorage.setItem(AFM_STORAGE_KEY, json);
           else localStorage.removeItem(AFM_STORAGE_KEY); // too big to mirror: remove rather than leave a stale copy
-        } catch(_) { try { localStorage.removeItem(AFM_STORAGE_KEY); } catch(__) {} }
+        } catch(_) { try { localStorage.removeItem(AFM_STORAGE_KEY); } catch(__) { /* non-critical: ignored */ } }
         await afmPruneStoredAttachments();
       } else {
         localStorage.setItem(AFM_STORAGE_KEY, JSON.stringify(S));
@@ -1195,7 +1198,7 @@ window.addEventListener('pagehide', _afmFlushPendingSave);
 function setLastBackupDate(iso) {
   S = normalizeStateShape(S);
   S.dataMeta.lastBackupAt = iso;
-  try { localStorage.setItem('afm_last_backup_at', iso); } catch(_) {}
+  try { localStorage.setItem('afm_last_backup_at', iso); } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:setLastBackupDate', _); }
   updateStorageStatusUI();
   save();
 }
@@ -1266,13 +1269,13 @@ async function buildBackupBlob() {
   try {
     const gmpRaw = localStorage.getItem('gmp_v4');
     if(gmpRaw) geoMeasureSaved = JSON.parse(gmpRaw);
-  } catch(_) {}
+  } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:buildBackupBlob', _); }
   let cropTracker = null, settingsCopy = null;
-  try { const r = localStorage.getItem('afm_crop_tracker_v1'); if(r) cropTracker = JSON.parse(r); } catch(_) {}
+  try { const r = localStorage.getItem('afm_crop_tracker_v1'); if(r) cropTracker = JSON.parse(r); } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:buildBackupBlob', _); }
   try {
     const r = localStorage.getItem('afm_settings');
     if(r) { settingsCopy = JSON.parse(r); delete settingsCopy.aiApiKey; delete settingsCopy.anthropicKey; }
-  } catch(_) {}
+  } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:buildBackupBlob', _); }
   const backupIso = new Date().toISOString();
   const exportState=await afmStateWithInlineAttachments(S);
   const backup = Object.assign({}, exportState, {
@@ -1403,7 +1406,7 @@ function autoBackupIfDue(force) {
   _afmAutoBackupPromise = tracked;
   return tracked;
 }
-document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') { try { renderBackupBanner(); autoBackupIfDue(); } catch(_) {} } });
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') { try { renderBackupBanner(); autoBackupIfDue(); } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:autoBackupIfDue', _); } } });
 
 // Structural check so a damaged or foreign file cannot replace good data.
 function afmValidateBackup(parsed) {
@@ -1422,14 +1425,14 @@ function afmValidateBackup(parsed) {
 // Keeps the data that is about to be replaced, so a wrong import can be undone.
 async function afmSnapshotBeforeImport() {
   const snap = await afmStateWithInlineAttachments(S);
-  try { await afmDbSet('pre-import-snapshot', { at: new Date().toISOString(), state: snap }); return true; } catch(_) {}
-  try { localStorage.setItem('afm_pre_import', JSON.stringify({ at: new Date().toISOString(), state: snap })); return true; } catch(_) {}
+  try { await afmDbSet('pre-import-snapshot', { at: new Date().toISOString(), state: snap }); return true; } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:afmSnapshotBeforeImport', _); }
+  try { localStorage.setItem('afm_pre_import', JSON.stringify({ at: new Date().toISOString(), state: snap })); return true; } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:afmSnapshotBeforeImport', _); }
   return false;
 }
 async function afmRestorePreImportSnapshot() {
   let rec = null;
-  try { rec = await afmDbGet('pre-import-snapshot'); } catch(_) {}
-  if(!rec) { try { rec = JSON.parse(localStorage.getItem('afm_pre_import') || 'null'); } catch(_) {} }
+  try { rec = await afmDbGet('pre-import-snapshot'); } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:afmRestorePreImportSnapshot', _); }
+  if(!rec) { try { rec = JSON.parse(localStorage.getItem('afm_pre_import') || 'null'); } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:afmRestorePreImportSnapshot', _); } }
   if(!rec || !rec.state) { toast('No pre-import copy found'); return; }
   if(!confirm('Restore the data you had before the last import ('+String(rec.at||'').split('T')[0]+')?\n\nThis replaces what is in the app now.')) return;
   S = normalizeStateShape(rec.state);
@@ -1466,20 +1469,20 @@ function importData() {
 
         // Restore GeoMeasure saved plots (gmp_v4) if present in backup
         if(Array.isArray(parsed._geoMeasureSaved) && parsed._geoMeasureSaved.length > 0) {
-          try { localStorage.setItem('gmp_v4', JSON.stringify(parsed._geoMeasureSaved)); } catch(_) {}
+          try { localStorage.setItem('gmp_v4', JSON.stringify(parsed._geoMeasureSaved)); } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:importData', _); }
         }
 
         // Strip backup-only metadata keys before loading into S
         const { _geoMeasureSaved, _cropTracker, _settings, _backupVersion, _backupDate, _appVersion, _storageEngine, ...farmData } = parsed;
         // Crop tracker + settings live outside the main store; restore them too (API keys are never in a backup, current ones are kept)
         let needsReload = false;
-        if(_cropTracker && typeof _cropTracker === 'object') { try { localStorage.setItem('afm_crop_tracker_v1', JSON.stringify(_cropTracker)); needsReload = true; } catch(_) {} }
+        if(_cropTracker && typeof _cropTracker === 'object') { try { localStorage.setItem('afm_crop_tracker_v1', JSON.stringify(_cropTracker)); needsReload = true; } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:importData', _); } }
         if(_settings && typeof _settings === 'object') {
           try {
             const cur = JSON.parse(localStorage.getItem('afm_settings') || '{}');
             localStorage.setItem('afm_settings', JSON.stringify(Object.assign({}, _settings, { aiApiKey: cur.aiApiKey || '', anthropicKey: cur.anthropicKey || '' })));
             needsReload = true;
-          } catch(_) {}
+          } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:importData', _); }
         }
 
         // Merge with defaultState to ensure ALL keys exist (handles old backups missing newer keys)
@@ -3220,7 +3223,7 @@ function renderDash() {
         const hasLedger = live.rev > 0 || live.exp > 0 || live.harvestMnd > 0;
         const displayCost = hasLedger ? live.exp : c.totalCost;
         const displayOwnerNet = hasLedger ? live.ownerNet : c.ownerProfit;
-        return `<div class="cycle-card" style="margin-bottom:8px"><div class="cc-head"><div><div class="cc-crop">${c.emoji} ${c.crop}</div><div class="cc-field">${c.fields.join(', ')}</div></div><div class="cc-status ${STATUS_CLASS[c.status]}">${STATUS_LABEL[c.status]}</div></div><div class="pdates"><span>${fmtDate(c.start)}</span><span>Est. ${fmtDate(c.harvest)}</span></div><div class="pbar"><div class="pf" style="width:${pct}%"></div></div><div class="cc-meta"><div><div class="cmv">${hasLedger&&live.harvestMnd?live.harvestMnd:c.targetYield} Mnd</div><div class="cml">${hasLedger&&live.harvestMnd?'Ledger':'Est.'} Yield</div></div><div><div class="cmv">${fmtRs(displayCost||0)}</div><div class="cml">Ledger Cost</div></div><div><div class="cmv">${fmtRs(displayOwnerNet||0)}</div><div class="cml">Owner Net</div></div></div></div>`;
+        return `<div class="cycle-card" style="margin-bottom:8px"><div class="cc-head"><div><div class="cc-crop">${esc(c.emoji)} ${esc(c.crop)}</div><div class="cc-field">${esc((c.fields||[]).join(', '))}</div></div><div class="cc-status ${STATUS_CLASS[c.status]}">${STATUS_LABEL[c.status]}</div></div><div class="pdates"><span>${fmtDate(c.start)}</span><span>Est. ${fmtDate(c.harvest)}</span></div><div class="pbar"><div class="pf" style="width:${pct}%"></div></div><div class="cc-meta"><div><div class="cmv">${hasLedger&&live.harvestMnd?live.harvestMnd:c.targetYield} Mnd</div><div class="cml">${hasLedger&&live.harvestMnd?'Ledger':'Est.'} Yield</div></div><div><div class="cmv">${fmtRs(displayCost||0)}</div><div class="cml">Ledger Cost</div></div><div><div class="cmv">${fmtRs(displayOwnerNet||0)}</div><div class="cml">Owner Net</div></div></div></div>`;
       }).join('');
     }
   }
@@ -3238,7 +3241,7 @@ const GRAIN_HELD_OWNER = ['Owner/Home','Send Home Pending'];
 function afmGrossKg(a) {
   const k = Number(a && a.kg);
   if(k > 0) return k;
-  return Math.round((Number(a && a.amount) || 0) * 40 * 1000) / 1000;
+  return Math.round((Number(a && a.amount) || 0) * AFM_KG_PER_MAUND * 1000) / 1000;
 }
 function afmDeductionList(a) {
   return Array.isArray(a && a.grainDeductions) ? a.grainDeductions.filter(d => d && d.entryId && Number(d.kg) > 0) : [];
@@ -3269,7 +3272,7 @@ function afmGrainKeyOf(a) {
 function grainBucket(a) {
   const total = Number(a.amount) || 0;
   const sold = Math.min(total, Number(a.soldQty) || 0);
-  const taken = Math.min(total - sold, afmDeductedKg(a) / 40);   // seed handed back / grain expenses
+  const taken = Math.min(total - sold, afmDeductedKg(a) / AFM_KG_PER_MAUND);   // seed handed back / grain expenses
   const rest = total - sold - taken;
   const al = a.allocation || 'Unassigned';
   const out = {total, sold, taken, ownerHeld:0, partnerHeld:0, stored:0, unassigned:0};
@@ -3278,8 +3281,8 @@ function grainBucket(a) {
   else if(al === 'Store') out.stored = rest;
   else out.unassigned = rest;
   afmSeedReturns(a).forEach(r => {
-    if(r.partyId === 'owner') out.ownerHeld += r.kg / 40;
-    else out.partnerHeld += r.kg / 40;
+    if(r.partyId === 'owner') out.ownerHeld += r.kg / AFM_KG_PER_MAUND;
+    else out.partnerHeld += r.kg / AFM_KG_PER_MAUND;
   });
   return out;
 }
@@ -3330,22 +3333,6 @@ function afmPartnerSplitCovers(d, cropId, targetFieldIds, cycle) {
   if(!hasFieldScope) return !d.fieldReferenceUnresolved && !(d.unresolvedFieldRefs || []).length;
   const distFieldIds = afmFieldIdsFor(d);
   return targetFieldIds.length > 0 && distFieldIds.length > 0 && targetFieldIds.every(id => distFieldIds.includes(id));
-}
-
-// Grain that one side holds beyond its entitlement, valued in rupees (positive = partner holds more than their share)
-function registerCustodyItems() {
-  const dists = (S.harvestDist || []).filter(d => d.offsetBalance);
-  return grainStockRows().map(r => {
-    const distributed = r.ownerHeld + r.partnerHeld;
-    const partnerEnt = distributed * (100 - r.ownerPct) / 100;
-    const excess = r.partnerHeld - partnerEnt;
-    const rr = grainRateFor(r);
-    const rowCropId=r.cropId||afmCropIdFor(r.cycle||r);
-    const rowFieldIds=r.cycle?afmFieldIdsFor(r.cycle): (S.activities||[]).filter(a=>a.type==='Harvest'&&a.unit==='Maund'&&Number(a.amount)>0&&afmCropIdFor(a)===rowCropId).flatMap(a=>afmFieldIdsFor(a));
-    const covered = dists.some(d => afmPartnerSplitCovers(d, rowCropId, rowFieldIds, r.cycle));
-    const rawValue = Math.round(excess * rr.rate);
-    return {...r, distributed, partnerEnt, excess, rate: rr.rate, rateSrc: rr.src, covered, rawValue, value: (covered || !rr.rate) ? 0 : rawValue};
-  }).filter(r => r.distributed > 0);
 }
 
 function setGrainRate(keyEnc, v) {
@@ -3428,10 +3415,8 @@ function getUnsettledItems(partnerId) {
   const selectedId = partnerId || (S.partners || [])[0]?.id || '';
   return afmSettlementItemsForPartner(selectedId).filter(r => r.remainingAmount > 0.005);
 }
-let _settShowAll = false;
 let _settlePartnerId = '';
-function setSettlementPartner(id) { _settlePartnerId = id || ''; _settShowAll = false; renderSettlementPage(); }
-function toggleSettleItems() { _settShowAll = !_settShowAll; renderSettlementPage(); }
+function setSettlementPartner(id) { _settlePartnerId = id || ''; renderSettlementPage(); }
 
 function renderSettlementPage() {
   if(_settlePartnerId && !(S.partners||[]).some(p => String(p.id) === String(_settlePartnerId))) _settlePartnerId = '';
@@ -3970,12 +3955,8 @@ function harvestTotalKg(log) {
   const qty = parseFloat(log?.quantity) || 0;
   const unit = String(log?.unit||'').toLowerCase();
   if(unit === 'kg') return qty;
-  if(unit === 'maund') return qty * 40;
+  if(unit === 'maund') return qty * AFM_KG_PER_MAUND;
   return 0;
-}
-
-function harvestMaund(log) {
-  return harvestTotalKg(log) / 40;
 }
 
 function harvestLaborCost(log) {
@@ -4052,7 +4033,7 @@ function renderLegacyHarvestLogs() {
     summaryEl.innerHTML = `
       <div class="hr-stat"><div class="hr-stat-val">${logs.length}</div><div class="hr-stat-lbl">Entries</div></div>
       <div class="hr-stat"><div class="hr-stat-val">${Math.round(totalKg).toLocaleString()}</div><div class="hr-stat-lbl">Kg</div></div>
-      <div class="hr-stat"><div class="hr-stat-val">${Math.round(totalKg/40*10)/10}</div><div class="hr-stat-lbl">Maund</div></div>
+      <div class="hr-stat"><div class="hr-stat-val">${Math.round(totalKg/AFM_KG_PER_MAUND*10)/10}</div><div class="hr-stat-lbl">Maund</div></div>
       <div class="hr-stat"><div class="hr-stat-val">${totalSacs||0}</div><div class="hr-stat-lbl">Sacks</div></div>
       <div class="hr-stat ${openMoves?'hr-warn':''}"><div class="hr-stat-val">${openMoves}</div><div class="hr-stat-lbl">Open</div></div>
       <div class="hr-stat"><div class="hr-stat-val">${fmtRs(labor).replace(afmCurrencyLabel()+' ','')}</div><div class="hr-stat-lbl">Labor Rs</div></div>`;
@@ -4065,7 +4046,7 @@ function renderLegacyHarvestLogs() {
 
   listEl.innerHTML = logs.map(l => {
     const kg = harvestTotalKg(l);
-    const mnd = kg ? Math.round(kg/40*10)/10 : 0;
+    const mnd = kg ? Math.round(kg/AFM_KG_PER_MAUND*10)/10 : 0;
     const sacs = harvestSacCount(l);
     const range = harvestSacRange(l);
     const rangeText = range ? `${range.prefix}-${String(range.start).padStart(3,'0')} to ${range.prefix}-${String(range.end).padStart(3,'0')}` : '';
@@ -4259,7 +4240,7 @@ function legacyHarvestSummaryText() {
     const sacs = harvestSacCount(l);
     const move = [l.sourceLocation||'Field', l.destination].filter(Boolean).join(' -> ');
     text += `${fmtDate(l.date)} | ${l.crop} | ${(l.fields||[]).join(', ')}\n`;
-    text += `${l.mode}${l.team?' | '+l.team:''}${kg?' | '+Math.round(kg)+' kg ('+(Math.round(kg/40*10)/10)+' mnd)':''}${sacs?' | '+sacs+' sacks':''}\n`;
+    text += `${l.mode}${l.team?' | '+l.team:''}${kg?' | '+Math.round(kg)+' kg ('+(Math.round(kg/AFM_KG_PER_MAUND*10)/10)+' mnd)':''}${sacs?' | '+sacs+' sacks':''}\n`;
     if(move) text += `Movement: ${move}\n`;
     if(l.carriedBy || l.receivedBy) text += `Taken by: ${l.carriedBy||'-'} | Received by: ${l.receivedBy||'-'}\n`;
     if(l.note) text += `Note: ${l.note}\n`;
@@ -4326,7 +4307,7 @@ function renderHarvestAnalytics() {
     <!-- Grand Total Banner -->
     <div style="background:var(--gp);border-radius:12px;padding:14px 16px;margin-bottom:14px;display:flex;gap:20px;flex-wrap:wrap">
       <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Math.round(grandMnd*10)/10}</div><div style="font-size:12px;color:var(--gm);font-weight:600">Total Maund</div></div>
-      <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Math.round(grandMnd*40).toLocaleString()}</div><div style="font-size:12px;color:var(--gm);font-weight:600">Kg</div></div>
+      <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Math.round(grandMnd*AFM_KG_PER_MAUND).toLocaleString()}</div><div style="font-size:12px;color:var(--gm);font-weight:600">Kg</div></div>
       <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${Object.keys(byCrop).length}</div><div style="font-size:12px;color:var(--gm);font-weight:600">Crops</div></div>
       <div><div style="font-size:22px;font-weight:800;color:var(--gm)">${allLogs.length}</div><div style="font-size:12px;color:var(--gm);font-weight:600">Yield Entries</div></div>
     </div>
@@ -4438,7 +4419,7 @@ function sacCode(prefixA, prefixB, seqNo) {
 }
 
 function kgToMaund(kg) {
-  return (Number(kg) || 0) / 40;
+  return (Number(kg) || 0) / AFM_KG_PER_MAUND;
 }
 
 function roundMaund(kg) {
@@ -4451,11 +4432,6 @@ function round1(n) {
 
 function argEnc(v) {
   return encodeURIComponent(String(v || ''));
-}
-
-function selectedValues(id) {
-  const el = document.getElementById(id);
-  return el ? Array.from(el.selectedOptions).map(o => o.value) : [];
 }
 
 function optionList(items, selected) {
@@ -4645,20 +4621,6 @@ function yieldRegisterOverlapKg(fields, crop, date, fieldIds, cropId) {
     return activityHasFieldOverlap(l,target);
   };
   return [...(S.harvestSacLogs || []), ...(S.cottonPickings || [])].filter(same).reduce((t, l) => t + (Number(l.weightKg) || 0), 0);
-}
-
-function allocationBadgeClass(allocation) {
-  if(allocation === 'Partner') return 'hr-badge-partner';
-  if(allocation === 'Owner/Home') return 'hr-badge-owner';
-  if(allocation === 'Send Home Pending') return 'hr-badge-home';
-  if(allocation === 'Unassigned') return 'hr-badge-warn';
-  return '';
-}
-
-function allocationSplit(allocation) {
-  if(allocation === 'Partner') return {ownerPct:0, partnerPct:100};
-  if(allocation === 'Owner/Home' || allocation === 'Send Home Pending') return {ownerPct:100, partnerPct:0};
-  return {ownerPct:50, partnerPct:50};
 }
 
 function inferCycleId(fields, crop, date, explicitId, fieldIds) {
@@ -5399,7 +5361,7 @@ function editAct(id, focusItem) {
     <button onclick="deleteAct(${jsq(id)})" style="width:100%;padding:11px;background:var(--rl);color:var(--rd);border:1.5px solid #f8bbd0;border-radius:var(--rs);font-size:14px;font-weight:600;cursor:pointer;margin-top:6px;font-family:var(--fn)">🗑 Delete Activity</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
   renderEditActivityAttachmentDraft();
-  if(focusItem) { const el=document.getElementById('ea-expense-item'); if(el&&!el.closest('.hidden')) { try{ el.scrollIntoView({block:'center'}); el.focus(); }catch(_){} } }
+  if(focusItem) { const el=document.getElementById('ea-expense-item'); if(el&&!el.closest('.hidden')) { try{ el.scrollIntoView({block:'center'}); el.focus(); }catch(_){ /* non-critical: ignored */ } } }
 }
 
 function toggleEditExpenseScope(value) {
@@ -5861,7 +5823,7 @@ function applyCycleShareDefault() {
   if(oe) oe.value = op;
   if(pe) pe.value = 100 - op;
   if(hint) hint.textContent = cyc && op !== 50 ? `Using the ${cyc.crop} cycle share: you ${op}% / partner ${100 - op}%` : '';
-  try { updateSharePreview(); calcDistribution(); updateSettlementPreview(); } catch(_) {}
+  try { updateSharePreview(); calcDistribution(); updateSettlementPreview(); } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:applyCycleShareDefault', _); }
 }
 
 function toggleActWeatherFields(force) {
@@ -6022,7 +5984,7 @@ function openAddActivity(type, opts) {
   actPaidBy = 'owner';
   actPayerAmountsDraft = {owner:'', partners:{}}; actPayerAnchor = 'partner';
   _actShareTouched = false;
-  try { refreshStockUseSection(); } catch(_) {}
+  try { refreshStockUseSection(); } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:openAddActivity', _); }
   document.querySelectorAll('.fchip').forEach(c => c.classList.remove('selected'));
   document.querySelectorAll('.atb').forEach(b => b.classList.remove('selected'));
   const de = document.getElementById('act-date'); if(de) de.value = todayStr();
@@ -6390,9 +6352,9 @@ function calcLaborShare() {
 // ================================================================
 function convertFrom(unit) {
   const m = document.getElementById('conv-mnd'), k1 = document.getElementById('conv-100kg'), kg = document.getElementById('conv-kg');
-  if(unit==='mnd') { const v=parseFloat(m.value)||0; k1.value=v?(v/2.5).toFixed(2):''; kg.value=v?(v*40).toFixed(1):''; }
+  if(unit==='mnd') { const v=parseFloat(m.value)||0; k1.value=v?(v*AFM_KG_PER_MAUND/100).toFixed(2):''; kg.value=v?(v*AFM_KG_PER_MAUND).toFixed(1):''; }
   else if(unit==='100kg') { const v=parseFloat(k1.value)||0; m.value=v?(v*2.5).toFixed(2):''; kg.value=v?(v*100).toFixed(1):''; }
-  else { const v=parseFloat(kg.value)||0; m.value=v?(v/40).toFixed(2):''; k1.value=v?(v/100).toFixed(2):''; }
+  else { const v=parseFloat(kg.value)||0; m.value=v?(v/AFM_KG_PER_MAUND).toFixed(2):''; k1.value=v?(v/100).toFixed(2):''; }
 }
 
 // ================================================================
@@ -6451,8 +6413,8 @@ function renderCycles() {
     return `<div class="cycle-card">
       <div class="cc-head">
         <div>
-          <div class="cc-crop">${c.emoji} ${c.crop}</div>
-          <div class="cc-field">${c.fields.join(', ')}</div>
+          <div class="cc-crop">${esc(c.emoji)} ${esc(c.crop)}</div>
+          <div class="cc-field">${esc((c.fields||[]).join(', '))}</div>
         </div>
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px">
           <div class="cc-status ${STATUS_CLASS[c.status]||'spl'}">${STATUS_LABEL[c.status]||c.status}</div>
@@ -6718,14 +6680,6 @@ function renderMgmt(section) {
 // MASTER DATA FIELDS — one place to review and manage field records
 // ================================================================
 let _fieldLocFilter = 'all';
-
-function renderFieldsPage(locFilter) {
-  renderMgmtFields(locFilter);
-}
-
-function filterFieldsPage(el, loc) {
-  renderMgmtFields(loc);
-}
 
 function afmFieldSoilLabel(value) {
   const soil = String(value || '').trim().toLowerCase();
@@ -7216,10 +7170,10 @@ function renderCropSuggestions(season) {
 let plannerRows = [];
 
 function renderPlanner() {
-  const cropOptions = S.crops.map(c=>`<option>${c.name}</option>`).join('');
+  const cropOptions = S.crops.map(c=>`<option>${esc(c.name)}</option>`).join('');
   const fieldOptions = S.fields.map(f=>`<option value="${f.id}">${esc(f.name)}</option>`).join('');
   const tbody = plannerRows.map((r,i)=>`<tr>
-    <td><input value="${r.label}" oninput="plannerRows[${i}].label=this.value"></td>
+    <td><input value="${esc(r.label)}" oninput="plannerRows[${i}].label=this.value"></td>
     <td><input type="number" value="${r.total}" oninput="plannerRows[${i}].total=parseFloat(this.value)||0;calcPlanner()"></td>
     <td id="pt-o-${i}">${Math.round(r.total/2).toLocaleString()}</td>
     <td id="pt-p-${i}">${Math.round(r.total/2).toLocaleString()}</td>
@@ -7319,7 +7273,7 @@ let pestRows = [];
 let pestSelFields = {};
 
 function renderPestPage() {
-  const cropOpts = S.crops.map(c=>`<option>${c.name}</option>`).join('');
+  const cropOpts = S.crops.map(c=>`<option>${esc(c.name)}</option>`).join('');
   const fieldChips = S.fields.map(f=>`<div class="fchip" data-fid="${f.id}" onclick="togglePestField(this,${jsq(f.id)})" style="margin-bottom:5px"><span class="fchn">${esc(f.name)}</span><span class="fchm">${f.acres}ac · ${esc(f.location)}</span></div>`).join('');
   document.getElementById('pest-page-content').innerHTML = `
     <div style="padding:0 12px">
@@ -7355,7 +7309,7 @@ function renderPestRows() {
   if(!tbody) return;
   tbody.innerHTML = pestRows.map((r,i)=>`<tr>
     <td><input value="${r.pest}" oninput="pestRows[${i}].pest=this.value" style="width:90px"></td>
-    <td><input value="${r.stage}" oninput="pestRows[${i}].stage=this.value" style="width:90px"></td>
+    <td><input value="${esc(r.stage)}" oninput="pestRows[${i}].stage=this.value" style="width:90px"></td>
     <td><input value="${r.chemical}" oninput="pestRows[${i}].chemical=this.value" style="width:110px"></td>
     <td><input value="${r.dose}" oninput="pestRows[${i}].dose=this.value" style="width:70px"></td>
     <td><input type="number" value="${r.price}" oninput="pestRows[${i}].price=parseFloat(this.value)||0;calcPestTotal()" style="width:60px;text-align:right"></td>
@@ -7394,7 +7348,7 @@ function _fertTotalAcres() {
 }
 
 function renderFertPage() {
-  const cropOpts = S.crops.map(c=>`<option>${c.name}</option>`).join('');
+  const cropOpts = S.crops.map(c=>`<option>${esc(c.name)}</option>`).join('');
   fertSelFields = {};
   document.getElementById('fert-page-content').innerHTML = `
     <div style="padding:0 12px 24px">
@@ -7461,7 +7415,7 @@ function renderFertRows() {
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
         <div class="csp-edit-field">
           <label class="csp-edit-label">Stage</label>
-          <input class="csp-num-input" style="width:100%;font-size:13px" value="${r.stage}" oninput="fertRows[${i}].stage=this.value">
+          <input class="csp-num-input" style="width:100%;font-size:13px" value="${esc(r.stage)}" oninput="fertRows[${i}].stage=this.value">
         </div>
         <div class="csp-edit-field">
           <label class="csp-edit-label">Fertilizer</label>
@@ -7562,7 +7516,7 @@ function _irrTotalAcres() {
 const IRR_RATE_PER_AC = 0; // enter the farm's actual cost or link a local price
 
 function renderIrrPage() {
-  const cropOpts = S.crops.map(c=>`<option>${c.name}</option>`).join('');
+  const cropOpts = S.crops.map(c=>`<option>${esc(c.name)}</option>`).join('');
   irrSelFields = {};
   document.getElementById('irr-page-content').innerHTML = `
     <div style="padding:0 12px 24px">
@@ -8093,7 +8047,7 @@ function renderTasksPage() {
   const cycles = S.cycles.filter(c=>c.status!=='completed');
   const livestockGroups=(S.livestock?.groups||[]);
   const cycleOpts = '<option value="all">All Cycles &amp; Livestock</option>'
-    +cycles.map(c=>`<option value="${c.id}" ${taskCycleFilter===c.id?'selected':''}>${c.emoji} ${c.crop} (${c.fields.join('+')})</option>`).join('')
+    +cycles.map(c=>`<option value="${c.id}" ${taskCycleFilter===c.id?'selected':''}>${esc(c.emoji)} ${esc(c.crop)} (${esc((c.fields||[]).join('+'))})</option>`).join('')
     +'<option value="livestock" '+(taskCycleFilter==='livestock'?'selected':'')+'>All livestock groups</option>'
     +livestockGroups.map(g=>`<option value="livestock:${esc(g.id)}" ${taskCycleFilter==='livestock:'+g.id?'selected':''}>🐄 ${esc(g.name)}</option>`).join('');
 
@@ -8326,7 +8280,7 @@ function openTaskModal(id) {
   _editTaskId=id||null;
   const t=id?(S.tasks||[]).find(x=>x.id===id):null;
   const isLivestockTask=!!t?.livestockGroupId;
-  const cycleOpts=S.cycles.map(c=>`<option value="${c.id}" ${t?.cycleId===c.id?'selected':''}>${c.emoji} ${c.crop} — ${c.fields.join('+')}</option>`).join('');
+  const cycleOpts=S.cycles.map(c=>`<option value="${c.id}" ${t?.cycleId===c.id?'selected':''}>${esc(c.emoji)} ${esc(c.crop)} — ${esc((c.fields||[]).join('+'))}</option>`).join('');
   const catOpts=Object.keys(TASK_CAT_BADGE).map(c=>`<option ${(t?.cat||'Labor')===c?'selected':''}>${c}</option>`).join('');
   const taskFieldIds=new Set(afmFieldIdsFor(t||{}));
   const fieldChecks=S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer"><input type="checkbox" class="tk-fchk" value="${esc(f.id)}" ${taskFieldIds.has(String(f.id))?'checked':''} style="width:16px;height:16px;accent-color:var(--gm)"><span style="font-size:13px">${esc(f.name)} <span style="color:var(--g4);font-size:12px">${f.acres}ac</span></span></label>`).join('');
@@ -8386,8 +8340,6 @@ function openTaskModal(id) {
   if(!isLivestockTask) updateTaskCostPreview();
 }
 
-// Aliases expected by the task-modal HTML buttons
-function saveTask() { saveTaskModal(); }
 function closeTaskModal() {
   const m=document.getElementById('task-modal'); if(m) m.classList.add('hidden');
   closeGenericModal();
@@ -8705,7 +8657,7 @@ function cplRender(cycleId) {
     html = crumb(`${a.type} - ${fmtDate(a.date)}`) +
       `<div class="cpl-detail">` +
       line('Type', esc(a.type)) + line('Date', fmtDate(a.date)) +
-      (isH ? line('Quantity', `${round1(a.amount)} Mnd (${Math.round(a.amount * 40 * 10) / 10} kg)`) + line('Where it is', esc(a.allocation || 'Unassigned')) + line('Sold', round1(a.soldQty || 0) + ' Mnd')
+      (isH ? line('Quantity', `${round1(a.amount)} Mnd (${Math.round(a.amount * AFM_KG_PER_MAUND * 10) / 10} kg)`) + line('Where it is', esc(a.allocation || 'Unassigned')) + line('Sold', round1(a.soldQty || 0) + ' Mnd')
            : line('Amount', fmtRs(a.amount)) + line('Category', a.type === 'Sale' ? 'Revenue' : costCategoryForActivity(a)) + line('Your share', fmtRs(shareAmount(a, 'owner'))) + line('Partner share', fmtRs(shareAmount(a, 'partner'))) + (cplPaidLabel(a) ? line(a.type === 'Sale' ? 'Received by' : 'Paid by', cplPaidLabel(a)) : '')) +
       line('Split', lab) + line('Fields', esc((a.fields || []).join(', ') || '-')) + line('Crop', esc(a.crop || '-')) +
       (a.inventoryUse ? line('Stock used', `${esc(afmStockUseLabel(a.inventoryUse))} of ${esc(a.inventoryUse.name || 'item')} @ ${fmtRs(a.inventoryUse.unitCost || 0)}`) : '') +
@@ -8764,7 +8716,7 @@ function renderAnalyticsEnhanced() {
     const roi = p.exp>0?Math.round((p.rev-p.exp)/p.exp*100):0;
     return `<div class="card-sm" style="margin-bottom:6px">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px">
-        <div><div style="font-size:13px;font-weight:700">${c.emoji} ${c.crop}</div><div style="font-size:12px;color:var(--g4)">${c.fields.join(' · ')} · ${p.totalAcres.toFixed(2)}ac</div></div>
+        <div><div style="font-size:13px;font-weight:700">${esc(c.emoji)} ${esc(c.crop)}</div><div style="font-size:12px;color:var(--g4)">${esc((c.fields||[]).join(' · '))} · ${p.totalAcres.toFixed(2)}ac</div></div>
         <div style="text-align:right"><div class="cc-status ${STATUS_CLASS[c.status]||'spl'}" style="font-size:12px;padding:2px 8px">${STATUS_LABEL[c.status]}</div></div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;text-align:center">
@@ -8813,7 +8765,7 @@ function renderFieldPL() {
     // Yield from harvest logs linked to this field
     const hLogs = (S.harvestLogs||[]).filter(l => afmFieldIdsFor(l).includes(String(f.id)));
     const yieldKg = hLogs.reduce((s,l) => s + harvestTotalKg(l), 0);
-    const yieldMnd = Math.round(yieldKg/40*10)/10;
+    const yieldMnd = Math.round(yieldKg/AFM_KG_PER_MAUND*10)/10;
     const net = rev - exp;
     const acres = f.acres || 0;
     const kanalCount = acres * 8; // 1 acre = 8 kanal
@@ -8907,7 +8859,7 @@ function renderSeasonYieldComparison() {
       afmFieldIdsFor(l).some(id => cycleFieldIds.includes(id)) &&
       l.date >= startDate && l.date <= endDate
     );
-    const actualYieldMnd = Math.round(hLogs.reduce((s,l) => s + harvestTotalKg(l)/40, 0)*10)/10;
+    const actualYieldMnd = Math.round(hLogs.reduce((s,l) => s + harvestTotalKg(l)/AFM_KG_PER_MAUND, 0)*10)/10;
     const targetYield    = parseFloat(c.targetYield) || 0;
     const yieldVsTarget  = targetYield > 0 && actualYieldMnd > 0
       ? Math.round((actualYieldMnd - targetYield) / targetYield * 100) : null;
@@ -8968,7 +8920,7 @@ function renderCycleAnalyticsPage() {
   if(!sel) return;
   const prev = sel.value;
   sel.innerHTML = '<option value="">— Select a cycle —</option>'
-    + S.cycles.map(c=>`<option value="${c.id}">${c.emoji} ${c.crop} · ${c.fields.join('+')} · ${STATUS_LABEL[c.status]||c.status}</option>`).join('');
+    + S.cycles.map(c=>`<option value="${c.id}">${esc(c.emoji)} ${esc(c.crop)} · ${esc((c.fields||[]).join('+'))} · ${esc(STATUS_LABEL[c.status]||c.status)}</option>`).join('');
   if(prev) sel.value = prev;
   // If only one cycle, auto-select it
   if(S.cycles.length===1) sel.value = S.cycles[0].id;
@@ -9157,7 +9109,7 @@ function renderInventory() {
     return `<div class="card" style="border-left:3px solid ${borderColor};margin-bottom:8px">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px">
         <div style="flex:1">
-          <div style="font-size:15px;font-weight:700">${item.name}</div>
+          <div style="font-size:15px;font-weight:700">${esc(item.name)}</div>
           <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px">
             <span style="font-size:12px;padding:2px 7px;border-radius:10px;${catColor}">${item.category}</span>
             ${item.status==='finished'?'<span style="font-size:12px;padding:2px 7px;border-radius:10px;background:var(--g1);color:var(--g4)">Finished</span>':''}
@@ -9182,7 +9134,7 @@ function renderInventory() {
         <div><div style="font-weight:600;color:${item.eqNextService&&new Date(item.eqNextService+'T00:00:00')<=new Date()?'var(--rd)':'var(--g7)'}">${item.eqNextService?fmtDate(item.eqNextService):'—'}</div><div>Next Service</div></div>
         <div><div style="font-weight:600;color:var(--g7)">${item.eqOwnership||'—'}</div><div>Ownership</div></div>
       </div>`:''}
-      ${item.notes?`<div style="font-size:12px;color:var(--g4);background:var(--g1);border-radius:6px;padding:5px 8px;margin-bottom:6px">${item.notes}</div>`:''}
+      ${item.notes?`<div style="font-size:12px;color:var(--g4);background:var(--g1);border-radius:6px;padding:5px 8px;margin-bottom:6px">${esc(item.notes)}</div>`:''}
       <div style="display:flex;gap:6px">
         <button class="edit-btn" onclick="openInventoryModal(${jsq(item.id)})">✏️ Edit</button>
         ${item.category!=='Equipment' ? `<button onclick="openRestockModal(${jsq(item.id)})" style="background:var(--bll);color:var(--bl);border:none;border-radius:6px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--fn)">➕ Restock</button>` : ''}
@@ -9775,7 +9727,7 @@ function renderTubewellLogs() {
             <div>
               <div style="font-size:13px;font-weight:600">${tw?tw.name:'Unknown'} <span style="font-size:12px;color:var(--g4);font-weight:400">· ${fmtDate(l.date)}</span></div>
               <div style="font-size:12px;color:var(--g4);margin-top:3px">${l.fields&&l.fields.length?l.fields.join(', '):'All fields'} ${l.crop?'· '+l.crop:''}</div>
-              ${l.note?`<div style="font-size:12px;color:var(--g4);margin-top:2px">${l.note}</div>`:''}
+              ${l.note?`<div style="font-size:12px;color:var(--g4);margin-top:2px">${esc(l.note)}</div>`:''}
             </div>
             <div style="text-align:right;flex-shrink:0">
               <div style="font-size:15px;font-weight:700;color:var(--bl)">${l.hours}h</div>
@@ -9873,11 +9825,11 @@ function openIrrigationEntry() {
 function openTubewellLogModal(id) {
   _editTwLogId=id||null;
   const log=id?S.tubewellLogs.find(x=>x.id===id):null;
-  const twOpts=S.tubewells.map(tw=>`<option value="${tw.id}" ${log?.tubewellId===tw.id?'selected':''}>${tw.name}</option>`).join('');
+  const twOpts=S.tubewells.map(tw=>`<option value="${tw.id}" ${log?.tubewellId===tw.id?'selected':''}>${esc(tw.name)}</option>`).join('');
   const legacyFieldNames=new Set((log?.fields||[]).map(name=>String(name).trim().toLowerCase()));
   const savedFieldIds=new Set((log?.fieldIds||[]).map(String));
   const fieldOpts=S.fields.map(f=>`<label style="display:flex;align-items:center;gap:8px;padding:3px 0;cursor:pointer"><input type="checkbox" class="twf-chk" value="${esc(f.id)}" ${(savedFieldIds.has(String(f.id))||legacyFieldNames.has(String(f.name).trim().toLowerCase()))?'checked':''} style="width:18px;height:18px;accent-color:var(--bl)"><span style="font-size:13px">${esc(f.name)}</span></label>`).join('');
-  const cropOpts=S.crops.map(c=>`<option ${log?.crop===c.name?'selected':''}>${c.name}</option>`).join('');
+  const cropOpts=S.crops.map(c=>`<option ${log?.crop===c.name?'selected':''}>${esc(c.name)}</option>`).join('');
   document.getElementById('generic-modal-title').textContent=id?'Edit Session':'Log Irrigation Session';
   document.getElementById('generic-modal-body').innerHTML=`
     <div class="frow">
@@ -10383,7 +10335,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   migrateAuxiliaryLogsToLedger();
   await runAfmMigrations();
   if(typeof CROP_TRACKER !== 'undefined') { CROP_TRACKER.migrateReferences(); CROP_TRACKER.renderDashStrip(); }
-  setTimeout(() => { try { autoBackupIfDue(); renderBackupBanner(); renderBackupSettings(); } catch(_) {} }, 4000);
+  setTimeout(() => { try { autoBackupIfDue(); renderBackupBanner(); renderBackupSettings(); } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:wxDayBadge', _); } }, 4000);
 
   // Update crop selector from dynamic crops list
   const csel = document.getElementById('act-crop-select');
@@ -10449,7 +10401,6 @@ function renderWxPestRisk(c, d) {
 // tagged per cycle with category breakdown and per-acre metrics
 // ================================================================
 
-let _editCostLogId = null;
 
 function renderCycleCostLog() {
   const el = document.getElementById('ccl-list');
@@ -10526,76 +10477,6 @@ function renderCycleCostLog() {
   }).join('');
 }
 
-function openCycleCostModal(id) {
-  toast('Use the main + Ledger Entry. Cycle costs are calculated from ledger entries.');
-  openAddActivity(null);
-  return;
-  _editCostLogId = id||null;
-  const l = id ? (S.cycleCostLog||[]).find(x=>x.id===id) : null;
-  const cycleOpts = S.cycles.map(c=>`<option value="${c.id}" ${(l?.cycleId||S.cycles[0]?.id)===c.id?'selected':''}>${c.emoji} ${c.crop} (${c.fields.join('+')})</option>`).join('');
-  const cats = ['Seed','Fertilizer','Spray','Labor','Machinery','Irrigation','Transport','Other'];
-  document.getElementById('generic-modal-title').textContent = id?'Edit Cost Entry':'Log Input Cost';
-  document.getElementById('generic-modal-body').innerHTML = `
-    <div class="fg"><label class="fl">Crop Cycle</label><select class="fsel" id="cl-cycle">${cycleOpts}</select></div>
-    <div class="fg"><label class="fl">Item / Description</label><input class="fi" id="cl-item" value="${l?.item||''}" placeholder="e.g. DAP Fertilizer, Imidacloprid 200SL"></div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Category</label><select class="fsel" id="cl-cat">
-        ${cats.map(c=>`<option ${(l?.category||'Fertilizer')===c?'selected':''}>${c}</option>`).join('')}
-      </select></div>
-      <div class="fg"><label class="fl">Total Amount (Rs)</label><input class="fi" type="number" id="cl-amount" value="${l?.amount||''}" placeholder="0"></div>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Quantity</label><input class="fi" type="number" id="cl-qty" value="${l?.qty||''}" placeholder="e.g. 5"></div>
-      <div class="fg"><label class="fl">Unit</label><input class="fi" id="cl-unit" value="${l?.unit||''}" placeholder="Bag / L / Kg"></div>
-    </div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="cl-date" value="${l?.date||todayStr()}"></div>
-      <div class="fg"><label class="fl">Supplier</label><input class="fi" id="cl-supplier" value="${l?.supplier||''}" placeholder="Shop name"></div>
-    </div>
-    <div class="fg"><label class="fl">Note</label><input class="fi" id="cl-note" value="${l?.note||''}" placeholder="optional"></div>
-    <button class="btn-p mt8" onclick="saveCycleCost()">💾 ${id?'Update':'Save'} Cost</button>
-    <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
-  document.getElementById('generic-modal').classList.remove('hidden');
-}
-
-function saveCycleCost() {
-  const item = document.getElementById('cl-item').value.trim();
-  const amount = afmValidAmount(document.getElementById('cl-amount').value);
-  if(!item||!amount) { toast('⚠️ Enter item and an amount above zero'); return; }
-  const log = {
-    id: _editCostLogId||uid(),
-    cycleId: document.getElementById('cl-cycle').value,
-    item, amount,
-    category: document.getElementById('cl-cat').value,
-    qty: parseFloat(document.getElementById('cl-qty').value)||null,
-    unit: document.getElementById('cl-unit').value.trim(),
-    date: document.getElementById('cl-date').value,
-    supplier: document.getElementById('cl-supplier').value.trim(),
-    note: document.getElementById('cl-note').value.trim(),
-  };
-  if(!S.cycleCostLog) S.cycleCostLog=[];
-  if(_editCostLogId) S.cycleCostLog=S.cycleCostLog.map(x=>x.id===_editCostLogId?log:x);
-  else S.cycleCostLog.push(log);
-  save(); closeGenericModal(); renderCycleCostLog();
-  toast(_editCostLogId?'✅ Updated':'✅ Cost logged'); _editCostLogId=null;
-}
-
-function deleteCycleCost(id) {
-  if(!confirm('Delete this cost entry?')) return;
-  S.cycleCostLog=(S.cycleCostLog||[]).filter(x=>x.id!==id);
-  save(); renderCycleCostLog(); toast('Deleted');
-}
-
-function pushCostToLedger(id) {
-  const l=(S.cycleCostLog||[]).find(x=>x.id===id); if(!l) return;
-  const cycle=S.cycles.find(c=>c.id===l.cycleId);
-  const actType = l.category==='Labor'?'Labor (Shared)':l.category==='Spray'?'Spray':l.category==='Fertilizer'?'Fertilizer':l.category==='Irrigation'?'Irrigation':l.category==='Seed'?'Seed':'Expense';
-  const act={id:uid(),type:actType,fields:cycle?cycle.fields:[],crop:cycle?cycle.crop:'',amount:l.amount,unit:'money',isMoney:true,date:l.date,note:l.item+(l.note?' — '+l.note:''),ownerPct:50,partnerPct:50,laborPartnerOnly:false,laborOwnerOnly:false,paidBy:'owner'};
-  S.activities.unshift(act);
-  save(); closeGenericModal(); renderLedger(); renderDashIfActive();
-  toast('✅ Pushed to Ledger — '+fmtRs(l.amount));
-}
-
 // ================================================================
 // FEATURE 2: WEATHER-TRIGGERED ACTION LOG
 // ================================================================
@@ -10603,7 +10484,6 @@ function pushCostToLedger(id) {
 // with weather condition snapshot, action taken, crop, and outcome
 // ================================================================
 
-let _editWxLogId = null;
 
 const WX_TRIGGERS = [
   'Heat Stress (>40°C)','Rain before spray','High humidity — fungal risk',
@@ -10674,72 +10554,6 @@ function renderWxActionLog() {
       </div>
     </div>`;
   }).join('');
-}
-
-function openWxActionModal(id) {
-  toast('Use the main + Ledger Entry. Weather actions are stored on ledger entries.');
-  openAddActivity('Weather Action');
-  return;
-  _editWxLogId = id||null;
-  const l = id?(S.wxActionLog||[]).find(x=>x.id===id):null;
-  const fieldOpts = S.fields.map(f=>`<option ${(l?.fields||'').includes(f.name)?'selected':''}>${esc(f.name)}</option>`).join('');
-  const cropOpts = ['', ...S.crops.map(c=>c.name)].map(c=>`<option ${(l?.crop||'')===c?'selected':''}>${c}</option>`).join('');
-  // Pre-fill weather from cache if available
-  let wxPrefill = '';
-  if(_wxCache && !id) {
-    const c = _wxCache.current;
-    wxPrefill = `${Math.round(c.temperature_2m)}°C, Humidity ${Math.round(c.relative_humidity_2m)}%, Wind ${Math.round(c.wind_speed_10m)} km/h, ${wxDecode(c.weather_code).label}`;
-  }
-  document.getElementById('generic-modal-title').textContent = id?'Edit Weather Action':'Log Weather-Triggered Action';
-  document.getElementById('generic-modal-body').innerHTML = `
-    <div class="frow">
-      <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="wx-al-date" value="${l?.date||todayStr()}"></div>
-      <div class="fg"><label class="fl">Crop</label><select class="fsel" id="wx-al-crop">${cropOpts}</select></div>
-    </div>
-    <div class="fg"><label class="fl">Weather Trigger</label><select class="fsel" id="wx-al-trigger">
-      ${WX_TRIGGERS.map(t=>`<option ${(l?.trigger||WX_TRIGGERS[2])===t?'selected':''}>${t}</option>`).join('')}
-    </select></div>
-    <div class="fg"><label class="fl">Action Type</label><select class="fsel" id="wx-al-atype">
-      ${WX_ACTION_TYPES.map(t=>`<option ${(l?.actionType||WX_ACTION_TYPES[0])===t?'selected':''}>${t}</option>`).join('')}
-    </select></div>
-    <div class="fg"><label class="fl">Fields Affected</label><input class="fi" id="wx-al-fields" value="${l?.fields||''}" placeholder="e.g. Bans Wala, Kotki" list="wx-field-list"><datalist id="wx-field-list">${fieldOpts}</datalist></div>
-    <div class="fg"><label class="fl">Weather Conditions (snapshot)</label><input class="fi" id="wx-al-cond" value="${l?.conditions||wxPrefill}" placeholder="e.g. 38°C, 80% humidity, 5mm rain"></div>
-    <div class="fg"><label class="fl">Action Description</label><textarea class="fi" id="wx-al-action" rows="2" style="resize:none" placeholder="What exactly was done / decided...">${l?.action||''}</textarea></div>
-    <div class="frow">
-      <div class="fg"><label class="fl">Cost (Rs)</label><input class="fi" type="number" id="wx-al-cost" value="${l?.cost||''}" placeholder="0 if none"></div>
-      <div class="fg"><label class="fl">Outcome / Follow-up</label><input class="fi" id="wx-al-outcome" value="${l?.outcome||''}" placeholder="Result or next step"></div>
-    </div>
-    <button class="btn-p mt8" onclick="saveWxAction()">💾 ${id?'Update':'Save'} Log</button>
-    <button class="btn-s" onclick="closeGenericModal()">Cancel</button>`;
-  document.getElementById('generic-modal').classList.remove('hidden');
-}
-
-function saveWxAction() {
-  const trigger = document.getElementById('wx-al-trigger').value;
-  const actionType = document.getElementById('wx-al-atype').value;
-  if(!trigger) { toast('⚠️ Select a trigger'); return; }
-  const log = {
-    id: _editWxLogId||uid(),
-    date: document.getElementById('wx-al-date').value,
-    trigger, actionType,
-    crop: document.getElementById('wx-al-crop').value,
-    fields: document.getElementById('wx-al-fields').value.trim(),
-    conditions: document.getElementById('wx-al-cond').value.trim(),
-    action: document.getElementById('wx-al-action').value.trim(),
-    cost: parseFloat(document.getElementById('wx-al-cost').value)||0,
-    outcome: document.getElementById('wx-al-outcome').value.trim(),
-  };
-  if(!S.wxActionLog) S.wxActionLog=[];
-  if(_editWxLogId) S.wxActionLog=S.wxActionLog.map(x=>x.id===_editWxLogId?log:x);
-  else S.wxActionLog.unshift(log);
-  save(); closeGenericModal(); renderWxActionLog();
-  toast(_editWxLogId?'✅ Updated':'✅ Weather action logged'); _editWxLogId=null;
-}
-
-function deleteWxAction(id) {
-  if(!confirm('Delete this log entry?')) return;
-  S.wxActionLog=(S.wxActionLog||[]).filter(x=>x.id!==id);
-  save(); renderWxActionLog(); toast('Deleted');
 }
 
 // ================================================================
@@ -10992,7 +10806,7 @@ window.afmNormalizeSupportedCrops = afmNormalizeSupportedCrops;
     deleteAct:'activities', deleteSettlement:'settlements', deleteHarvestDist:'harvestDist', deleteHarvestLog:'harvestLogs',
     deleteSacHarvest:'harvestSacLogs', deleteCottonPicking:'cottonPickings', deleteCottonPickerPayment:'cottonPickerPayments',
     deleteCycle:'cycles', deleteField:'fields', deletePartner:'partners', deleteCrop:'crops', deleteInventoryItem:'inventory',
-    deleteCycleCost:'cycleCostLog', deleteTubewell:'tubewells', deleteTwLog:'tubewellLogs'
+    deleteTubewell:'tubewells', deleteTwLog:'tubewellLogs'
   };
   Object.keys(MAP).forEach(fn => {
     const orig = window[fn];
@@ -11006,12 +10820,27 @@ window.afmNormalizeSupportedCrops = afmNormalizeSupportedCrops;
           recordAuditTrail(key, id, 'delete', before, null);
           save();
         }
-      } catch(_) {}
+      } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:installDeleteAudit', _); }
       return out;
     };
   });
 })();
 
+
+// Handled errors: places that used to swallow a failure silently now record it here. Quiet (no toast), de-duplicated for a minute,
+// and shown in the same error log as uncaught errors.
+const _afmHandledSeen = Object.create(null);
+function afmLogHandled(where, err) {
+  try {
+    const msg = String((err && err.message) || err || 'unknown error');
+    const sig = where + '|' + msg, now = Date.now();
+    if(now - (_afmHandledSeen[sig] || 0) < 60000) return;
+    _afmHandledSeen[sig] = now;
+    const log = JSON.parse(localStorage.getItem('afm_error_log') || '[]');
+    log.unshift({ at: new Date().toISOString(), kind: 'handled', msg: msg.slice(0, 300), where: String(where || '').slice(0, 200) });
+    localStorage.setItem('afm_error_log', JSON.stringify(log.slice(0, 50)));
+  } catch(_) { /* logging must never throw */ }
+}
 
 // ================================================================
 // ERROR LOG - uncaught errors are kept locally (last 50) so a failure can be diagnosed instead of vanishing
@@ -11024,8 +10853,8 @@ window.afmNormalizeSupportedCrops = afmNormalizeSupportedCrops;
       const log = JSON.parse(localStorage.getItem(KEY) || '[]');
       log.unshift({ at: new Date().toISOString(), kind, msg: String(msg).slice(0, 300), where: String(where || '').slice(0, 200) });
       localStorage.setItem(KEY, JSON.stringify(log.slice(0, 50)));
-    } catch(_) {}
-    if(Date.now() - lastToast > 15000) { lastToast = Date.now(); try { toast('⚠️ Something went wrong. Your data is safe - details saved in the error log.'); } catch(_) {} }
+    } catch(_) { /* non-critical: ignored */ }
+    if(Date.now() - lastToast > 15000) { lastToast = Date.now(); try { toast('⚠️ Something went wrong. Your data is safe - details saved in the error log.'); } catch(_) { /* non-critical: ignored */ } }
   }
   window.addEventListener('error', e => push('error', e.message, (e.filename || '').split('/').pop() + ':' + e.lineno));
   window.addEventListener('unhandledrejection', e => push('promise', (e.reason && e.reason.message) || e.reason, ''));

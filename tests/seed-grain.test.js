@@ -14,7 +14,7 @@ function env(S) {
     findCycleForActivity: a => (S.cycles || []).find(c => c.id === a.cycleId) || null,
     grainStockRows: () => [], grainRateFor: row => ({ rate: Number((S.grainRates || {})[row.key]) || 0, src: 'set by you' }),
     afmCropIdFor: a => String((a && a.cropId) || '') };
-  const app = load('app.js', APP, { globals: g });
+  const app = load('app.js', APP, { statements: [/const AFM_KG_PER_MAUND = /], globals: g });
   APP.forEach(n => { g[n] = app[n]; });
   const sg = load('seed-grain.js', SG, { globals: g });
   SG.forEach(n => { g[n] = sg[n]; });
@@ -141,7 +141,7 @@ test('grain stock credits seed returned to its contributor while tracking all ha
   const S = farm();
   S.grainEntries = [seed('s', 80, 'p1'), expense('x', 20)];
   const g = { GRAIN_HELD_OWNER: ['Owner/Home', 'Send Home Pending'], S };
-  const app = load('app.js', ['afmGrossKg', 'afmDeductionList', 'afmSeedReturns', 'afmDeductedKg', 'grainBucket'], { globals: g, statements: [/const GRAIN_HELD_OWNER = /] });
+  const app = load('app.js', ['afmGrossKg', 'afmDeductionList', 'afmSeedReturns', 'afmDeductedKg', 'grainBucket'], { globals: g, statements: [/const AFM_KG_PER_MAUND = /, /const GRAIN_HELD_OWNER = /] });
   const b = app.grainBucket({ amount: 10, kg: 400, allocation: 'Owner/Home', grainDeductions: [{ entryId: 's', kg: 80 }] });
   assert.equal(b.taken, 2);
   assert.equal(b.ownerHeld, 8);

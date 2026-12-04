@@ -752,7 +752,7 @@
         const key = parsed.href;
         if (found.has(key)) return;
         found.set(key, { url: key, title: cleanText(rawTitle || parsed.hostname, 160), supports: cleanText(rawText, 260) });
-      } catch (_) {}
+      } catch (_) { /* non-critical: ignored */ }
     };
     if (provider === 'gemini') {
       const metadata = response?.candidates?.[0]?.groundingMetadata || response?.candidates?.[0]?.grounding_metadata;
@@ -791,7 +791,7 @@
 
   function parseJsonResponse(value) {
     const source = String(value || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-    try { return JSON.parse(source); } catch (_) {}
+    try { return JSON.parse(source); } catch (_) { /* non-critical: ignored */ }
     const start = source.indexOf('{');
     if (start < 0) throw new Error('The provider response did not contain a JSON report. Retry once or choose a model with JSON output support.');
     let depth = 0, quoted = false, escaped = false;
@@ -984,7 +984,7 @@
   }
 
   function localToday() {
-    try { if (typeof todayStr === 'function') return todayStr(); } catch (_) {}
+    try { if (typeof todayStr === 'function') return todayStr(); } catch (_) { /* non-critical: ignored */ }
     const date = new Date();
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
@@ -994,7 +994,7 @@
   function selectedCycleFields(cycle, state) {
     const fields = Array.isArray(state.fields) ? state.fields : [];
     let ids = [];
-    try { if (typeof root.afmFieldIdsFor === 'function') ids = root.afmFieldIdsFor(cycle).map(String); } catch (_) {}
+    try { if (typeof root.afmFieldIdsFor === 'function') ids = root.afmFieldIdsFor(cycle).map(String); } catch (_) { /* non-critical: ignored */ }
     if (!ids.length) ids = (Array.isArray(cycle.fieldIds) ? cycle.fieldIds : []).map(String);
     if (ids.length) return fields.filter(field => ids.includes(String(field.id)));
     const names = new Set((Array.isArray(cycle.fields) ? cycle.fields : []).map(value => String(value).toLowerCase()));
@@ -1003,7 +1003,7 @@
   function finiteNumeric(value) { return value !== '' && value != null && Number.isFinite(Number(value)) ? Number(value) : undefined; }
   function soilRecord(field, knowledge) {
     let soil = {};
-    try { soil = knowledge.soilProfile(field); } catch (_) {}
+    try { soil = knowledge.soilProfile(field); } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:soilRecord', _); }
     const rawTests = soil.tests || field?.soilTests || {};
     const tests = {};
     ['ece', 'ph', 'sar', 'esp', 'waterEcw'].forEach(key => { const n = finiteNumeric(rawTests[key]); if (n !== undefined) tests[key] = n; });
@@ -1038,7 +1038,7 @@
         failure_or_cost_risk: cleanText(card.ignored_cost, 220), lower_cost_path: cleanText(card.compromise, 220),
         source_ids: sourceIds(card)
       }));
-    } catch (_) {}
+    } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:buildCropDecisionEvidence', _); }
     try {
       const playbooks = knowledge.getPlaybooks?.({ cropId, region }) || [];
       const soilFlags = [...(soil.constraints || []), soil.salinity_class, soil.sodicity_class].join(' ').toLowerCase();
@@ -1060,7 +1060,7 @@
           stop_or_escalate: shortList(playbook.stop_or_escalate, 3, 180), limitations: shortList(playbook.limitations, 3, 180),
           source_ids: sourceIds(playbook)
         }));
-    } catch (_) {}
+    } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:buildCropDecisionEvidence', _); }
     try {
       const stageLower = String(data.stageName || '').toLowerCase();
       (knowledge.getThresholds?.(cropId) || []).filter(item => {
@@ -1080,7 +1080,7 @@
           sampling_method: cleanText(item.sampling_method || item.method, 220),
           limitations: shortList(item.limitations || item.transferability, 3, 180), source_ids: sourceIds(item)
         }));
-    } catch (_) {}
+    } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:buildCropDecisionEvidence', _); }
     try {
       (knowledge.getEntries?.({ cropId, region }, validDate(data.today) ? data.today : localToday()) || []).slice(0, 4).forEach(item => add({
         id: `advisory:${cleanText(item.id, 100)}`, type: 'dated local advisory', title: cleanText(item.title, 150),
@@ -1088,7 +1088,7 @@
         valid_from: validDate(item.valid_from) ? item.valid_from : '', valid_until: validDate(item.valid_until) ? item.valid_until : '',
         action: cleanText(item.action || item.summary, 300), conditions: cleanText(item.conditions || item.limit, 240), source_ids: sourceIds(item)
       }));
-    } catch (_) {}
+    } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:buildCropDecisionEvidence', _); }
     try {
       const template = knowledge.operationTemplate?.(cropId);
       if (template) {
@@ -1108,7 +1108,7 @@
           locally_applicable: !!template.locallyApplicable, review_note: cleanText(template.review_note || template.transferability_note, 240),
           tasks, source_ids: sourceIds(template) });
       }
-    } catch (_) {}
+    } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:buildCropDecisionEvidence', _); }
     try {
       const plan = knowledge.fertilizerPlan?.(cropId);
       if (plan) {
@@ -1121,7 +1121,7 @@
             unit_warning: 'Check the source and rate units before using or converting this baseline.' } : { decision_rule: 'No rate sent: table is not active and locally verified.' }),
           source_ids: sourceIds(plan) });
       }
-    } catch (_) {}
+    } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:buildCropDecisionEvidence', _); }
     return result;
   }
 
@@ -1170,7 +1170,7 @@
         const decoded = wxDecode(Number(code));
         if (decoded?.label) return cleanText(decoded.label, 80);
       }
-    } catch (_) {}
+    } catch (_) { /* non-critical: ignored */ }
     return `WMO weather code ${Number(code)}`;
   }
 
@@ -1474,11 +1474,11 @@
     const observedStageId = root.document.getElementById('ai-observed-stage')?.value || selectedCycle?.observedStageId || '';
     const waterAccess = root.document.getElementById('ai-water-access')?.value || 'not recorded';
     let soilProfiles = [];
-    try { soilProfiles = uniqueProfiles(chosenFields, knowledge); } catch (_) {}
+    try { soilProfiles = uniqueProfiles(chosenFields, knowledge); } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:currentCropSelection', _); }
     let climateProfiles = [];
-    try { climateProfiles = knowledge.getClimateProfiles(cropId, region) || []; } catch (_) {}
+    try { climateProfiles = knowledge.getClimateProfiles(cropId, region) || []; } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:currentCropSelection', _); }
     let fieldMoments = [];
-    try { fieldMoments = knowledge.matchFieldMoments({ cropId, crop: cropName, soil: soilProfiles[0] || {}, region, stageId: observedStageId || '' }) || []; } catch (_) {}
+    try { fieldMoments = knowledge.matchFieldMoments({ cropId, crop: cropName, soil: soilProfiles[0] || {}, region, stageId: observedStageId || '' }) || []; } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:currentCropSelection', _); }
     const sowingWindow = waterAccess !== 'not recorded' && typeof knowledge.sowingStatus === 'function'
       ? (() => { try { const method = waterAccess === 'rain-fed' ? 'barani' : waterAccess; const result = knowledge.sowingStatus(cropName, selectedDate, method); return compactObject(result, 2, 6); } catch (_) { return undefined; } })()
       : undefined;
@@ -1617,15 +1617,15 @@
       : [];
     let enterpriseGuide = null;
     const domainId = intelligence?.CLASS_DOMAIN?.[classId] || '';
-    try { enterpriseGuide = knowledge.getGuideForDomain(domainId, region); } catch (_) {}
+    try { enterpriseGuide = knowledge.getGuideForDomain(domainId, region); } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:currentLivestockSelection', _); }
     const coordinates = { latitude: finiteNumeric(settings.latitude), longitude: finiteNumeric(settings.longitude) };
     const repro = animalSummary?.repro || null;
     const location = { id: region.id, label: region.label };
     let weatherSnapshot = null;
-    try { weatherSnapshot = root.FARM_ADVISOR?.weatherSnapshot?.() || null; } catch (_) {}
+    try { weatherSnapshot = root.FARM_ADVISOR?.weatherSnapshot?.() || null; } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:currentLivestockSelection', _); }
     const recentBirth = !planning && core.groupEvents(state, group.id, today).some(event => event.type === 'birth' && dayDifference(event.date, today) >= 0 && dayDifference(event.date, today) <= 21);
     let weatherSignals = [];
-    try { weatherSignals = !planning && weatherSnapshot ? (intelligence?.weatherRisks(group, weatherSnapshot, recentBirth) || []) : []; } catch (_) {}
+    try { weatherSignals = !planning && weatherSnapshot ? (intelligence?.weatherRisks(group, weatherSnapshot, recentBirth) || []) : []; } catch (_) { typeof afmLogHandled === 'function' && afmLogHandled('ai-crop-engine:currentLivestockSelection', _); }
     return buildLivestockContext({
       today, decision: planning ? 'pre-stocking enterprise decision' : focused ? 'existing livestock group and selected animal review' : 'existing livestock group review',
       class_id: classId, domain_id: domainId, class_name: cls.name, species: cls.species.find(item => item[0] === species)?.[1] || species,
@@ -2054,7 +2054,7 @@
       const item = evidenceMap.get(id), title = escapeHtml(item?.title || id);
       if (!item?.url) return `<span class="ai-evidence-chip">${title}</span>`;
       let safeUrl = '';
-      try { const parsed = new URL(item.url); if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) safeUrl = parsed.href; } catch (_) {}
+      try { const parsed = new URL(item.url); if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) safeUrl = parsed.href; } catch (_) { /* non-critical: ignored */ }
       return safeUrl ? `<a class="ai-evidence-chip" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${title}</a>` : `<span class="ai-evidence-chip">${title}</span>`;
     };
     const evidenceHtml = (report.evidence_refs || []).map(evidenceChip).join('');
@@ -2304,8 +2304,8 @@
     if (typeof root.confirm === 'function' && !root.confirm('Forget AI provider settings, API keys, automatic-update choice, saved AI notebook and latest outlook on this device?')) return false;
     try {
       [CONFIG_KEY, SAVED_KEYS_KEY, REPORT_KEY, NOTEBOOK_KEY, AUTO_REFRESH_KEY, AUTO_RUNS_KEY].forEach(key => root.localStorage.removeItem(key));
-    } catch (_) {}
-    try { root.sessionStorage.removeItem(SESSION_KEYS_KEY); } catch (_) {}
+    } catch (_) { /* non-critical: ignored */ }
+    try { root.sessionStorage.removeItem(SESSION_KEYS_KEY); } catch (_) { /* non-critical: ignored */ }
     state.pending = null;
     render();
     renderProviderSettings();

@@ -194,8 +194,9 @@
       return cropFit && regionFit && textureFit && constraintFit;
     });
   }
+  function localToday() { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
   function getEntries(context, today) {
-    const ctx=context || {}, id=ctx.cropId || cropId(ctx.crop), date=today || (new Date()).toISOString().slice(0,10);
+    const ctx=context || {}, id=ctx.cropId || cropId(ctx.crop), date=today || localToday();
     return (DATA.entries || []).filter(e => e.status === 'active' && e.valid_from && e.valid_until && e.valid_from <= date && e.valid_until >= date
       && (!e.crop || e.crop === id) && regionMatches(e.region, ctx.region || regionContext()));
   }
@@ -329,7 +330,7 @@
   let fullDataPromise=null;
   async function loadFullData() {
     if (!fullDataPromise) fullDataPromise = Promise.resolve().then(()=>{
-      try { const cached=JSON.parse(global.localStorage.getItem('villicus_knowledge_full_cache_v1')||'null');if(cached&&String(cached.dataset?.version)===String(DATA.dataset?.version))return cached; } catch(_) {}
+      try { const cached=JSON.parse(global.localStorage.getItem('villicus_knowledge_full_cache_v1')||'null');if(cached&&String(cached.dataset?.version)===String(DATA.dataset?.version))return cached; } catch(_) { /* non-critical: ignored */ }
       const urls=[DATA.fullTextUrl,DATA.bundledFullTextUrl].filter((value,index,list)=>value&&list.indexOf(value)===index);
       return urls.reduce((promise,url)=>promise.catch(()=>fetch(url,{cache:'force-cache'}).then(r=>{if(!r.ok)throw new Error('Knowledge source file could not be opened.');return r.json();}).then(db=>{if(String(db.dataset?.version)!==String(DATA.dataset?.version))throw new Error('Full-text source version does not match the active knowledge data.');return db;})),Promise.reject(new Error('Knowledge source file could not be opened.')));
     });
@@ -570,7 +571,7 @@
     try {
       const advisor=global.FARM_ADVISOR||(typeof FARM_ADVISOR!=='undefined'?FARM_ADVISOR:null);
       if(advisor){advisor.renderIntelligencePage();advisor.renderDashStrip();}
-    } catch(_) {}
+    } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('farm-knowledge:installDataPackage', _); }
     return {updated:true,version:nextVersion,origin};
   }
   function restoreCachedPackage() {

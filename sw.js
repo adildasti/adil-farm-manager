@@ -111,7 +111,7 @@ self.addEventListener('activate', e => {
       await self.registration.unregister();
       const wins = await self.clients.matchAll({ type: 'window' });
       for (const c of wins) {
-        if (c.frameType === 'top-level') { try { await c.navigate(c.url); } catch (_) {} }
+        if (c.frameType === 'top-level') { try { await c.navigate(c.url); } catch (_) { /* non-critical: ignored */ } }
       }
       return;
     }

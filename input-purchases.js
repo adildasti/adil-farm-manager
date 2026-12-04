@@ -641,7 +641,7 @@ const INPUT_PURCHASES = (() => {
       if(changed==='rate' && total && num(qty?.value)>0) total.value=round((num(qty.value)||0)*result.rate,2);
       else if(changed==='total' && rate && num(qty?.value)>0) rate.value=round(result.total/num(qty.value),6);
       else { if(qty&&result.quantity!==null) qty.value=result.quantity; if(rate&&result.rate!==null) rate.value=result.rate; if(total&&result.total!==null) total.value=result.total; }
-      if(prefix==='apf') { const money=document.getElementById('total-cost'); if(money) money.value=result.total; try{calcDistribution();}catch(_){} }
+      if(prefix==='apf') { const money=document.getElementById('total-cost'); if(money) money.value=result.total; try{calcDistribution();}catch(_){ typeof afmLogHandled === 'function' && afmLogHandled('input-purchases:recalculate', _); } }
       if(status) status.textContent=`${round(result.baseQuantity,3)} ${it.baseUnit} · ${afmCurrencyLabel()} ${Number(result.baseUnitRate).toLocaleString()} per ${it.baseUnit}${result.mismatch?' · check: entered values do not multiply out':''}`;
     } else if (status) status.textContent=input.quantityUnknown?'Saved as incomplete; no stock or quote is created until details are added.':'Enter any two of quantity, rate and total, or mark quantity unknown.';
     autoOwnerFunding(prefix); updateFundingCheck(prefix);

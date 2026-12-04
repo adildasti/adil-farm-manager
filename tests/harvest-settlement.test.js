@@ -17,7 +17,7 @@ function env(S) {
     findCycleForActivity: a => (S.cycles || []).find(c => c.id === a.cycleId) || null,
     grainStockRows: () => [], grainRateFor: row => ({ rate: Number((S.grainRates || {})[row.key]) || 0, src: 'set by you' }),
     afmCropIdFor: a => String((a && a.cropId) || '') };
-  const app = load('app.js', have(APP), { globals: g });
+  const app = load('app.js', have(APP), { statements: [/const AFM_KG_PER_MAUND = /], globals: g });
   Object.assign(g, Object.fromEntries(have(APP).map(n => [n, app[n]])));
   return load('harvest-flow.js', haveHf(['hfEntitle','hfEntitleInfo','hfPositions','hfPartyValues','hfNetTransfers','hfNetKgTransfers','hfHolderOf','hfIsPartner','hfLocked','hfKgOf','hfNetKgOf','hfGrainPairBalance']), { globals: g });
 }
@@ -97,7 +97,7 @@ function saleEnv() {
     harvestSales: [], khataEntries: [], settlements: [], harvestSacLogs: [], cottonPickings: [] };
   const g = { S, Map, Set, uid: () => 'id' + (++n), round1: x => x, fmtRs: x => x, HF_KG_PER_MND: 40, afmCropIdFor: () => '', inferCycleId: () => '',
     syncCycleFromActivity() {}, khFindOrCreateParty: () => ({ id: 'k1' }), afmCurrencyFractionDigits: () => 0, _hfAm: null };
-  const app = load('app.js', have(SALE_APP), { globals: g });
+  const app = load('app.js', have(SALE_APP), { statements: [/const AFM_KG_PER_MAUND = /], globals: g });
   Object.assign(g, Object.fromEntries(have(SALE_APP).map(k => [k, app[k]])));
   const hf = load('harvest-flow.js', ['hfSaleApply','hfSaleRevert','hfActMap','hfMirror','hfIsPartner','hfSaleKhata','hfSaleTransfers'], { globals: g });
   return { S, app, hf };

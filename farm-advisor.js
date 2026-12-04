@@ -26,7 +26,7 @@ const FARM_ADVISOR = (() => {
   // ---------------------------------------------------------- weather facts
   function weather() {
     let w = null;
-    try { w = (typeof _wxCache !== 'undefined' && _wxCache) || window._wxCache || null; } catch(e) {}
+    try { w = (typeof _wxCache !== 'undefined' && _wxCache) || window._wxCache || null; } catch(e) { typeof afmLogHandled === 'function' && afmLogHandled('farm-advisor:weather', e); }
     if(!w || !w.daily || !w.daily.time) return {ok: false, days: []};
     const d = w.daily, cur = w.current || {};
     const days = d.time.map((t, i) => ({date: t, tmax: d.temperature_2m_max[i], tmin: d.temperature_2m_min[i], rain: d.precipitation_sum ? d.precipitation_sum[i] : 0, prob: d.precipitation_probability_max ? d.precipitation_probability_max[i] : 0, wind: d.wind_speed_10m_max ? d.wind_speed_10m_max[i] : 0, code: d.weather_code ? d.weather_code[i] : 0}));
