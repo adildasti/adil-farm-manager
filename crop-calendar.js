@@ -106,7 +106,7 @@ const FARM_PLAN = (() => {
       html += '<div class="hf-sect">Sowing windows now and soon</div>';
       html += sn.open.length ? sn.open.map(o => `<div class="hf-card" style="border-left-color:#2e7d32;cursor:pointer" onclick="FARM_PLAN.openPlan(${jsq(o.name)})"><h4>${o.kb.emoji} ${ESC(o.name)} <span class="hr-badge">reference window</span></h4><div class="sub">${ESC(o.st.from)} to ${ESC(o.st.to)} · ${ESC(o.schedule?.status||'reference only')}<br>${ESC(o.schedule?.review_note||'Verify current local timing and field conditions.')}<br><b style="color:var(--gm)">Review the source-limited crop plan</b></div></div>`).join('') : '<div style="font-size:12px;color:var(--g4)">No locally available reference window is open today.</div>';
       html += sn.soon.sort((a, b) => a.nx.inDays - b.nx.inDays).slice(0, 8).map(o => `<div class="hf-owe" style="cursor:pointer;background:#e3f2fd;border-color:#90caf9;color:#0d47a1" onclick="FARM_PLAN.openPlan(${jsq(o.name)})">${o.kb.emoji} <b>${ESC(o.name)}</b> reference window in ${o.nx.inDays} days (${ESC(o.nx.window.from)} to ${ESC(o.nx.window.to)})</div>`).join('');
-    } catch(e) {}
+    } catch(e) { typeof afmLogHandled === 'function' && afmLogHandled('crop-calendar:renderFarm', e); }
     return html;
   }
 

@@ -7,7 +7,7 @@ const ctx = load('app.js',
   ['afmDefaultSeason', 'uid', 'afmClampPct', 'afmValidAmount', 'pctVal', 'afmCurrencyLabel', 'afmCurrencyFractionDigits', 'afmRoundMoney', 'shareAmount', 'afmIsMoneyActivity', 'afmPartnerShareRows', 'afmPartnerShareAmount', 'afmSplitMoney', 'afmBalanceUndeterminedReason', 'afmBalanceFromPayerAmounts', 'afmBalanceFromPaidBy', 'afmPrimaryPartnerId', 'afmSettlementPartnerId', 'afmActivityBalanceContribution', 'afmSettlementAllocatedAmount', 'calcPartnerBalance', 'fmtRs', 'afmValidateBackup'],
   {
     statements: [/let _uidSeq = 0;/, /const AFM_ARRAY_KEYS = \[/],
-    globals: { registerCustodyItems: () => [], S: { activities: [], harvestDist: [], settlements: [] }, FARM_SETTINGS: { get: () => testCurrency } },
+    globals: { S: { activities: [], harvestDist: [], settlements: [] }, FARM_SETTINGS: { get: () => testCurrency } },
   });
 
 test('season follows the calendar month, not the parity of the year', () => {

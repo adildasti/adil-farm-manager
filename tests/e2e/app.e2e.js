@@ -90,8 +90,15 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   ev(`saveFieldModal()`);
   const np = JSON.parse(ev(`JSON.stringify(S.fields.find(f=>f.name==='New Plot')||null)`));
   check('blank per-acre estimates are saved as unknown, not fabricated', np && np.costPerAcre === null && np.yieldPerAcre === null && np.profitPerAcre === null, JSON.stringify(np && [np.costPerAcre, np.yieldPerAcre, np.profitPerAcre]));
-  ev(`renderFieldsPage()`);
+  ev(`renderMgmtFields()`);
   check('Master Data field cards render blank estimates as a dash', /—/.test(dom_.body.innerHTML));
+
+  // Engine: an active cycle plus an older activity with no cycle link must not make recompute throw.
+  const engineSnap = ev(`JSON.stringify({cycles:S.cycles,activities:S.activities,fields:S.fields})`);
+  ev(`S.fields=[{id:'fe1',name:'Engine Plot',acres:5,soil:'normal'}]; S.cycles=[{id:'cyE',crop:'Wheat',fields:['Engine Plot'],fieldIds:['fe1'],start:'2026-11-10',harvest:'2027-04-20',status:'active'}]; S.activities=[{id:'aE',type:'Irrigation',crop:'Wheat',fields:['Engine Plot'],fieldIds:['fe1'],date:'2026-11-20',amount:1,unit:'money',isMoney:true}];`);
+  let engineErr = ''; try { ev(`ENGINE.recompute()`); } catch (e) { engineErr = String(e && e.message || e); }
+  check('engine recompute copes with an older activity that has no cycle link', engineErr === '', engineErr);
+  ev(`(() => { const r = JSON.parse(${JSON.stringify(engineSnap)}); S.cycles = r.cycles; S.activities = r.activities; S.fields = r.fields; })()`);
 
   // Currency changes update labels without rewriting user-entered text.
   const currencyProbe = dom_.createElement('div');

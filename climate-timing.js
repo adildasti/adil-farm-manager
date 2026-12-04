@@ -10,7 +10,7 @@
   const state = { cropId: '', cycleId: '', sowDate: '', years: 10, gddResult: null, windowResult: null, scenarios: [] };
 
   function todayDate() {
-    try { if (typeof global.todayStr === 'function') { const value = global.todayStr(); if (validDate(value)) return value; } } catch (_) {}
+    try { if (typeof global.todayStr === 'function') { const value = global.todayStr(); if (validDate(value)) return value; } } catch (_) { /* non-critical: ignored */ }
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
@@ -368,9 +368,6 @@
   function profilesFor(cropId, region) {
     const rows = global.FARM_KB && global.FARM_KB.DATA && global.FARM_KB.DATA.climateProfiles || [];
     return rows.filter(row => row.crop_id === cropId && (!global.FARM_KB.regionMatches || global.FARM_KB.regionMatches(row.region_id, region)));
-  }
-  function profileSources(profile) {
-    return (global.FARM_KB && global.FARM_KB.getSources ? global.FARM_KB.getSources(profile.source_ids || []) : []);
   }
   function sowingEvidenceHtml(profile) {
     const windows = profile && profile.sowing_trials || [];

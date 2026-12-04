@@ -414,8 +414,8 @@ const MARKET_INTEL = (() => {
     save(); afterChange();
   }
   function afterChange() {
-    try { if(typeof renderMandiPricesLive === 'function') window.renderMandiPricesLive(); } catch(e) {}
-    try { if(typeof cspRefreshMarketRates === 'function') cspRefreshMarketRates(true); } catch(e) {}
+    try { if(typeof renderMandiPricesLive === 'function') window.renderMandiPricesLive(); } catch(e) { typeof afmLogHandled === 'function' && afmLogHandled('price-book:afterChange', e); }
+    try { if(typeof cspRefreshMarketRates === 'function') cspRefreshMarketRates(true); } catch(e) { typeof afmLogHandled === 'function' && afmLogHandled('price-book:afterChange', e); }
     const page = document.getElementById('page-market');
     if(page && page.classList.contains('active')) renderFullPage('market-page-body');
     renderDashStrip('market-dash-strip');
@@ -480,7 +480,3 @@ const MARKET_INTEL = (() => {
   };
 })();
 
-// The AI catalog of products no longer exists; keep harmless stubs for old references.
-const KG_CATALOG = {init() {}, refresh() {}, render() {}, setCat() {}};
-function switchMarketTab() {}
-function kgSetCat() {}

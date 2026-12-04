@@ -69,7 +69,6 @@ function hfStatusClass(st) {
   if(st === 'store') return 'hr-badge-home';
   return 'hr-badge-partner';
 }
-function hfIsPushed(l) { return l.pushed === true || (l.pushed === undefined && !!l.ledgerActivityId); }
 
 function hfSetHolder(act, holder) {
   if(holder === 'owner') { act.allocation = 'Owner/Home'; act.holderId = 'owner'; }
@@ -304,7 +303,7 @@ function hfSaleTransfers() {
 function hfRefreshViews() {
   _hfAm = null;
   const on = id => { const el = document.getElementById('page-' + id); return !!(el && el.classList.contains('active')); };
-  try { refreshCycleHarvestState(); } catch(e) {}
+  try { refreshCycleHarvestState(); } catch(e) { typeof afmLogHandled === 'function' && afmLogHandled('harvest-flow:hfRefreshViews', e); }
   if(on('harvest-ledger')) renderHarvestLedger();
   if(on('harvest-register')) renderHarvestRegister();
   if(on('settlement')) renderSettlementPage();
@@ -516,7 +515,7 @@ let _hsSession = {n: 0, kg: 0};
 let _hsRefreshT = null;
 function hfDebouncedRegister() {
   clearTimeout(_hsRefreshT);
-  _hsRefreshT = setTimeout(() => { _hfAm = null; try { renderHarvestRegister(); } catch(e) {} }, 500);
+  _hsRefreshT = setTimeout(() => { _hfAm = null; try { renderHarvestRegister(); } catch(e) { typeof afmLogHandled === 'function' && afmLogHandled('harvest-flow:hfDebouncedRegister', e); } }, 500);
 }
 function hfFieldChips(selected) {
   const selectedIds=new Set((selected||[]).map(String));
@@ -1151,7 +1150,7 @@ function hlDeleteSale(id) {
   if(!s) return;
   const paid = (S.settlements || []).some(x => (x.allocations || []).some(al => String(al.activityId) === String(s.saleActivityId)));
   if(!confirm((paid ? 'Settlement payments are already recorded against this sale. Deleting it leaves those payments unmatched and changes the partner balance.\n\n' : '') + 'Delete this sale? The sacs go back to Unassigned and the revenue and buyer entries are removed.')) return;
-  if(typeof recordAuditTrail === 'function') { try { recordAuditTrail('harvestSale', id, 'delete', s, null); } catch(e) {} }
+  if(typeof recordAuditTrail === 'function') { try { recordAuditTrail('harvestSale', id, 'delete', s, null); } catch(e) { typeof afmLogHandled === 'function' && afmLogHandled('harvest-flow:hlDeleteSale', e); } }
   hfSaleRevert(s);
   refreshCycleHarvestState(); save(); hfRefreshViews(); toast('Sale deleted');
 }

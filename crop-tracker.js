@@ -375,7 +375,7 @@ const CROP_TRACKER = (() => {
       html += `
         <div onclick="showPage('tracker')" style="background:${critAlerts ? 'var(--rl)' : 'var(--gp)'};border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer;border:1.5px solid ${critAlerts ? 'var(--rd)' : urgency ? '#ff9800' : 'var(--g2)'}">
           <div style="display:flex;justify-content:space-between;align-items:center">
-            <div style="font-size:13px;font-weight:700;color:${critAlerts ? 'var(--rd)' : 'var(--gm)'}">${t.crop} — ${(t.fields||[]).join(', ')}</div>
+            <div style="font-size:13px;font-weight:700;color:${critAlerts ? 'var(--rd)' : 'var(--gm)'}">${esc(t.crop)} — ${esc((t.fields||[]).join(', '))}</div>
             ${critAlerts ? `<span style="font-size:12px;background:var(--rd);color:#fff;padding:2px 7px;border-radius:10px;font-weight:700">${critAlerts} ALERT${critAlerts>1?'S':''}</span>` : ''}
           </div>
           <div style="font-size:12px;color:var(--g4);margin-top:3px">${t.totalAcres} ac · Started ${_fmtDate(t.startDate)}</div>
@@ -404,11 +404,11 @@ const CROP_TRACKER = (() => {
     ).join('');
 
     const fieldOptions = (typeof S !== 'undefined' ? S.fields || [] : []).map(f =>
-      `<option value="${f.id}">${f.name} (${f.acres}ac)</option>`
+      `<option value="${esc(f.id)}">${esc(f.name)} (${esc(f.acres)}ac)</option>`
     ).join('');
 
     const cycleOptions = (typeof S !== 'undefined' ? (S.cycles || []).filter(c => !['completed','cancelled'].includes(c.status)) : []).map(c =>
-      `<option value="${c.id}">${c.emoji||''} ${c.crop} — ${(c.fields||[]).join(', ')}</option>`
+      `<option value="${esc(c.id)}">${esc(c.emoji||'')} ${esc(c.crop)} — ${esc((c.fields||[]).join(', '))}</option>`
     ).join('');
 
     let html = (_state.migrationWarnings || []).length

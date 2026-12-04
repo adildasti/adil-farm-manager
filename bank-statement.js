@@ -615,16 +615,6 @@ function bankEligibleActivities(kind) {
     .map(activity => ({id:activity.id, label:`${fmtDate(activity.date)} · ${activity.type} · ${activity.crop || (activity.fields || []).join(', ') || 'Farm'} · ${fmtRs(activity.amount)}`, amount:Number(activity.amount)||0}));
 }
 
-function bankEligibleKhataEntries(direction) {
-  return (S.khataEntries || []).filter(entry => (entry.mode || 'money') === 'money'
-    && (direction === 'in' ? Number(entry.sign) < 0 : Number(entry.sign) > 0)
-    && !entry.bankTransactionId)
-    .map(entry => {
-      const party = (S.khataParties || []).find(p => String(p.id) === String(entry.partyId));
-      return {id:entry.id, amount:Number(entry.amount)||0, label:`${fmtDate(entry.date)} · ${party?.name || 'Party'} · ${fmtRs(entry.amount)} · ${entry.note || 'Khata entry'}`};
-    });
-}
-
 function bankSaveTransaction(transactionId) {
   bankEnsure();
   const amount = bankMoney(Number(document.getElementById('bank-tx-amount')?.value) || 0);

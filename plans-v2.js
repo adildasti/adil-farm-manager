@@ -472,7 +472,7 @@ function renderCropSeasonPlan() {
         <div style="font-size:12px;font-weight:800;color:var(--g4);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Step 1 · Select Crop</div>
         <select class="fsel" id="csp-crop" onchange="cspChangeCrop(this.value)" style="font-size:15px;font-weight:700">${cropOpts}</select>
         <div style="font-size:12px;color:var(--g4);margin-top:6px">
-          ${cropData.emoji || ''} <strong>${_csp.crop}</strong> · ${cropData.season || ''} · ${cropData.days || 0} days · Sow: ${cropData.sowWindow || '—'}
+          ${cropData.emoji || ''} <strong>${esc(_csp.crop)}</strong> · ${cropData.season || ''} · ${cropData.days || 0} days · Sow: ${cropData.sowWindow || '—'}
         </div>
       </div>
 
@@ -690,7 +690,7 @@ async function cspRefreshMarketRates(silent) {
         r._priceStatus=manualRate?'manual':q?.status==='current'&&!unitMatch?'unit_mismatch':liveRate!==null?'current':q?.status||'missing';
         r._priceUnit=q?.unit||r._priceUnit||'';
         if(q) r._priceSnapshot=_cspQuoteSnapshot(q);
-      } catch(e) {}
+      } catch(e) { typeof afmLogHandled === 'function' && afmLogHandled('plans-v2:cspRefreshMarketRates', e); }
       return {
         ...r,
       _ratePerUnit: (r.knowledgePriceKey||r.marketItemId) ? (manualRate?r._ratePerUnit:liveRate!==null?liveRate:'') : r._ratePerUnit,

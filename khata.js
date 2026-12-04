@@ -209,8 +209,8 @@ function khMigrateLegacy() {
 async function khSavePreMigrationCopy() {
   const id = 'pre-khata-party-directions-v3';
   const copy = {at:new Date().toISOString(), state:JSON.parse(JSON.stringify(S))};
-  try { if(typeof afmDbSet === 'function') { await afmDbSet(id, copy); return true; } } catch(_) {}
-  try { localStorage.setItem('afm_pre_khata_party_directions_v3', JSON.stringify(copy)); return true; } catch(_) {}
+  try { if(typeof afmDbSet === 'function') { await afmDbSet(id, copy); return true; } } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('khata:khSavePreMigrationCopy', _); }
+  try { localStorage.setItem('afm_pre_khata_party_directions_v3', JSON.stringify(copy)); return true; } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('khata:khSavePreMigrationCopy', _); }
   return false;
 }
 
@@ -506,7 +506,7 @@ function renderKhataParty(keepFocus) {
       ${rows.length ? rows.slice().reverse().map(r => khRowHtml(r)).join('') : '<div class="kh-empty" style="font-size:13px;color:var(--g4)">No entries for this period.</div>'}
       <div class="kh-tr kh-tot"><div class="kh-d"><div class="kh-dt">Total (${esc(khPeriodLabel())})</div></div><span style="color:var(--rd)">${khMoney(led.totals.gave)}</span><span style="color:var(--gm)">${khMoney(led.totals.got)}</span></div>
     </div>`;
-  if(keepFocus) { const s = document.getElementById('kh-ledger-search'); if(s) { s.focus(); const l = s.value.length; try { s.setSelectionRange(l, l); } catch(_) {} } }
+  if(keepFocus) { const s = document.getElementById('kh-ledger-search'); if(s) { s.focus(); const l = s.value.length; try { s.setSelectionRange(l, l); } catch(_) { /* non-critical: ignored */ } } }
 }
 
 function khRowHtml(r) {
@@ -1521,11 +1521,6 @@ function khEngineEvents() {
   const fc = khForecast(30);
   if(fc.peakNeed) out.push(seed(null, khDaysBetween(today, fc.peakNeed.date) <= 14 ? 'HIGH' : 'MEDIUM', fc.peakNeed.date, `Cash gap of ${fmtRs(fc.peakNeed.amount)} ahead`, khAdvice(fc)[0] ? khAdvice(fc)[0].text : 'Payments due exceed money coming in.', 'Open Cashflow > Forecast.'));
   return out.slice(0, 6);
-}
-function khAiContext() {
-  const t = khTotals(); if(!t.parties) return '';
-  const fc = khForecast(30), adv = khAdvice(fc);
-  return `KHATA (money owed):\n- You'll get ${fmtRs(t.get)}, you'll give ${fmtRs(t.give)}, overdue ${fmtRs(t.overdue)}\n- Next 30 days: ${fmtRs(fc.totalIn)} expected in, ${fmtRs(fc.totalOut)} to pay${fc.peakNeed ? ', funding gap ' + fmtRs(fc.peakNeed.amount) + ' by ' + fc.peakNeed.date : ''}${adv.length ? '\n' + adv.slice(0, 3).map(a => '- ' + a.text).join('\n') : ''}`;
 }
 
 // ================================================================

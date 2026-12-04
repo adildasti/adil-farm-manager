@@ -72,7 +72,7 @@ const FARM_SETTINGS = (() => {
         if(!stored.knowledgeRegionId) merged.knowledgeRegionId=inferKnowledgeRegion(merged);
         return merged;
       }
-    } catch(e) {}
+    } catch(e) { typeof afmLogHandled === 'function' && afmLogHandled('settings:load', e); }
     return Object.assign({}, DEFAULTS);
   }
 
@@ -99,7 +99,7 @@ const FARM_SETTINGS = (() => {
   let _appearance = loadAppearance();
 
   function persistAppearance() {
-    try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(_appearance)); } catch(e) {}
+    try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(_appearance)); } catch(e) { /* non-critical: ignored */ }
   }
 
   function applyAppearance() {

@@ -18,7 +18,7 @@ function makeBank(S, elements = {}) {
   const nodes = {...defaults, ...elements};
   return load('bank-statement.js',
     ['bankEnsure','bankMoney','bankAccount','bankTransaction','bankTransactionEffect','bankAccountBalance',
-      'bankTotalBalance','bankEligibleKhataEntries','bankTransactionBase','bankSaveTransaction','bankSyncLinkedActivity','bankDetachLinkedActivity',
+      'bankTotalBalance','bankTransactionBase','bankSaveTransaction','bankSyncLinkedActivity','bankDetachLinkedActivity',
       'bankSyncLinkedKhataEntry','bankDetachLinkedKhataEntry','bankInvalidateReconciliations','bankRenderDashboardBalance','bankUnlinkTransaction',
       'bankSyncLinkedSettlement','bankDetachLinkedSettlement','bankValidateInputPurchaseContext','bankCreateInputPurchaseTransaction',
       'bankSyncLinkedInputPurchase','bankDetachLinkedInputPurchase','bankDeleteTransaction',
@@ -83,17 +83,9 @@ test('bank-linked Khata amount follows entry edits and retains the bank payment 
   assert.equal(S.bankTransactions.length,1);
 });
 
-test('Khata choices follow Khata sign semantics for payments and receipts', () => {
-  const S={bankAccounts:[{id:'a1'},{id:'a2'}],bankTransactions:[],bankReconciliations:[],khataParties:[],
-    khataEntries:[
-      {id:'pay',partyId:'p1',mode:'money',sign:1,amount:50,date:'2026-11-01'},
-      {id:'receipt',partyId:'p2',mode:'money',sign:-1,amount:25,date:'2026-11-02'},
-      {id:'already-linked',partyId:'p1',mode:'money',sign:1,amount:20,date:'2026-11-03',bankTransactionId:'tx1'},
-      {id:'goods',partyId:'p1',mode:'goods',sign:1,amount:15,date:'2026-11-04'},
-    ]};
+test('bank total balance adds opening balances and subtracts expenses across accounts', () => {
+  const S={bankAccounts:[{id:'a1'},{id:'a2'}],bankTransactions:[],bankReconciliations:[],khataParties:[],khataEntries:[]};
   const bank=makeBank(S);
-  assert.deepEqual(JSON.parse(JSON.stringify(bank.bankEligibleKhataEntries('out').map(row=>row.id))),['pay']);
-  assert.deepEqual(JSON.parse(JSON.stringify(bank.bankEligibleKhataEntries('in').map(row=>row.id))),['receipt']);
   assert.equal(bank.bankTotalBalance(),0);
   S.bankTransactions.push({accountId:'a1',kind:'opening',direction:'in',amount:100},{accountId:'a2',kind:'expense',amount:30});
   assert.equal(bank.bankTotalBalance(),70);
