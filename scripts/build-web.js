@@ -36,6 +36,7 @@ const entries = [
   'settings.js',
   'units.js',
   'cloud-sync.js',
+  'live-updates.js',
   'sw.js',
   'manifest.json',
   'knowledge/crop-intelligence-database/villicus-crop-knowledge.json',
@@ -66,6 +67,23 @@ for (const entry of entries) {
   const src = path.join(root, entry);
   if (fs.existsSync(src)) copyRecursive(src, path.join(outDir, entry));
 }
+
+for (const [source, destination] of [
+  ['node_modules/@capacitor/core/dist/capacitor.js', 'vendor/capacitor.js'],
+  ['node_modules/@capawesome/capacitor-live-update/dist/plugin.js', 'vendor/capacitor-live-update.js']
+]) {
+  const src = path.join(root, source);
+  if (!fs.existsSync(src)) throw new Error(`Missing Capacitor update runtime: ${source}`);
+  copyRecursive(src, path.join(outDir, destination));
+}
+
+const capacitorConfig = JSON.parse(fs.readFileSync(path.join(root, 'capacitor.config.json'), 'utf8'));
+const liveUpdatePublicKey = capacitorConfig.plugins && capacitorConfig.plugins.LiveUpdate && capacitorConfig.plugins.LiveUpdate.publicKey;
+const liveUpdateConfigured = typeof liveUpdatePublicKey === 'string' && liveUpdatePublicKey.includes('BEGIN PUBLIC KEY');
+fs.writeFileSync(
+  path.join(outDir, 'live-update-config.js'),
+  `window.AFMLiveUpdateConfig = Object.freeze({ signatureVerificationConfigured: ${liveUpdateConfigured}, publicKey: ${JSON.stringify(liveUpdateConfigured ? liveUpdatePublicKey : '')} });\n`
+);
 
 // Minify the app's own scripts in the BUILD OUTPUT only (the source files stay readable).
 // Top-level names are not mangled, so inline onclick="..." handlers keep working; function names are kept.

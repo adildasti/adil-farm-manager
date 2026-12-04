@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <!-- script-src keeps 'unsafe-inline' only because the pages still use inline on*= handlers (about 880 sites). Every value placed inside a handler goes through jsq() and tests/inline-handlers.test.js enforces it. Dropping 'unsafe-inline' means moving those handlers to delegated listeners first. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' capacitor: blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: capacitor: https:; connect-src 'self' https://*.supabase.co https://api.open-meteo.com https://nominatim.openstreetmap.org https://generativelanguage.googleapis.com https://api.groq.com https://openrouter.ai; font-src 'self' data:; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self' blob:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' capacitor: blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: capacitor: https:; connect-src 'self' https://*.supabase.co https://api.github.com https://api.open-meteo.com https://nominatim.openstreetmap.org https://generativelanguage.googleapis.com https://api.groq.com https://openrouter.ai; font-src 'self' data:; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self' blob:">
 <meta name="theme-color" content="#071510">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1239,6 +1239,14 @@ function filterTasks(el, filter) {
 }
 </script>
 <!-- Export libraries -->
+<script>
+if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
+  document.write('<script src="vendor/capacitor.js"><\/script>');
+  document.write('<script src="vendor/capacitor-live-update.js"><\/script>');
+  document.write('<script src="live-update-config.js"><\/script>');
+}
+</script>
+<script src="live-updates.js"></script>
 <script src="theme-adapter.js?v=perf-2026-11-29"></script>
 <script src="settings.js"></script>
 <script src="units.js"></script>

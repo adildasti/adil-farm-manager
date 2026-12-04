@@ -376,6 +376,11 @@ const FARM_SETTINGS = (() => {
           <button class="btn-s" onclick="showPage('bank-statement')">Bank Accounts</button>
         </div>
       </div>
+      <div class="settings-card" id="st-app-updates">
+        <div class="settings-card-title">⬆ App updates</div>
+        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:10px">Check for signed web-layer updates. They install inside the app; native/plugin changes still require a new APK. Updates are optional and the app continues to work offline.</div>
+        <div id="afm-app-update-controls"></div>
+      </div>
       <!-- Appearance -->
       <div class="settings-card appearance-card" id="st-appearance">
         <div class="settings-card-title">✦ Appearance</div>
@@ -531,6 +536,7 @@ const FARM_SETTINGS = (() => {
     if (typeof AFM_CLOUD !== 'undefined') AFM_CLOUD.renderControls();
     if (typeof FARM_ADVISOR !== 'undefined') FARM_ADVISOR.renderKnowledgeSettings();
     if (typeof AI_CROP_ENGINE !== 'undefined') AI_CROP_ENGINE.renderProviderSettings();
+    if (typeof FARM_APP_UPDATES !== 'undefined') FARM_APP_UPDATES.render();
   }
 
   function esc(str) {
