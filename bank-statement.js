@@ -789,7 +789,7 @@ function bankSaveTransaction(transactionId) {
     const linked = bankEligibleKhataEntries(kind).find(row => String(row.id) === String(existingId));
     if(!linked) return fail('That Khata entry is already linked, is not a money entry in this direction, or no longer exists.');
     if(Math.abs(linked.amount - amount) > 0.005) return fail(`Enter the exact Khata amount (${fmtRs(linked.amount)}) to link this transaction.`);
-    if(linked.date && String(linked.date) !== String(date)) return fail(`The Khata entry is dated ${fmtDate(linked.date)}. Use the same date to link it.`);
+    if(linked.date && bankDayDiff(linked.date, date) > 1) return fail(`The Khata entry is dated ${fmtDate(linked.date)}. Use a date within one day to link it.`);
     if(bankOpeningDate(accountId) && String(date) < bankOpeningDate(accountId)) return fail(`This account's opening balance is dated ${fmtDate(bankOpeningDate(accountId))} and already includes earlier payments. Link it to a different account or leave it unlinked.`);
     linkType = 'khata'; linkId = existingId; linkMode = 'existing';
   } else if(category === 'khata') {
@@ -802,7 +802,7 @@ function bankSaveTransaction(transactionId) {
     const linked = bankEligibleSettlements(kind).find(row => String(row.id) === String(existingId));
     if(!linked) return fail('That partner settlement is already linked, is in the other direction, or no longer exists.');
     if(Math.abs(linked.amount - amount) > 0.005) return fail(`Enter the exact settlement amount (${fmtRs(linked.amount)}) to link this transaction.`);
-    if(linked.date && String(linked.date) !== String(date)) return fail(`The settlement is dated ${fmtDate(linked.date)}. Use the same date to link it.`);
+    if(linked.date && bankDayDiff(linked.date, date) > 1) return fail(`The settlement is dated ${fmtDate(linked.date)}. Use a date within one day to link it.`);
     if(bankOpeningDate(accountId) && String(date) < bankOpeningDate(accountId)) return fail(`This account's opening balance is dated ${fmtDate(bankOpeningDate(accountId))} and already includes earlier payments. Link it to a different account or leave it unlinked.`);
     linkType = 'settlement'; linkId = existingId; linkMode = 'existing';
   } else if(category === 'partner') {

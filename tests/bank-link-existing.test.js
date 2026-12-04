@@ -63,9 +63,10 @@ test('both 3 December payments link to their own accounts and balances move once
 test('linking keeps the Khata and bank rows in sync, and unlinking restores the entry', () => {
   const S = realData();
   const {ctx, nodes} = makeBank(S);
-  fill(nodes, {'bank-tx-amount':'900', 'bank-tx-date':'2026-12-02', 'bank-tx-existing':'k900', 'bank-tx-account':'acc-cash'});
+  fill(nodes, {'bank-tx-amount':'900', 'bank-tx-date':'2026-12-03', 'bank-tx-existing':'k900', 'bank-tx-account':'acc-cash'});
   ctx.bankSaveTransaction('');
   const tx = S.bankTransactions.find(t => t.linkId === 'k900');
+  assert.equal(tx.date, '2026-12-03', 'a bank date one day after the Khata entry is allowed');
   const entry = S.khataEntries.find(e => e.id === 'k900');
   entry.amount = 950;
   assert.equal(ctx.bankSyncLinkedKhataEntry(entry), true);
@@ -80,7 +81,7 @@ test('linking refuses wrong amount, wrong date, wrong direction, waivers and alr
   const {ctx, nodes} = makeBank(S);
   const attempt = values => { fill(nodes, {'bank-tx-amount':'135000','bank-tx-date':'2026-12-03','bank-tx-kind':'expense','bank-tx-existing':'k135','bank-tx-error':{textContent:''}, ...values}); nodes['bank-tx-error'].textContent = ''; ctx.bankSaveTransaction(''); return nodes['bank-tx-error'].textContent; };
   assert.match(attempt({'bank-tx-amount':'134999'}), /exact Khata amount/);
-  assert.match(attempt({'bank-tx-date':'2026-12-04'}), /same date/);
+  assert.match(attempt({'bank-tx-date':'2026-12-05'}), /within one day/);
   assert.match(attempt({'bank-tx-kind':'income'}), /already linked|not a money entry|no longer exists/);
   assert.match(attempt({'bank-tx-existing':'kwaive','bank-tx-amount':'4000'}), /not a money entry|no longer exists/);
   assert.equal(S.bankTransactions.length, 2, 'nothing was saved by the refused attempts');
@@ -100,10 +101,15 @@ test('the eligible lists exclude waivers, linked entries, grain transfers and th
 test('an existing partner settlement is linked to a bank row without creating a second settlement', () => {
   const S = realData();
   const {ctx, nodes} = makeBank(S);
-  fill(nodes, {'bank-tx-kind':'income','bank-tx-category':'partner','bank-tx-amount':'55800','bank-tx-date':'2026-12-01','bank-tx-existing':'s-in','bank-tx-account':'acc-cash'});
+  fill(nodes, {'bank-tx-kind':'income','bank-tx-category':'partner','bank-tx-amount':'55800','bank-tx-date':'2026-12-03','bank-tx-existing':'s-in','bank-tx-account':'acc-cash'});
+  ctx.bankSaveTransaction('');
+  assert.match(nodes['bank-tx-error'].textContent, /within one day/, 'a settlement more than one day away is refused');
+  assert.equal(S.bankTransactions.length, 2);
+  fill(nodes, {'bank-tx-date':'2026-12-02','bank-tx-error':{textContent:''}});
   ctx.bankSaveTransaction('');
   assert.equal(S.settlements.length, 3);
   const tx = S.bankTransactions.find(t => t.linkId === 's-in');
+  assert.equal(tx.date, '2026-12-02', 'a bank date one day after the settlement is allowed');
   assert.equal(tx.linkMode, 'existing'); assert.equal(tx.kind, 'income'); assert.equal(tx.partnerId, 'p1');
   const settlement = S.settlements.find(s => s.id === 's-in');
   assert.equal(settlement.bankTransactionId, tx.id);
