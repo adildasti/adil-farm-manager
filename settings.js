@@ -499,11 +499,7 @@ const FARM_SETTINGS = (() => {
       <!-- Accounts and Cloud Sync -->
       <div class="settings-card" id="st-cloud">
         <div class="settings-card-title">☁️ Account &amp; Cloud Sync</div>
-        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:9px">Create or join farms and share the complete farm record with partners. Every member can read and edit all records; changes sync across signed-in devices. Local data stays available offline.</div>
-        <div class="fg"><label class="fl">Supabase Project URL</label><input class="fi" id="st-cloud-url" value="${esc(s.supabaseUrl||'')}" placeholder="https://your-project.supabase.co" autocomplete="url"></div>
-        <div class="fg"><label class="fl">Supabase Publishable / Anon Key</label><input class="fi" id="st-cloud-key" value="${esc(s.supabaseAnonKey||'')}" placeholder="sb_publishable_…" autocomplete="off"></div>
-        <button class="btn-p mt8" onclick="FARM_SETTINGS.saveCloudConfig()">Save Cloud Project</button>
-        <div style="border-top:1px solid var(--g1);margin:12px 0"></div>
+        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:9px">The cloud project is configured for this app. Create or join farms and share complete farm records with partners. Every member can read and edit all records; changes sync across signed-in devices. Local data stays available offline.</div>
         <div id="afm-cloud-status" style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:8px">Checking account…</div>
         <div class="fg"><label class="fl">Email</label><input class="fi" type="email" id="st-cloud-email" placeholder="you@example.com" autocomplete="username"></div>
         <div class="fg"><label class="fl">Password</label><input class="fi" type="password" id="st-cloud-password" placeholder="Password" autocomplete="current-password"></div>
@@ -689,18 +685,9 @@ const FARM_SETTINGS = (() => {
     saveIdentity,
     onKnowledgeRegionChange,
     saveLocation,
-    saveCloudConfig,
     renderSettingsPage,
     maybeShowSetupPrompt,
   };
 
-  function saveCloudConfig() {
-    const supabaseUrl = document.getElementById('st-cloud-url')?.value?.trim() || '';
-    const supabaseAnonKey = document.getElementById('st-cloud-key')?.value?.trim() || '';
-    if(supabaseUrl && !/^https:\/\//i.test(supabaseUrl)) { if(typeof toast==='function') toast('⚠️ Use an HTTPS Supabase project URL'); return; }
-    setAll({supabaseUrl:supabaseUrl.replace(/\/$/,''), supabaseAnonKey});
-    if(typeof AFM_CLOUD!=='undefined') AFM_CLOUD.renderControls();
-    if(typeof toast==='function') toast('✅ Cloud project settings saved');
-  }
 
 })();

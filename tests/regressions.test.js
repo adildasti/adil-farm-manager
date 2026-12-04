@@ -88,6 +88,7 @@ test('cloud sync: uploaded snapshot contains the photo data, not just local stor
   const farm = { activities: [{ id: 'a1', attachments: [{ id: 'p1', storeKey: 'k1' }] }] };
   const { cloud, calls } = cloudEnv({ farm, fetchImpl: url => url.includes('rpc/save_farm_workspace_snapshot') ? reply({ status: 'saved', revision: 2 }) : reply([{ revision: 1, state: {} }]) });
   await cloud.syncNow('upload');
+  assert.ok(calls.every(c => c.url.startsWith('https://clvmxfruweftxtjsqdta.supabase.co/')), 'cloud requests use the project configured in the app');
   const up = calls.find(c => c.url.includes('save_farm_workspace_snapshot'));
   assert.equal(up.body.p_farm_id, 'farm-1');
   assert.equal(up.body.p_state.schema, 'villicus-farm-v2');

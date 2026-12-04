@@ -1,5 +1,11 @@
 // Villicus shared farm workspaces. Auth tokens remain on this device and never enter backups.
 const AFM_CLOUD = (() => {
+  // ===== YOUR SUPABASE PROJECT (edit these two lines) =====
+  // Both values are public by design (row-level security protects the data).
+  // NEVER put the "secret" or "service_role" key here.
+  const SUPABASE_URL = 'https://clvmxfruweftxtjsqdta.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_x5GDyCUVkaVPK-h6-Hn6kg_iWlZVcbc';
+  // =========================================================
   const SESSION_KEY = 'agrivanta_cloud_session_v1';
   let session = readSession();
   let syncTimer = null;
@@ -22,7 +28,10 @@ const AFM_CLOUD = (() => {
   }
   function config() {
     const s = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
-    return {url:String(s.supabaseUrl || '').replace(/\/$/, ''), key:String(s.supabaseAnonKey || '')};
+    const builtIn = !SUPABASE_URL.includes('YOUR-PROJECT-ID') && !SUPABASE_KEY.includes('YOUR_KEY_HERE');
+    return builtIn
+      ? {url:SUPABASE_URL.replace(/\/$/, ''), key:SUPABASE_KEY}
+      : {url:String(s.supabaseUrl || '').replace(/\/$/, ''), key:String(s.supabaseAnonKey || '')};
   }
   function activeUser() { return session?.user || null; }
   function activeFarmId() { return String(FARM_SETTINGS.get().cloudFarmId || ''); }
@@ -37,9 +46,9 @@ const AFM_CLOUD = (() => {
     const conflict = document.getElementById('afm-cloud-conflict');
     if(status) {
       status.textContent = !cfg.url || !cfg.key
-        ? 'Add a Supabase project URL and publishable key. Apply the shared-farms SQL migration before using accounts.'
+        ? 'Cloud sync is not set up yet. The app developer must configure its Supabase URL and publishable key.'
         : activeUser() ? `Signed in as ${activeUser().email || 'account'}. Farm access is controlled by Supabase membership rules.`
-        : 'Cloud project configured. Sign in or create an account to sync.';
+        : 'Sign in or create an account to sync your farm across devices.';
     }
     if(conflict) conflict.innerHTML = conflictText ? `<div style="background:var(--al);border-radius:8px;padding:9px;font-size:12px;color:#856404">${esc(conflictText)}<div style="display:flex;gap:8px;margin-top:8px"><button class="btn-p" onclick="AFM_CLOUD.syncNow('download')">Use Cloud Copy</button><button class="btn-s" onclick="AFM_CLOUD.syncNow('upload')">Replace Cloud Copy</button></div></div>` : '';
     renderFarmControls();
@@ -62,7 +71,7 @@ const AFM_CLOUD = (() => {
   }
   function requireConfig() {
     const cfg = config();
-    if(!cfg.url || !cfg.key) throw new Error('Save your Supabase project URL and publishable key first.');
+    if(!cfg.url || !cfg.key) throw new Error('Cloud sync is not configured in this app build.');
     return cfg;
   }
   async function api(path, options = {}, useAuth = true, retry = true) {

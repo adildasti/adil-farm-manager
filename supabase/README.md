@@ -9,11 +9,11 @@ Villicus uses Supabase Auth and farm workspaces. A user can own multiple farms a
    - `migrations/202611210001_farm_snapshots.sql`
    - `migrations/202612040001_shared_farms.sql`
 3. Confirm the migration completed successfully before updating client devices. The second migration preserves the existing `farm_snapshots` table and copies each existing user's snapshot into that user's first owner farm; it does not delete the old snapshot.
-4. In Villicus, open **Settings → Account & Cloud Sync** and enter the project URL and publishable (or legacy anon) key.
+4. This repository's app already has its project URL and publishable key in `cloud-sync.js`. For another Supabase project, replace those two values with that project's URL and publishable key before building. Never use a secret or service-role key in the client.
 5. Sign in. Choose an existing farm, create a farm by explicitly uploading the records on this device, or join using a one-time invitation code.
 
 The publishable client key is public by design; row-level security and authenticated SQL functions protect farm records. Invitation codes are random, one-use, expire after seven days, and are stored as SHA-256 hashes. Email invitations are restricted to the specified confirmed account email and open the device's email app with the code; the user must send that message. General share codes can be sent by any channel. Anyone who accepts an invitation receives full read/write access to every record in that farm.
 
 The auth session is stored only on the device and excluded from farm backups and snapshots. Farm profile settings that affect display and regional advice are synced with the snapshot. Legacy AI-key fields are not used or synced.
 
-This repository contains the client and database schema only. A Supabase project must be configured and the migrations applied before shared-farm access can work. No live project is configured or modified by this repository.
+The project URL and publishable key are configured in the app, but the client cannot change database schemas. For an existing cloud-sync installation, apply the shared-farms migration in the Supabase SQL Editor before updating clients. No database-admin credential is stored in this repository.

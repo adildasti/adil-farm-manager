@@ -30,7 +30,7 @@ This file records the audit changes in the current app source. It does not certi
 ## Accounts and sync
 
 - Supabase Auth client code and the row-level secured farm-snapshot schema are included in `cloud-sync.js` and `supabase/migrations/`. Farm state, region settings, and crop tracker records share the cloud snapshot.
-- The client/schema need a Supabase project URL, publishable key, and deployed SQL migration. No hosted backend has been provisioned in this workspace, so sign-up and cloud sync are not yet live.
+- The app has its Supabase project URL and publishable key configured in `cloud-sync.js`. Shared-farm sign-up and sync require the new SQL migration to be applied in that project.
 
 ## Verification limits
 
