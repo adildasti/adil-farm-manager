@@ -9,6 +9,17 @@
   "plugins": {
     "Camera": {
       "permissions": ["camera", "photos"]
+    },
+   "LiveUpdate": {
+      "publicKey": "-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqSPlXAEMKWqr4uimRUaY
+AkTGOhuZUBFnqcsSuQ5SRv5LXtGSGtvtQ8qS4MoWKLM3cdlKiChKVn0x6oLQZQle
+I7IoCmxr8tptp5pCn6976ZR/8kSaazA10/XEs6YRai98txqGEmCu0qcLVuVQisF0
+0gax4y0Ps3PDXkkpMk9XbfahIRIX4X1wqakm+O9BjtFzp/FP12KylWm2QFtqGdbh
+5SSigF0UjOp+zkf5AuwA9Ff+OIa0e5fcuIi4m12elGvWZiJ3Tq8VGlCFfayQ9UFJ
+Dq3TC0n9mxwkJKE3xkjejDAFMCkGdKr9gnHCHzKg+Lgqi6qx+SsGgw2jewffeVGH
+IQIDAQAB
+-----END PUBLIC KEY-----"
     }
   }
 }

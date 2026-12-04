@@ -17,7 +17,8 @@
     "@capacitor/camera": "^7.0.2",
     "@capacitor/core": "^7.4.3",
     "@capacitor/filesystem": "^7.1.4",
-    "@capacitor/share": "^7.0.0"
+    "@capacitor/share": "^7.0.0",
+    "@capawesome/capacitor-live-update": "^7.5.2"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.4.3",
