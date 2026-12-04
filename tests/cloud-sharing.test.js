@@ -96,6 +96,7 @@ test('invitation joining stays visible and tolerates pasted whitespace or upperc
   assert.match(client, /previousJoinCode[\s\S]*value="\$\{esc\(previousJoinCode\)\}"/);
   assert.match(client, /replace\(\/\\s\+\/g, ''\)\.toLowerCase\(\)/);
   assert.match(client, /Invitation codes are 64 characters/);
+  assert.match(styles, /\.cloud-join-row>button\{flex:0 0 auto;width:auto\}/);
 });
 
 test('Data Sync leaves clear space below reset controls for the fixed bottom navigation', () => {

@@ -1515,7 +1515,7 @@ html[data-theme="light"] .net-pill.offline{background:var(--status-danger-bg);co
 .cloud-join-row{display:flex;align-items:flex-end;gap:8px;margin-top:8px}
 .cloud-join-panel{margin:10px 0;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--glass)}
 .cloud-join-row>.fg{flex:1;min-width:0;margin:0}
-.cloud-join-row>button{flex:0 0 auto}
+.cloud-join-row>button{flex:0 0 auto;width:auto}
 .cloud-join-panel .cloud-help{margin-top:5px;font-size:11px}
 .cloud-result{margin-top:8px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 .cloud-member-list{font-size:12px;line-height:1.45;overflow-wrap:anywhere}
