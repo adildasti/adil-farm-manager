@@ -2248,7 +2248,7 @@ function showPageNow(p) {
     crops:'admin', mgmt:'admin', tubewell:'admin',
     datasync:'admin', settings:'admin', nb:'admin'
   };
-  const _fab = document.querySelector('.fab'); if(_fab) _fab.style.display = (p === 'khata' || p === 'khata-party' || p === 'livestock' || p === 'inventory' || p === 'settings') ? 'none' : '';
+  const _fab = document.querySelector('.fab'); if(_fab) _fab.style.display = (p === 'khata' || p === 'khata-party' || p === 'livestock' || p === 'inventory' || p === 'settings' || p === 'datasync') ? 'none' : '';
   const nb = document.getElementById('nav-'+(navParent[p] || p));
   if(nb) nb.classList.add('active');
   window.scrollTo(0,0);

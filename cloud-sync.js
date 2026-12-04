@@ -65,8 +65,19 @@ const AFM_CLOUD = (() => {
   function renderControls() {
     const status = document.getElementById('afm-cloud-status');
     const conflict = document.getElementById('afm-cloud-conflict');
+    const signedIn = !!activeUser();
     if(status) status.textContent = cloudStatusText();
     if(conflict) conflict.innerHTML = conflictText ? `<div style="background:var(--al);border-radius:8px;padding:10px;font-size:12px;color:#765500"><strong>Sync conflict</strong><div style="margin-top:5px">${esc(conflictText)}</div><div style="margin-top:5px">Your current device copy is kept locally before downloading. Replacing the cloud copy overwrites the newer shared version.</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px"><button class="btn-p" onclick="AFM_CLOUD.syncNow('download')">Use Cloud Copy</button><button class="btn-s" onclick="AFM_CLOUD.syncNow('upload')">Replace Cloud Copy</button><button class="btn-s" onclick="AFM_CLOUD.saveConflictCopy()">Keep Local as a New Farm</button></div></div>` : '';
+    const authFields = document.getElementById('afm-cloud-auth-fields');
+    if(authFields) authFields.hidden = signedIn;
+    for(const id of ['afm-cloud-sign-in','afm-cloud-sign-up']) {
+      const button = document.getElementById(id);
+      if(button) button.hidden = signedIn;
+    }
+    for(const id of ['afm-cloud-sync-now','afm-cloud-sign-out']) {
+      const button = document.getElementById(id);
+      if(button) button.hidden = !signedIn;
+    }
     renderFarmControls();
     if(activeUser() && !farmsLoaded && !farmsPromise) refreshFarms().catch(e => setStatus(e.message, true));
   }
@@ -74,6 +85,7 @@ const AFM_CLOUD = (() => {
     const root = document.getElementById('afm-cloud-farms');
     if(!root) return;
     if(!activeUser()) { root.innerHTML = ''; return; }
+    const expandedSections = new Set(Array.from(root.querySelectorAll('details[open]'), el => el.dataset.cloudSection));
     const selected = activeFarmId();
     const options = farms.map(f => {
       const role = memberships.find(m => m.farm_id === f.id)?.role || 'member';
@@ -86,16 +98,49 @@ const AFM_CLOUD = (() => {
     const memberRows = isOwner && membersFarmId === selected
       ? farmMembers.map(member => {
         const isMemberOwner = member.role === 'owner';
-        return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid var(--g1)"><div style="flex:1;min-width:130px"><strong>${esc(member.email || 'Account')}</strong><div style="font-size:11px;color:var(--g4)">${isMemberOwner ? 'Owner' : 'Partner'}</div></div>${isMemberOwner ? '<span>Owner</span>' : `<select class="fi" style="width:auto;min-width:100px" aria-label="Access for ${esc(member.email)}" onchange="AFM_CLOUD.updateMemberRole(${jsq(member.user_id)},this.value)"><option value="editor" ${member.role === 'editor' ? 'selected' : ''}>Editor</option><option value="viewer" ${member.role === 'viewer' ? 'selected' : ''}>Viewer</option></select><button class="btn-s" onclick="AFM_CLOUD.transferOwnership(${jsq(member.user_id)})">Make owner</button><button class="btn-s" onclick="AFM_CLOUD.removeMember(${jsq(member.user_id)})">Remove</button>`}</div>`;
+        const roleLabel = isMemberOwner ? 'Owner' : member.role === 'editor' ? 'Editor' : 'Viewer';
+        return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid var(--g1)"><div style="flex:1;min-width:130px"><strong>${esc(member.email || 'Account')}</strong><div style="font-size:11px;color:var(--g4)">${roleLabel}</div></div>${isMemberOwner ? '<span>Owner</span>' : `<select class="fi" style="width:auto;min-width:100px" aria-label="Access for ${esc(member.email)}" onchange="AFM_CLOUD.updateMemberRole(${jsq(member.user_id)},this.value)"><option value="editor" ${member.role === 'editor' ? 'selected' : ''}>Editor</option><option value="viewer" ${member.role === 'viewer' ? 'selected' : ''}>Viewer</option></select><button class="btn-s" onclick="AFM_CLOUD.transferOwnership(${jsq(member.user_id)})">Make owner</button><button class="btn-s" onclick="AFM_CLOUD.removeMember(${jsq(member.user_id)})">Remove</button>`}</div>`;
       }).join('')
       : '';
     root.innerHTML = `
-      <div style="font-size:12px;color:var(--g4);line-height:1.5;margin:6px 0 10px">${activeUser().email ? `Signed in as ${esc(activeUser().email)}.` : 'Signed in.'} ${selected ? `Current access: ${isOwner ? 'Owner' : isEditor ? 'Editor (can edit records)' : membership?.role === 'viewer' ? 'Viewer (read-only)' : 'not selected'}.` : 'Choose an existing farm, create one, or join with an invitation.'}</div>
-      ${farms.length ? `<div class="fg"><label class="fl">Your farms</label><select class="fi" onchange="AFM_CLOUD.selectFarm(this.value)"><option value="">Choose a farm…</option>${options}</select></div>` : '<div style="font-size:12px;color:var(--g4);margin:8px 0">No farms are linked to this account yet.</div>'}
-      <div class="fg" style="margin-top:8px"><label class="fl">New farm name</label><input class="fi" id="afm-cloud-new-farm-name" value="${esc(FARM_SETTINGS.get().farmName || 'My Farm')}" maxlength="120"></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-s" onclick="AFM_CLOUD.createFarmFromLocal()">Copy this device's records</button><button class="btn-s" onclick="AFM_CLOUD.createEmptyFarm()">Create empty farm</button></div>
-      <div style="display:flex;gap:8px;align-items:end;margin-top:8px"><div class="fg" style="flex:1;margin:0"><label class="fl">Join with invitation code</label><input class="fi" id="afm-cloud-join-code" autocomplete="off" placeholder="Paste one-time code"></div><button class="btn-s" onclick="AFM_CLOUD.acceptInvite()">Join Farm</button></div>
-      ${isOwner ? `<div style="border-top:1px solid var(--g1);margin:12px 0"></div><div style="font-size:12px;font-weight:700;margin-bottom:6px">Invite a partner</div><div style="font-size:12px;color:var(--g4);margin-bottom:7px">Viewers can see all farm records but cannot edit. Editors can change all farm records. Only owners can invite or manage members.</div><div class="fg"><label class="fl">Access level</label><select class="fi" id="afm-cloud-invite-role"><option value="viewer" selected>Viewer · read-only (recommended)</option><option value="editor">Editor · full read/write</option></select></div><div class="fg"><label class="fl">Optional: restrict code to this email</label><input class="fi" type="email" id="afm-cloud-invite-email" placeholder="partner@example.com"></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-s" onclick="AFM_CLOUD.createInvite()">Create share code</button><button class="btn-s" onclick="AFM_CLOUD.emailInvite()">Create email invitation</button></div><div id="afm-cloud-invite-result" style="font-size:12px;margin-top:8px"></div><div style="border-top:1px solid var(--g1);margin:12px 0"></div><div style="font-size:12px;font-weight:700;margin-bottom:6px">Farm members</div><div id="afm-cloud-members">${membersFarmId === selected ? memberRows || 'No other members.' : 'Loading members…'}</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn-s" onclick="AFM_CLOUD.showHistory()">Activity &amp; recovery</button><button class="btn-s" style="color:var(--rd)" onclick="AFM_CLOUD.deleteFarm()">Delete this farm</button></div><div id="afm-cloud-history" style="margin-top:8px"></div>` : membership ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn-s" onclick="AFM_CLOUD.showHistory()">Activity &amp; recovery</button>${membership.role !== 'owner' ? '<button class="btn-s" onclick="AFM_CLOUD.leaveFarm()">Leave this farm</button>' : ''}</div><div id="afm-cloud-history" style="margin-top:8px"></div>` : ''}
+      <div class="cloud-account-summary">${activeUser().email ? `Signed in as <strong>${esc(activeUser().email)}</strong>.` : 'Signed in.'} ${selected ? `Current access: <strong>${isOwner ? 'Owner' : isEditor ? 'Editor' : membership?.role === 'viewer' ? 'Viewer · read-only' : 'Not selected'}</strong>.` : 'Choose, create, or join a farm to sync.'}</div>
+      ${farms.length ? `<div class="fg"><label class="fl" for="afm-cloud-farm-select">Selected farm</label><select class="fi" id="afm-cloud-farm-select" onchange="AFM_CLOUD.selectFarm(this.value)"><option value="">Choose a farm…</option>${options}</select></div>` : '<div class="cloud-empty-note">No farms are linked to this account yet.</div>'}
+      <details class="cloud-section" data-cloud-section="farm-setup" ${expandedSections.has('farm-setup') || !selected ? 'open' : ''}>
+        <summary>Create or join a farm</summary>
+        <div class="cloud-section-body">
+          <div class="fg"><label class="fl" for="afm-cloud-new-farm-name">New farm name</label><input class="fi" id="afm-cloud-new-farm-name" value="${esc(FARM_SETTINGS.get().farmName || 'My Farm')}" maxlength="120"></div>
+          <div class="cloud-actions"><button class="btn-s" onclick="AFM_CLOUD.createFarmFromLocal()">Copy this device's records</button><button class="btn-s" onclick="AFM_CLOUD.createEmptyFarm()">Create empty farm</button></div>
+          <div class="fg cloud-join-row"><div class="fg"><label class="fl" for="afm-cloud-join-code">Invitation code</label><input class="fi" id="afm-cloud-join-code" autocomplete="off" placeholder="Paste one-time code"></div><button class="btn-s" onclick="AFM_CLOUD.acceptInvite()">Join farm</button></div>
+        </div>
+      </details>
+      ${isOwner ? `
+        <details class="cloud-section" data-cloud-section="invite" ${expandedSections.has('invite') ? 'open' : ''}>
+          <summary>Invite a partner</summary>
+          <div class="cloud-section-body">
+            <p class="cloud-help">Viewers can see all farm records but cannot edit. Editors can change all farm records.</p>
+            <div class="fg"><label class="fl" for="afm-cloud-invite-role">Access level</label><select class="fi" id="afm-cloud-invite-role"><option value="viewer" selected>Viewer · read-only (recommended)</option><option value="editor">Editor · full access</option></select></div>
+            <div class="fg"><label class="fl" for="afm-cloud-invite-email">Restrict invitation to email (optional)</label><input class="fi" type="email" id="afm-cloud-invite-email" placeholder="partner@example.com"></div>
+            <div class="cloud-actions"><button class="btn-p" onclick="AFM_CLOUD.createInvite()">Create share code</button><button class="btn-s" onclick="AFM_CLOUD.emailInvite()">Create email invitation</button></div>
+            <div id="afm-cloud-invite-result" class="cloud-result"></div>
+          </div>
+        </details>
+        <details class="cloud-section" data-cloud-section="members" ${expandedSections.has('members') ? 'open' : ''}>
+          <summary>Manage members <span class="cloud-count">${membersFarmId === selected ? farmMembers.length : '…'}</span></summary>
+          <div class="cloud-section-body"><div id="afm-cloud-members" class="cloud-member-list">${membersFarmId === selected ? memberRows || 'No other members.' : 'Loading members…'}</div></div>
+        </details>
+        <details class="cloud-section" data-cloud-section="recovery" ${expandedSections.has('recovery') ? 'open' : ''}>
+          <summary>Activity &amp; recovery</summary>
+          <div class="cloud-section-body"><p class="cloud-help">Review member activity and restore a previous farm snapshot.</p><button class="btn-s" onclick="AFM_CLOUD.showHistory()">Load activity &amp; versions</button><div id="afm-cloud-history" class="cloud-result"></div></div>
+        </details>
+        <details class="cloud-section cloud-danger-section" data-cloud-section="delete" ${expandedSections.has('delete') ? 'open' : ''}>
+          <summary>Danger zone · delete farm</summary>
+          <div class="cloud-section-body"><p class="cloud-help">Permanently deletes the shared farm and its recovery history. A local copy is saved first.</p><button class="btn-s cloud-danger-button" onclick="AFM_CLOUD.deleteFarm()">Delete this farm</button></div>
+        </details>` : membership ? `
+        <details class="cloud-section" data-cloud-section="recovery" ${expandedSections.has('recovery') ? 'open' : ''}>
+          <summary>Activity &amp; recovery</summary>
+          <div class="cloud-section-body"><p class="cloud-help">Review farm activity and recoverable versions.</p><button class="btn-s" onclick="AFM_CLOUD.showHistory()">Load activity &amp; versions</button><div id="afm-cloud-history" class="cloud-result"></div></div>
+        </details>
+        ${membership.role !== 'owner' ? '<button class="btn-s cloud-leave-button" onclick="AFM_CLOUD.leaveFarm()">Leave this farm</button>' : ''}` : ''}
       <div style="font-size:11px;margin-top:12px"><a href="mailto:adildasti@gmail.com?subject=Villicus%20account%20or%20farm%20data%20deletion">Request account or farm-data deletion</a></div>
     `;
     if(isOwner && membersFarmId !== selected) refreshFarmMembers(selected).catch(e => setStatus(friendlyCloudError(e), true));

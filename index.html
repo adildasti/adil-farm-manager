@@ -32,7 +32,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-96.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=perf-2026-11-29">
+<link rel="stylesheet" href="style.css?v=ui-2026-12-04">
 </head>
 <body>
 
@@ -1134,7 +1134,7 @@
 <!-- ===== DATA SYNC ===== -->
 <div class="page" id="page-datasync">
   <div class="ph"><div class="pt">Data Sync</div></div>
-  <div style="padding:0 12px 24px">
+  <div class="datasync-content">
 
     <div class="sync-status-grid">
       <div class="sync-status-card"><div class="sync-status-label">Storage</div><div class="sync-status-value" id="storage-engine-status">Checking...</div></div>
@@ -1188,7 +1188,7 @@
     </div>
 
     <!-- Reset -->
-    <div style="background:#fce4ec;border:1px solid #f8bbd0;border-radius:14px;padding:16px">
+    <div class="datasync-danger-card" style="background:#fce4ec;border:1px solid #f8bbd0;border-radius:14px;padding:16px">
       <div style="font-size:14px;font-weight:700;color:#880e4f;margin-bottom:4px">⚠️ Reset to Defaults</div>
       <div style="font-size:12px;color:#ad1457;margin-bottom:12px;line-height:1.5">Wipes all your data and restores the original sample data. Export a backup first.</div>
       <button onclick="resetToDefault()" style="width:100%;padding:12px;background:#fce4ec;color:#880e4f;border:1.5px solid #f48fb1;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;font-family:var(--fn)">🗑 Reset All Data</button>
@@ -1249,7 +1249,7 @@ function filterTasks(el, filter) {
 <script src="livestock-core.js"></script>
 <script src="livestock-intelligence.js"></script>
 <script src="cloud-sync.js"></script>
-<script src="app.js?v=perf-2026-11-29"></script>
+<script src="app.js?v=ui-2026-12-04"></script>
 <script src="khata.js"></script>
 <script src="bank-statement.js"></script>
 <script src="harvest-flow.js"></script>

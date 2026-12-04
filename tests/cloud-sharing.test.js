@@ -6,6 +6,9 @@ const path = require('node:path');
 const migration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '202612040001_shared_farms.sql'), 'utf8');
 const accessMigration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '202612040002_farm_access_and_recovery.sql'), 'utf8');
 const client = fs.readFileSync(path.join(__dirname, '..', 'cloud-sync.js'), 'utf8');
+const settings = fs.readFileSync(path.join(__dirname, '..', 'settings.js'), 'utf8');
+const appHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const styles = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf8');
 
 test('shared farm migration scopes workspace and snapshot reads to the authenticated member', () => {
   for (const table of ['farm_workspaces', 'farm_workspace_members', 'farm_workspace_snapshots', 'farm_workspace_invites']) {
@@ -73,6 +76,23 @@ test('cloud client defaults invitations to viewers and prevents viewer uploads',
   assert.match(client, /list_farm_workspace_history/);
   assert.match(client, /restore_farm_workspace_snapshot/);
   assert.match(client, /Replace the shared farm with this device/);
+});
+
+test('cloud settings group farm administration and keep authentication controls state-aware', () => {
+  assert.match(settings, /id="afm-cloud-auth-fields"/);
+  assert.match(settings, /id="afm-cloud-sign-in"/);
+  assert.match(client, /authFields\.hidden = signedIn/);
+  assert.match(client, /data-cloud-section="farm-setup"/);
+  assert.match(client, /data-cloud-section="invite"/);
+  assert.match(client, /data-cloud-section="members"/);
+  assert.match(settings, /never enter a Supabase admin or service-role key here/i);
+  assert.match(styles, /\.cloud-section>summary/);
+});
+
+test('Data Sync leaves clear space below reset controls for the fixed bottom navigation', () => {
+  assert.match(appHtml, /class="datasync-content"/);
+  assert.match(appHtml, /class="datasync-danger-card"/);
+  assert.match(styles, /\.datasync-content\{padding:0 12px calc\(110px \+ env\(safe-area-inset-bottom,0px\)\)\}/);
 });
 
 test('backend runbook documents staged, versioned migration and account deletion operations', () => {
