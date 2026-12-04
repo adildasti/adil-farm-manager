@@ -498,16 +498,18 @@ const FARM_SETTINGS = (() => {
 
       <!-- Accounts and Cloud Sync -->
       <div class="settings-card" id="st-cloud">
-        <div class="settings-card-title">☁️ Account &amp; Cloud Sync</div>
-        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:9px">Sign in, then choose a farm or create/join one. Owners can invite partners as read-only viewers (default) or editors. Viewers can read the entire farm, including financial records; editors can change all farm records. Sync is revision-checked, and the latest cloud versions can be reviewed or restored. Local records remain available offline.</div>
-        <div id="afm-cloud-status" style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:8px">Checking account…</div>
-        <div class="fg"><label class="fl">Email</label><input class="fi" type="email" id="st-cloud-email" placeholder="you@example.com" autocomplete="username"></div>
-        <div class="fg"><label class="fl">Password</label><input class="fi" type="password" id="st-cloud-password" placeholder="Password" autocomplete="current-password"></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn-p" onclick="AFM_CLOUD.signIn()">Sign In</button>
-          <button class="btn-s" onclick="AFM_CLOUD.signUp()">Create Account</button>
-          <button class="btn-s" onclick="AFM_CLOUD.signOut()">Sign Out</button>
-          <button class="btn-s" onclick="AFM_CLOUD.syncNow()">Sync Now</button>
+        <div class="settings-card-title">☁️ Cloud Account &amp; Farms</div>
+        <div class="cloud-settings-intro">Sign in to sync this device with a farm. Cloud connection details are managed by the app; never enter a Supabase admin or service-role key here. Local records remain available offline.</div>
+        <div id="afm-cloud-status" class="cloud-status-message" aria-live="polite">Checking account…</div>
+        <div class="cloud-auth-fields" id="afm-cloud-auth-fields">
+          <div class="fg"><label class="fl" for="st-cloud-email">Email</label><input class="fi" type="email" id="st-cloud-email" placeholder="you@example.com" autocomplete="username"></div>
+          <div class="fg"><label class="fl" for="st-cloud-password">Password</label><input class="fi" type="password" id="st-cloud-password" placeholder="Password" autocomplete="current-password"></div>
+        </div>
+        <div class="cloud-auth-actions">
+          <button class="btn-p" id="afm-cloud-sign-in" onclick="AFM_CLOUD.signIn()">Sign in</button>
+          <button class="btn-s" id="afm-cloud-sign-up" onclick="AFM_CLOUD.signUp()">Create account</button>
+          <button class="btn-s" id="afm-cloud-sync-now" onclick="AFM_CLOUD.syncNow()">Sync now</button>
+          <button class="btn-s" id="afm-cloud-sign-out" onclick="AFM_CLOUD.signOut()">Sign out</button>
         </div>
         <div id="afm-cloud-farms" style="margin-top:10px"></div>
         <div id="afm-cloud-conflict" style="margin-top:8px"></div>

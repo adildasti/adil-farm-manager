@@ -20,6 +20,14 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   }
   if(!appReady) { console.log('startup/runtime errors:',JSON.stringify([...new Set(errors)])); throw new Error('App or IndexedDB did not finish loading'); }
 
+  ev(`showPage('settings')`);
+  check('cloud sign-in settings show only relevant account actions', !w.document.getElementById('afm-cloud-auth-fields')?.hidden && !w.document.getElementById('afm-cloud-sign-in')?.hidden && w.document.getElementById('afm-cloud-sign-out')?.hidden);
+  ev(`showPage('datasync')`);
+  check('Data Sync reset action is visible and the floating add button does not cover it',
+    w.document.getElementById('page-datasync')?.classList.contains('active')
+      && !!w.document.querySelector('.datasync-danger-card')
+      && w.document.querySelector('.fab')?.style.display === 'none');
+
   // seed a field + an activity that references it
   ev(`S.fields=[{id:'f1',name:'Bans Wala',location:'Taunsa',acres:5,soil:'normal'}]; S.activities=[{id:'a1',type:'Fertilizer',fields:['Bans Wala'],amount:10000,unit:'money',ownerPct:50,partnerPct:50,paidBy:'owner',date:'2026-11-01'}]; S.partners=[{id:'p',name:'Partner',share:50},{id:'p2',name:'Second Partner',share:50}];`);
   const originalSeasonData = ev(`JSON.stringify({season:S.season,activities:S.activities})`);

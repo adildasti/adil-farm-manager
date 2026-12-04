@@ -1493,6 +1493,41 @@ html[data-theme="light"] .net-pill.offline{background:var(--status-danger-bg);co
 .alert-item.danger{background:var(--status-danger-bg)}
 .alert-item.info{background:var(--status-info-bg)}
 .ca-kpi-val.amber{color:var(--status-warn-ink)}
+
+/* Keep cloud administration scannable on phones and reveal advanced actions on demand. */
+.cloud-settings-intro,.cloud-status-message{font-size:13px;line-height:1.55;color:var(--g4);overflow-wrap:anywhere}
+.cloud-settings-intro{margin-bottom:10px}
+.cloud-status-message{margin:0 0 10px;padding:10px 11px;border:1px solid var(--line);border-radius:12px;background:var(--g0)}
+.cloud-auth-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:0 10px}
+.cloud-auth-actions,.cloud-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.cloud-auth-actions button,.cloud-actions button{flex:1 1 150px;margin:0}
+.cloud-account-summary,.cloud-help,.cloud-empty-note{font-size:12px;line-height:1.5;color:var(--g4);overflow-wrap:anywhere}
+.cloud-account-summary{margin:7px 0 10px}
+.cloud-empty-note{margin:8px 0}
+.cloud-section{margin-top:9px;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:var(--glass)}
+.cloud-section>summary{display:flex;min-height:46px;align-items:center;gap:8px;padding:10px 12px;color:var(--g7);font-size:13px;font-weight:760;cursor:pointer;list-style:none}
+.cloud-section>summary::-webkit-details-marker{display:none}
+.cloud-section>summary::after{content:"+";margin-left:auto;color:var(--accent-ink);font-size:18px;line-height:1}
+.cloud-section[open]>summary::after{content:"−"}
+.cloud-section-body{padding:0 12px 12px}
+.cloud-section-body>.fg{margin-top:8px}
+.cloud-section-body .cloud-help{margin:0 0 8px}
+.cloud-join-row{display:flex;align-items:flex-end;gap:8px;margin-top:8px}
+.cloud-join-row>.fg{flex:1;min-width:0;margin:0}
+.cloud-join-row>button{flex:0 0 auto}
+.cloud-result{margin-top:8px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.cloud-member-list{font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.cloud-count{margin-left:auto;padding:2px 8px;border:1px solid var(--line);border-radius:999px;color:var(--g4);font-size:11px}
+.cloud-danger-section{border-color:color-mix(in srgb,var(--rd) 45%,var(--line))}
+.cloud-danger-section>summary,.cloud-danger-button{color:var(--rd)!important}
+.cloud-leave-button{width:100%;margin-top:10px}
+.datasync-content{padding:0 12px calc(110px + env(safe-area-inset-bottom,0px))}
+.datasync-danger-card{scroll-margin-bottom:calc(120px + env(safe-area-inset-bottom,0px))}
+@media(max-width:420px){
+  .cloud-join-row{align-items:stretch;flex-direction:column}
+  .cloud-join-row>button{width:100%}
+  .cloud-auth-actions button,.cloud-actions button{flex:1 1 100%}
+}
 .inv-low{border-left-color:var(--status-warn-ink)}
 
 /* AI farm outlook: clear opt-in, readable dashboard brief, and low-clutter report actions. */
