@@ -308,8 +308,8 @@ function bankOpenTransactionForm(existing) {
   document.getElementById('generic-modal-body').innerHTML = `
     <div class="fg"><label class="fl">Bank account</label><select class="fsel" id="bank-tx-account">${accounts}</select></div>
     ${canEditKind ? `<div class="fg"><label class="fl">Transaction type</label><select class="fsel" id="bank-tx-kind" onchange="bankRefreshTransactionForm()"><option value="expense">Payment from bank</option><option value="income">Deposit to bank</option><option value="transfer">Transfer between my accounts</option></select></div>` : `<div class="settlement-detail-muted">${esc(bankKindLabel(tx))}</div>`}
-    <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="bank-tx-date" value="${esc(tx?.date || todayStr())}"></div>
-    <div class="fg" id="bank-tx-amount-wrap"><label class="fl">Amount</label><input class="fi" type="number" min="0.01" step="0.01" id="bank-tx-amount" value="${tx ? esc(tx.amount) : ''}"></div>
+    <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="bank-tx-date" value="${esc(tx?.date || todayStr())}" oninput="bankRefreshDuplicateHint()"></div>
+    <div class="fg" id="bank-tx-amount-wrap"><label class="fl">Amount</label><input class="fi" type="number" min="0.01" step="0.01" id="bank-tx-amount" value="${tx ? esc(tx.amount) : ''}" oninput="bankRefreshDuplicateHint()"></div>
     <div class="fg"><label class="fl">Description / reference</label><input class="fi" id="bank-tx-description" value="${esc(tx?.description || '')}" placeholder="Cheque no., transfer reference, payee"></div>
     <div id="bank-tx-classification"></div>
     <div id="bank-tx-error" class="settlement-detail-muted" style="color:var(--rd)"></div>
@@ -374,11 +374,14 @@ function bankRefreshTransactionLink() {
   }
   const targetKind = category === 'farm' ? 'activity' : 'khata';
   const direction = kind === 'income' ? 'in' : 'out';
-  const existing = targetKind === 'activity' ? bankEligibleActivities(kind) : [];
-  const selector = existing.length ? `<div class="fg"><label class="fl">Link to an existing ${targetKind === 'activity' ? 'farm ledger transaction' : 'Khata entry'} (optional)</label><select class="fsel" id="bank-tx-existing"><option value="">Create a new linked entry</option>${existing.map(row => `<option value="${esc(row.id)}">${esc(row.label)}</option>`).join('')}</select></div>` : '';
+  const existing = targetKind === 'activity' ? bankEligibleActivities(kind) : bankEligibleKhataEntries(kind);
+  const selector = bankExistingSelector(existing, targetKind === 'activity' ? 'farm ledger transaction' : 'Khata entry');
   if(targetKind === 'khata') {
     const parties = (S.khataParties || []).filter(p => !p.archived);
-    box.innerHTML = `<div class="fg"><label class="fl">${direction === 'out' ? 'Post payment to Khata party' : 'Post receipt to Khata party'}</label><select class="fsel" id="bank-tx-khata-party"><option value="">Choose party ledger</option>${parties.map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.type || 'Party')}</option>`).join('')}</select></div><div class="settlement-detail-muted">Saving creates a matching money entry in this party’s Khata ledger and links it to this bank movement.</div>`;
+    box.innerHTML = `${selector}<div id="bank-tx-new-link"><div class="fg"><label class="fl">${direction === 'out' ? 'Post payment to Khata party' : 'Post receipt to Khata party'}</label><select class="fsel" id="bank-tx-khata-party" onchange="bankRefreshDuplicateHint()"><option value="">Choose party ledger</option>${parties.map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.type || 'Party')}</option>`).join('')}</select></div><div class="settlement-detail-muted">Saving creates a matching money entry in this party’s Khata ledger and links it to this bank movement.</div></div><div id="bank-tx-dup-hint" class="settlement-detail-muted" style="color:var(--rd)"></div>`;
+    const khataSelect = document.getElementById('bank-tx-existing');
+    if(khataSelect) khataSelect.onchange = bankOnExistingChosen;
+    bankRefreshDuplicateHint();
     return;
   }
   if(kind === 'expense') {
@@ -467,14 +470,24 @@ function bankCreateActivityTransaction(activity, context) {
 
 function bankRenderPartnerTransactionFields(kind, box) {
   const selectedId = document.getElementById('bank-tx-partner')?.value || '';
+  const keepExisting = document.getElementById('bank-tx-existing')?.value || '';
+  const selector = bankExistingSelector(bankEligibleSettlements(kind), 'partner settlement');
   const options = (S.partners || []).map(p => `<option value="${esc(p.id)}" ${String(p.id) === String(selectedId) ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   const heading = kind === 'income' ? 'Partner paying into bank' : 'Partner receiving payment';
   const explanation = kind === 'income'
     ? 'The deposit is recorded in the bank and as a partner settlement, reducing the partner’s balance.'
     : 'The bank payment is recorded in the partner settlement account. Leave it unallocated or choose open items to apply it now.';
-  box.innerHTML = `<div class="fg"><label class="fl">${heading}</label><select class="fsel" id="bank-tx-partner" onchange="bankRenderPartnerTransactionFields(${jsq(kind)},document.getElementById('bank-tx-link-fields'))"><option value="">Choose farm partner</option>${options}</select></div>
+  box.innerHTML = `${selector}<div id="bank-tx-new-link"><div class="fg"><label class="fl">${heading}</label><select class="fsel" id="bank-tx-partner" onchange="bankRenderPartnerTransactionFields(${jsq(kind)},document.getElementById('bank-tx-link-fields'))"><option value="">Choose farm partner</option>${options}</select></div>
     <div class="settlement-detail-muted">${explanation}</div>
-    ${kind === 'expense' ? `<label class="kh-chk" style="margin-top:8px"><input type="checkbox" id="bank-tx-allocate-partner" onchange="bankRenderPartnerAllocationChoices()">Apply to selected open settlement items now</label><div id="bank-tx-partner-items"></div>` : ''}`;
+    ${kind === 'expense' ? `<label class="kh-chk" style="margin-top:8px"><input type="checkbox" id="bank-tx-allocate-partner" onchange="bankRenderPartnerAllocationChoices()">Apply to selected open settlement items now</label><div id="bank-tx-partner-items"></div>` : ''}</div><div id="bank-tx-dup-hint" class="settlement-detail-muted" style="color:var(--rd)"></div>`;
+  const existingSelect = document.getElementById('bank-tx-existing');
+  if(existingSelect) {
+    existingSelect.value = keepExisting;
+    existingSelect.onchange = bankOnExistingChosen;
+    const wrap = document.getElementById('bank-tx-new-link');
+    if(wrap) wrap.style.display = keepExisting ? 'none' : '';
+  }
+  bankRefreshDuplicateHint();
   if(kind === 'expense' && document.getElementById('bank-tx-allocate-partner')?.checked) bankRenderPartnerAllocationChoices();
 }
 
@@ -605,6 +618,100 @@ function bankDetachLinkedInputPurchase(purchaseId) {
   if(purchase) { delete purchase.bankTransactionId; delete purchase.bankAccountId; }
 }
 
+function bankExistingSelector(rows, noun) {
+  if(!rows.length) return '';
+  return `<div class="fg"><label class="fl">Link to an existing ${esc(noun)} (optional)</label><select class="fsel" id="bank-tx-existing"><option value="">Create a new linked entry</option>${rows.map(row => `<option value="${esc(row.id)}">${esc(row.label)}</option>`).join('')}</select><div class="settlement-detail-muted">Linking adds this bank movement to the existing record. Nothing new is created.</div></div>`;
+}
+
+// Khata money entries that can still be matched to a bank movement. Money out = sign +1, money in = sign -1.
+// Adjustments, write-offs and waivers are not money movements, so they are never offered.
+function bankEligibleKhataEntries(kind) {
+  const sign = kind === 'income' ? -1 : 1;
+  return (S.khataEntries || []).filter(entry => (entry.mode || 'money') === 'money' && !entry.writeoff
+      && Number(entry.sign) === sign && Number(entry.amount) > 0 && !entry.bankTransactionId)
+    .map(entry => {
+      const party = (S.khataParties || []).find(p => String(p.id) === String(entry.partyId));
+      return {id:entry.id, partyId:entry.partyId, amount:bankMoney(Number(entry.amount) || 0), date:entry.date || '',
+        label:`${fmtDate(entry.date)} · ${party ? party.name : 'Khata party'} · ${fmtRs(entry.amount)}${entry.note ? ' · ' + entry.note : ''}`};
+    })
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+}
+
+// Partner settlements that can still be matched to a bank movement. Grain transfers have no PKR value and are skipped.
+function bankEligibleSettlements(kind) {
+  const from = kind === 'income' ? 'partner' : 'owner';
+  return (S.settlements || []).filter(row => row.from === from && !row.harvestTransfer
+      && Number(row.amount) > 0 && !row.bankTransactionId)
+    .map(row => {
+      const partner = (S.partners || []).find(p => String(p.id) === String(row.partnerId));
+      return {id:row.id, partnerId:row.partnerId, amount:bankMoney(Number(row.amount) || 0), date:row.date || '',
+        label:`${fmtDate(row.date)} · ${partner ? partner.name : 'Partner'} · ${fmtRs(row.amount)}${row.note ? ' · ' + row.note : ''}`};
+    })
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+}
+
+function bankExistingRows(kind, category) {
+  return category === 'khata' ? bankEligibleKhataEntries(kind) : category === 'partner' ? bankEligibleSettlements(kind) : [];
+}
+
+// The opening balance already contains everything that happened up to its date, so linking an older payment
+// to the same account would subtract it a second time.
+function bankOpeningDate(accountId) {
+  const dates = (S.bankTransactions || []).filter(tx => tx.kind === 'opening' && String(tx.accountId) === String(accountId)).map(tx => String(tx.date || ''));
+  return dates.length ? dates.sort()[0] : '';
+}
+
+function bankDayDiff(a, b) {
+  const da = Date.parse(`${a}T00:00:00Z`), db = Date.parse(`${b}T00:00:00Z`);
+  return Number.isFinite(da) && Number.isFinite(db) ? Math.abs(da - db) / 86400000 : Infinity;
+}
+
+// Unlinked records with the same amount, within one day, and (when a party is chosen) the same party.
+function bankDuplicateCandidates(kind, category, values) {
+  const amount = bankMoney(Number(values.amount) || 0);
+  if(!(amount > 0) || !values.date) return [];
+  const partyId = category === 'khata' ? values.partyId : values.partnerId;
+  return bankExistingRows(kind, category).filter(row => Math.abs(row.amount - amount) < 0.005
+    && bankDayDiff(row.date, values.date) <= 1
+    && (!partyId || String(row.partyId) === String(partyId)));
+}
+
+function bankFormDuplicateValues() {
+  return {amount:Number(document.getElementById('bank-tx-amount')?.value) || 0,
+    date:document.getElementById('bank-tx-date')?.value || '',
+    partyId:document.getElementById('bank-tx-khata-party')?.value || '',
+    partnerId:document.getElementById('bank-tx-partner')?.value || ''};
+}
+
+function bankRefreshDuplicateHint() {
+  const hint = document.getElementById('bank-tx-dup-hint');
+  if(!hint) return;
+  const kind = document.getElementById('bank-tx-kind')?.value || 'expense';
+  const category = document.getElementById('bank-tx-category')?.value || '';
+  const chosen = document.getElementById('bank-tx-existing')?.value || '';
+  const found = chosen ? [] : bankDuplicateCandidates(kind, category, bankFormDuplicateValues());
+  hint.textContent = found.length
+    ? `⚠ This already looks recorded: ${found.map(row => row.label).join('; ')}. Choose it in the list above to link it instead of creating a second entry.`
+    : '';
+}
+
+// Choosing an existing record fills in its amount and date, hides the "create new" fields and checks for duplicates.
+function bankOnExistingChosen() {
+  const select = document.getElementById('bank-tx-existing');
+  if(!select) return;
+  const kind = document.getElementById('bank-tx-kind')?.value || 'expense';
+  const category = document.getElementById('bank-tx-category')?.value || '';
+  const row = select.value ? bankExistingRows(kind, category).find(item => String(item.id) === String(select.value)) : null;
+  const wrap = document.getElementById('bank-tx-new-link');
+  if(wrap) wrap.style.display = select.value ? 'none' : '';
+  if(row) {
+    const amountInput = document.getElementById('bank-tx-amount'), dateInput = document.getElementById('bank-tx-date');
+    if(amountInput) amountInput.value = row.amount;
+    if(dateInput && row.date) dateInput.value = row.date;
+  }
+  bankRefreshDuplicateHint();
+}
+
 function bankEligibleActivities(kind) {
   const expectedType = kind === 'income' ? 'Sale' : '';
   return (S.activities || []).filter(activity => afmIsMoneyActivity(activity)
@@ -660,13 +767,31 @@ function bankSaveTransaction(transactionId) {
     if(!linked) return fail('That farm ledger entry is already linked or no longer available.');
     if(Math.abs(linked.amount - amount) > 0.005) return fail(`Enter the exact ledger amount (${fmtRs(linked.amount)}) to link this transaction.`);
     linkType = 'activity'; linkId = existingId; linkMode = 'existing';
+  } else if(category === 'khata' && existingId) {
+    const linked = bankEligibleKhataEntries(kind).find(row => String(row.id) === String(existingId));
+    if(!linked) return fail('That Khata entry is already linked, is not a money entry in this direction, or no longer exists.');
+    if(Math.abs(linked.amount - amount) > 0.005) return fail(`Enter the exact Khata amount (${fmtRs(linked.amount)}) to link this transaction.`);
+    if(linked.date && String(linked.date) !== String(date)) return fail(`The Khata entry is dated ${fmtDate(linked.date)}. Use the same date to link it.`);
+    if(bankOpeningDate(accountId) && String(date) < bankOpeningDate(accountId)) return fail(`This account's opening balance is dated ${fmtDate(bankOpeningDate(accountId))} and already includes earlier payments. Link it to a different account or leave it unlinked.`);
+    linkType = 'khata'; linkId = existingId; linkMode = 'existing';
   } else if(category === 'khata') {
     const partyId = document.getElementById('bank-tx-khata-party')?.value || '';
     if(!partyId || !(S.khataParties || []).some(p => String(p.id) === String(partyId) && !p.archived)) return fail('Choose a Khata party.');
+    const similar = bankDuplicateCandidates(kind, 'khata', {amount, date, partyId});
+    if(similar.length && !confirm(`This looks like it is already in Khata:\n\n${similar.map(row => row.label).join('\n')}\n\nCreating another entry would count it twice. Press Cancel and choose it from the "link to an existing" list instead, or OK to create a new entry anyway.`)) return;
     linkType = 'khata'; linkMode = 'created';
+  } else if(category === 'partner' && existingId) {
+    const linked = bankEligibleSettlements(kind).find(row => String(row.id) === String(existingId));
+    if(!linked) return fail('That partner settlement is already linked, is in the other direction, or no longer exists.');
+    if(Math.abs(linked.amount - amount) > 0.005) return fail(`Enter the exact settlement amount (${fmtRs(linked.amount)}) to link this transaction.`);
+    if(linked.date && String(linked.date) !== String(date)) return fail(`The settlement is dated ${fmtDate(linked.date)}. Use the same date to link it.`);
+    if(bankOpeningDate(accountId) && String(date) < bankOpeningDate(accountId)) return fail(`This account's opening balance is dated ${fmtDate(bankOpeningDate(accountId))} and already includes earlier payments. Link it to a different account or leave it unlinked.`);
+    linkType = 'settlement'; linkId = existingId; linkMode = 'existing';
   } else if(category === 'partner') {
     const partnerId = document.getElementById('bank-tx-partner')?.value || '';
     if(!partnerId || !(S.partners || []).some(p => String(p.id) === String(partnerId))) return fail('Choose a farm partner.');
+    const similar = bankDuplicateCandidates(kind, 'partner', {amount, date, partnerId});
+    if(similar.length && !confirm(`This looks like it is already recorded as a partner settlement:\n\n${similar.map(row => row.label).join('\n')}\n\nCreating another would count it twice. Press Cancel and choose it from the "link to an existing" list instead, or OK to create a new settlement anyway.`)) return;
     linkType = 'settlement'; linkMode = 'created';
   } else if(category === 'farm') {
     linkType = 'activity'; linkMode = 'created';
@@ -742,6 +867,15 @@ function bankSaveTransaction(transactionId) {
       entry.method = 'Bank transfer';
       entry.bankTransactionId = next.id;
       entry.bankAccountId = accountId;
+      if(!description) next.description = (direction === 'out' ? 'Paid to ' : 'Received from ') + ((S.khataParties || []).find(p => String(p.id) === String(entry.partyId))?.name || 'Khata party');
+    }
+  } else if(linkMode === 'existing' && linkType === 'settlement') {
+    const settlement = (S.settlements || []).find(row => String(row.id) === String(linkId));
+    if(settlement) {
+      settlement.bankTransactionId = next.id;
+      settlement.bankAccountId = accountId;
+      next.partnerId = settlement.partnerId;
+      if(!description) next.description = (direction === 'out' ? 'Paid to ' : 'Received from ') + ((S.partners || []).find(p => String(p.id) === String(settlement.partnerId))?.name || 'partner');
     }
   }
   if(before) bankInvalidateReconciliations(before.accountId, before.date);

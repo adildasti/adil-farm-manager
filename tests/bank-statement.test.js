@@ -22,7 +22,8 @@ function makeBank(S, elements = {}) {
       'bankSyncLinkedKhataEntry','bankDetachLinkedKhataEntry','bankInvalidateReconciliations','bankRenderDashboardBalance','bankUnlinkTransaction',
       'bankSyncLinkedSettlement','bankDetachLinkedSettlement','bankValidateInputPurchaseContext','bankCreateInputPurchaseTransaction',
       'bankSyncLinkedInputPurchase','bankDetachLinkedInputPurchase','bankDeleteTransaction',
-      'bankOpenAddActivity','bankValidateActivityContext','bankCreateActivityTransaction'],
+      'bankOpenAddActivity','bankValidateActivityContext','bankCreateActivityTransaction',
+      'bankEligibleKhataEntries','bankEligibleSettlements','bankExistingRows','bankOpeningDate','bankDayDiff','bankDuplicateCandidates'],
     {statements:[/const BANK_PAYABLE_ACTIVITY_TYPES/],globals:{
       openAddActivity:elements.openAddActivity,
       S, document:{getElementById:id=>nodes[id] || null,querySelectorAll:()=>elements.selectedSettlementItems||[]},
