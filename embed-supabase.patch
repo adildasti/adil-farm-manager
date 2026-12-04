@@ -1,0 +1,84 @@
+diff --git a/cloud-sync.js b/cloud-sync.js
+index 9f6ea83..c77c470 100644
+--- a/cloud-sync.js
++++ b/cloud-sync.js
+@@ -1,6 +1,12 @@
+ // Villicus account and optimistic, per-user farm snapshot sync.
+ // Auth tokens live only in this device's localStorage and are never put in backups.
+ const AFM_CLOUD = (() => {
++  // ===== YOUR SUPABASE PROJECT (edit these two lines) =====
++  // Both values are public by design (row-level security protects the data).
++  // NEVER put the "secret" or "service_role" key here.
++  const SUPABASE_URL = 'https://YOUR-PROJECT-ID.supabase.co';
++  const SUPABASE_KEY = 'sb_publishable_YOUR_KEY_HERE';
++  // =========================================================
+   const SESSION_KEY = 'agrivanta_cloud_session_v1';
+   let session = readSession();
+   let syncTimer = null;
+@@ -18,7 +24,10 @@ const AFM_CLOUD = (() => {
+   }
+   function config() {
+     const s = typeof FARM_SETTINGS !== 'undefined' ? FARM_SETTINGS.get() : {};
+-    return {url:String(s.supabaseUrl || '').replace(/\/$/, ''), key:String(s.supabaseAnonKey || '')};
++    const builtIn = !SUPABASE_URL.includes('YOUR-PROJECT-ID') && !SUPABASE_KEY.includes('YOUR_KEY_HERE');
++    return builtIn
++      ? {url:SUPABASE_URL.replace(/\/$/, ''), key:SUPABASE_KEY}
++      : {url:String(s.supabaseUrl || '').replace(/\/$/, ''), key:String(s.supabaseAnonKey || '')};
+   }
+   function activeUser() { return session?.user || null; }
+   function esc(value) { return String(value || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+@@ -32,15 +41,15 @@ const AFM_CLOUD = (() => {
+     const conflict = document.getElementById('afm-cloud-conflict');
+     if(status) {
+       status.textContent = !cfg.url || !cfg.key
+-        ? 'Add a Supabase project URL and publishable key. The SQL migration in supabase/migrations creates the private farm storage table.'
++        ? 'Cloud sync is not set up yet. The app developer must add the Supabase URL and key in cloud-sync.js.'
+         : activeUser() ? `Signed in as ${activeUser().email || 'account'}. Sync is protected by row-level security.`
+-        : 'Cloud project configured. Sign in or create an account to sync.';
++        : 'Sign in or create an account to sync your farm across devices.';
+     }
+     if(conflict) conflict.innerHTML = conflictText ? `<div style="background:var(--al);border-radius:8px;padding:9px;font-size:12px;color:#856404">${esc(conflictText)}<div style="display:flex;gap:8px;margin-top:8px"><button class="btn-p" onclick="AFM_CLOUD.syncNow('download')">Use Cloud Copy</button><button class="btn-s" onclick="AFM_CLOUD.syncNow('upload')">Replace Cloud Copy</button></div></div>` : '';
+   }
+   function requireConfig() {
+     const cfg = config();
+-    if(!cfg.url || !cfg.key) throw new Error('Save your Supabase project URL and publishable key first.');
++    if(!cfg.url || !cfg.key) throw new Error('Cloud sync is not configured in this app build.');
+     return cfg;
+   }
+   async function api(path, options = {}, useAuth = true, retry = true) {
+diff --git a/settings.js b/settings.js
+index b4b668e..7df330c 100644
+--- a/settings.js
++++ b/settings.js
+@@ -485,11 +485,7 @@ const FARM_SETTINGS = (() => {
+       <!-- Accounts and Cloud Sync -->
+       <div class="settings-card">
+         <div class="settings-card-title">☁️ Account &amp; Cloud Sync</div>
+-        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:9px">Create an account with your Supabase project to sync this farm across devices. Your farm data remains available offline.</div>
+-        <div class="fg"><label class="fl">Supabase Project URL</label><input class="fi" id="st-cloud-url" value="${esc(s.supabaseUrl||'')}" placeholder="https://your-project.supabase.co" autocomplete="url"></div>
+-        <div class="fg"><label class="fl">Supabase Publishable / Anon Key</label><input class="fi" id="st-cloud-key" value="${esc(s.supabaseAnonKey||'')}" placeholder="sb_publishable_…" autocomplete="off"></div>
+-        <button class="btn-p mt8" onclick="FARM_SETTINGS.saveCloudConfig()">Save Cloud Project</button>
+-        <div style="border-top:1px solid var(--g1);margin:12px 0"></div>
++        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:9px">Create an account to sync this farm across your devices. Your farm data remains available offline.</div>
+         <div id="afm-cloud-status" style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:8px">Checking account…</div>
+         <div class="fg"><label class="fl">Email</label><input class="fi" type="email" id="st-cloud-email" placeholder="you@example.com" autocomplete="username"></div>
+         <div class="fg"><label class="fl">Password</label><input class="fi" type="password" id="st-cloud-password" placeholder="Password" autocomplete="current-password"></div>
+@@ -674,18 +670,9 @@ const FARM_SETTINGS = (() => {
+     saveIdentity,
+     onKnowledgeRegionChange,
+     saveLocation,
+-    saveCloudConfig,
+     renderSettingsPage,
+     maybeShowSetupPrompt,
+   };
+ 
+-  function saveCloudConfig() {
+-    const supabaseUrl = document.getElementById('st-cloud-url')?.value?.trim() || '';
+-    const supabaseAnonKey = document.getElementById('st-cloud-key')?.value?.trim() || '';
+-    if(supabaseUrl && !/^https:\/\//i.test(supabaseUrl)) { if(typeof toast==='function') toast('⚠️ Use an HTTPS Supabase project URL'); return; }
+-    setAll({supabaseUrl:supabaseUrl.replace(/\/$/,''), supabaseAnonKey});
+-    if(typeof AFM_CLOUD!=='undefined') AFM_CLOUD.renderControls();
+-    if(typeof toast==='function') toast('✅ Cloud project settings saved');
+-  }
+ 
+ })();
