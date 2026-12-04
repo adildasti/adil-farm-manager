@@ -359,6 +359,13 @@ function khSetType(v) { khTypeFilter = v; renderKhata(); }
 function khSetSort(v) { khSort = v; renderKhata(); }
 
 function renderKhata(keepFocus) {
+  if(typeof AFM_CLOUD !== 'undefined' && !AFM_CLOUD.canViewPrivateFinance()) {
+    ['kh-summary','kh-filters','kh-type','kh-sort','kh-list'].forEach(id => {
+      const el = document.getElementById(id);
+      if(el) el.innerHTML = '';
+    });
+    return;
+  }
   khEnsure();
   const t = khTotals();
   const sum = document.getElementById('kh-summary');
@@ -444,6 +451,7 @@ function khPeriodLabel() {
 }
 
 function renderKhataParty(keepFocus) {
+  if(typeof AFM_CLOUD !== 'undefined' && !AFM_CLOUD.canViewPrivateFinance()) return;
   const p = khParty(khCurParty);
   const body = document.getElementById('kh-party-body');
   if(!body) return;

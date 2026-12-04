@@ -4,6 +4,7 @@ const { load } = require('./helpers');
 
 function makeBank(S, elements = {}) {
   let id = 0;
+  if(!Array.isArray(S.personalExpenses)) S.personalExpenses = [];
   const defaults = {
     'bank-tx-amount': {value:'125.50'},
     'bank-tx-date': {value:'2026-12-01'},
@@ -16,7 +17,7 @@ function makeBank(S, elements = {}) {
     'page-khata': {classList:{contains:()=>false}},
   };
   const nodes = {...defaults, ...elements};
-  return load('bank-statement.js',
+  const bank = load('bank-statement.js',
     ['bankEnsure','bankMoney','bankAccount','bankTransaction','bankTransactionEffect','bankAccountBalance',
       'bankTotalBalance','bankTransactionBase','bankSaveTransaction','bankSyncLinkedActivity','bankDetachLinkedActivity',
       'bankSyncLinkedKhataEntry','bankDetachLinkedKhataEntry','bankInvalidateReconciliations','bankRenderDashboardBalance','bankUnlinkTransaction',
@@ -30,13 +31,25 @@ function makeBank(S, elements = {}) {
       S, document:{getElementById:id=>nodes[id] || null,querySelectorAll:()=>elements.selectedSettlementItems||[]},
       uid:()=>`id${++id}`, todayStr:()=> '2026-12-01', afmRoundMoney:value=>Math.round(Number(value)*100)/100,
       afmIsMoneyActivity:activity=>activity.unit==='money',
+      bankCanViewPrivateFinance:()=>true,
       save(){}, closeGenericModal(){}, bankSelectAccount(){}, bankRenderPage(){}, renderLedger(){}, renderDashIfActive(){},renderSettlementPage(){},
       confirm:elements.confirm || (()=>true), INPUT_PURCHASES:elements.inputPurchasesApi,
       recordAuditTrail(){}, toast(){}, fmtRs:value=>`Rs ${value}`, fmtDate:value=>value,
     }});
+  const expenses = load('personal-expenses.js',
+    ['personalExpenseForBankTransaction','personalExpenseNormalizeTags','personalExpenseUpsertFromBank'],
+    {globals:{
+      S,
+      PERSONAL_EXPENSE_CATEGORIES:['Food','Household','Transport','Health','Education','Clothing','Entertainment','Other'],
+      uid:()=>`expense${++id}`,
+      bankTransaction:transactionId=>S.bankTransactions.find(tx=>String(tx.id)===String(transactionId))||null,
+    }});
+  bank.personalExpenseForBankTransaction = expenses.personalExpenseForBankTransaction;
+  bank.personalExpenseUpsertFromBank = expenses.personalExpenseUpsertFromBank;
+  return bank;
 }
 
-test('new personal expense is saved as a bank-only outgoing transaction', () => {
+test('new personal expense creates a linked private expense record and reduces the bank balance', () => {
   const S = {bankAccounts:[{id:'a1',name:'Farm account'}],bankTransactions:[],bankReconciliations:[],khataParties:[],khataEntries:[],activities:[]};
   const bank = makeBank(S);
   bank.bankSaveTransaction('');
@@ -44,7 +57,40 @@ test('new personal expense is saved as a bank-only outgoing transaction', () => 
   assert.equal(S.bankTransactions[0].kind,'personal');
   assert.equal(S.bankTransactions[0].category,'personal');
   assert.equal(S.bankTransactions[0].amount,125.5);
+  assert.equal(S.bankTransactions[0].linkType,'personalExpense');
+  assert.equal(S.personalExpenses.length,1);
+  assert.equal(S.personalExpenses[0].bankTransactionId,S.bankTransactions[0].id);
+  assert.equal(S.personalExpenses[0].amount,125.5);
+  assert.equal(S.personalExpenses[0].category,'Other');
   assert.equal(bank.bankAccountBalance('a1'),-125.5);
+});
+
+test('personal bank payments before an account opening balance are refused', () => {
+  const S = {
+    bankAccounts:[{id:'a1',name:'Farm account'}],
+    bankTransactions:[{id:'opening',accountId:'a1',kind:'opening',direction:'in',amount:500,date:'2026-12-02'}],
+    bankReconciliations:[],khataParties:[],khataEntries:[],activities:[],
+  };
+  const bank = makeBank(S);
+  bank.bankSaveTransaction('');
+  assert.equal(S.bankTransactions.length,1);
+  assert.equal(S.personalExpenses.length,0);
+});
+
+test('changing a personal bank payment to another category removes its personal-register counterpart', () => {
+  const S = {bankAccounts:[{id:'a1',name:'Farm account'}],bankTransactions:[],bankReconciliations:[],khataParties:[],khataEntries:[],activities:[]};
+  const initial = makeBank(S);
+  initial.bankSaveTransaction('');
+  const transaction = S.bankTransactions[0];
+  assert.equal(S.personalExpenses.length,1);
+  const edited = makeBank(S, {
+    'bank-tx-kind':{value:'expense'},
+    'bank-tx-category':{value:'other'},
+  });
+  edited.bankSaveTransaction(transaction.id);
+  assert.equal(transaction.category,'other');
+  assert.equal(transaction.linkType,'');
+  assert.equal(S.personalExpenses.length,0);
 });
 
 test('bank-linked ledger edits synchronize amount and date but protect reconciled statement rows', () => {

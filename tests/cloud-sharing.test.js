@@ -5,6 +5,7 @@ const path = require('node:path');
 
 const migration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '202612040001_shared_farms.sql'), 'utf8');
 const accessMigration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '202612040002_farm_access_and_recovery.sql'), 'utf8');
+const privateFinanceMigration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '202612040003_private_finance.sql'), 'utf8');
 const client = fs.readFileSync(path.join(__dirname, '..', 'cloud-sync.js'), 'utf8');
 const settings = fs.readFileSync(path.join(__dirname, '..', 'settings.js'), 'utf8');
 const appHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
@@ -63,6 +64,24 @@ test('farm snapshot recovery is member-protected, bounded, attributed, and resto
   assert.match(accessMigration, /return public\.save_farm_workspace_snapshot\(p_farm_id, v_state, v_current\.revision, 'restore'\)/);
   assert.match(accessMigration, /create or replace function public\.list_farm_workspace_activity/);
   assert.match(accessMigration, /where farm_id = p_farm_id and user_id = v_user\s*\)\s*then\s*raise exception 'Farm membership required'/);
+});
+
+test('bank, Khata, and personal expenses are isolated per member from shared snapshots and history', () => {
+  assert.match(privateFinanceMigration, /primary key \(farm_id, user_id\)/);
+  assert.match(privateFinanceMigration, /alter table public\.farm_workspace_private_finance enable row level security/);
+  assert.match(privateFinanceMigration, /where farm_id = p_farm_id and user_id = v_user/);
+  assert.match(privateFinanceMigration, /farm_workspace_private_finance_state\(fs\.state\)/);
+  assert.match(privateFinanceMigration, /update public\.farm_workspace_snapshots[\s\S]*farm_workspace_public_state\(state\)/);
+  assert.match(privateFinanceMigration, /update public\.farm_workspace_snapshot_history[\s\S]*farm_workspace_public_state\(state\)/);
+  assert.match(privateFinanceMigration, /before insert or update of state on public\.farm_workspace_snapshots/);
+  assert.match(privateFinanceMigration, /before insert or update of state on public\.farm_workspace_snapshot_history/);
+  assert.match(privateFinanceMigration, /save_farm_workspace_member_private_finance/);
+  assert.match(accessMigration, /role in \('owner', 'editor'\)/);
+  assert.match(client, /'bankAccounts','bankTransactions','bankReconciliations','khataParties','khataEntries','personalExpenses'/);
+  assert.match(client, /get_farm_workspace_private_finance/);
+  assert.match(client, /save_farm_workspace_member_private_finance/);
+  assert.match(client, /membership\?\.role === 'viewer' && mode !== 'download'[\s\S]*savePrivateFinance/);
+  assert.match(client, /farm:publicFarmCopy\(farm\)/);
 });
 
 test('cloud client defaults invitations to viewers and prevents viewer uploads', () => {

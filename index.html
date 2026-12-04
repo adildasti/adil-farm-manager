@@ -285,9 +285,10 @@
   <div class="sh"><div class="st">Finance Workspace</div></div>
   <div class="erp-hub-grid">
     <button class="erp-hub-card" onclick="showPage('ledger')"><span>Ledger</span><small>All revenue and cost entries</small></button>
-    <button class="erp-hub-card" onclick="showPage('bank-statement')"><span>Bank Statement</span><small>Account balances, bank transactions, transfers, and reconciliation</small></button>
+    <button class="erp-hub-card" id="finance-bank-card" onclick="showPage('bank-statement')"><span>Bank Statement</span><small>Account balances, bank transactions, transfers, and reconciliation</small></button>
+    <button class="erp-hub-card" id="finance-personal-expenses-card" onclick="showPage('personal-expenses')"><span>Personal Expenses</span><small>Your private spending, categories, tags, and exports</small></button>
     <button class="erp-hub-card" onclick="showPage('cashflow')"><span>Cashflow</span><small>Monthly movement, vendors, and outstanding amounts</small></button>
-    <button class="erp-hub-card" onclick="showPage('khata')"><span>Khata</span><small>Money owed to you and by you: collections, loans, interest, forecast</small></button>
+    <button class="erp-hub-card" id="finance-khata-card" onclick="showPage('khata')"><span>Khata</span><small>Money owed to you and by you: collections, loans, interest, forecast</small></button>
     <button class="erp-hub-card" onclick="showPage('settlement')"><span>Settlement</span><small>Partner balances and payment settlement</small></button>
     <button class="erp-hub-card" onclick="showPage('cycle-analytics')"><span>Profitability</span><small>Cycle, field, and season P&amp;L</small></button>
   </div>
@@ -729,6 +730,11 @@
 <!-- ===== BANK STATEMENT ===== -->
 <div class="page" id="page-bank-statement">
   <div id="bank-statement-root" style="padding-bottom:80px"></div>
+</div>
+
+<!-- ===== PERSONAL EXPENSES ===== -->
+<div class="page" id="page-personal-expenses">
+  <div id="personal-expenses-root" style="padding-bottom:80px"></div>
 </div>
 
 <!-- ===== CASHFLOW ===== -->
@@ -1260,6 +1266,7 @@ if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.is
 <script src="app.js?v=ui-2026-12-04"></script>
 <script src="khata.js"></script>
 <script src="bank-statement.js"></script>
+<script src="personal-expenses.js"></script>
 <script src="harvest-flow.js"></script>
 <script src="seed-grain.js"></script>
 <script src="partner-reconciliation.js"></script>
