@@ -499,7 +499,7 @@ const FARM_SETTINGS = (() => {
       <!-- Accounts and Cloud Sync -->
       <div class="settings-card" id="st-cloud">
         <div class="settings-card-title">☁️ Account &amp; Cloud Sync</div>
-        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:9px">Create an account with your Supabase project to sync this farm across devices. Your farm data remains available offline.</div>
+        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:9px">Create or join farms and share the complete farm record with partners. Every member can read and edit all records; changes sync across signed-in devices. Local data stays available offline.</div>
         <div class="fg"><label class="fl">Supabase Project URL</label><input class="fi" id="st-cloud-url" value="${esc(s.supabaseUrl||'')}" placeholder="https://your-project.supabase.co" autocomplete="url"></div>
         <div class="fg"><label class="fl">Supabase Publishable / Anon Key</label><input class="fi" id="st-cloud-key" value="${esc(s.supabaseAnonKey||'')}" placeholder="sb_publishable_…" autocomplete="off"></div>
         <button class="btn-p mt8" onclick="FARM_SETTINGS.saveCloudConfig()">Save Cloud Project</button>
@@ -513,6 +513,7 @@ const FARM_SETTINGS = (() => {
           <button class="btn-s" onclick="AFM_CLOUD.signOut()">Sign Out</button>
           <button class="btn-s" onclick="AFM_CLOUD.syncNow()">Sync Now</button>
         </div>
+        <div id="afm-cloud-farms" style="margin-top:10px"></div>
         <div id="afm-cloud-conflict" style="margin-top:8px"></div>
       </div>
 
