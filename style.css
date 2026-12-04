@@ -1627,3 +1627,12 @@ html[data-theme="light"] .net-pill.offline{background:var(--status-danger-bg);co
 .bank-dashboard-accounts>span{display:flex;gap:5px;align-items:center}
 .bank-dashboard-accounts b{color:var(--g7);font-size:11px}
 .bank-dashboard-empty{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.personal-expense-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:0 12px 10px}
+.personal-expense-controls>.fi,.personal-expense-controls>.fsel{flex:1 1 180px;min-width:145px}
+.personal-expense-date{display:flex;align-items:center;gap:6px;color:var(--g4);font-size:12px}
+.personal-expense-date .fi{width:auto;min-width:135px}
+.personal-expense-list{padding:0 12px 24px}
+.personal-expense-row{display:flex;width:100%;justify-content:space-between;align-items:center;gap:12px;padding:12px;border:1px solid var(--g1);border-radius:10px;margin-bottom:7px;background:var(--card);color:var(--g7);text-align:left;cursor:pointer}
+.personal-expense-row>span{display:flex;flex-direction:column;gap:4px;min-width:0}
+.personal-expense-row small{color:var(--g4);font-size:11px;overflow-wrap:anywhere}
+.personal-expense-row strong{white-space:nowrap;color:var(--rd)}

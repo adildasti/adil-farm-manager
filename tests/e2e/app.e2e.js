@@ -419,8 +419,8 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   check('error log records uncaught errors', /boom test/.test(ev(`afmErrorLogText()`)));
 
   // Bank register: multiple accounts, a separate personal withdrawal, transfers, and reconciliation.
-  const bankBackup = ev(`JSON.stringify({bankAccounts:S.bankAccounts,bankTransactions:S.bankTransactions,bankReconciliations:S.bankReconciliations,activities:S.activities,khataParties:S.khataParties,khataEntries:S.khataEntries,settlements:S.settlements,partners:S.partners,inputCatalog:S.inputCatalog,inputPurchases:S.inputPurchases,inventory:S.inventory})`);
-  ev(`S.bankAccounts=[]; S.bankTransactions=[]; S.bankReconciliations=[]; showPage('finance')`);
+  const bankBackup = ev(`JSON.stringify({bankAccounts:S.bankAccounts,bankTransactions:S.bankTransactions,bankReconciliations:S.bankReconciliations,personalExpenses:S.personalExpenses,activities:S.activities,khataParties:S.khataParties,khataEntries:S.khataEntries,settlements:S.settlements,partners:S.partners,inputCatalog:S.inputCatalog,inputPurchases:S.inputPurchases,inventory:S.inventory})`);
+  ev(`S.bankAccounts=[]; S.bankTransactions=[]; S.bankReconciliations=[]; S.personalExpenses=[]; showPage('finance')`);
   check('Finance hub exposes the bank statement workspace',
     [...dom_.querySelectorAll('#page-finance .erp-hub-card span')].some(el=>el.textContent.trim()==='Bank Statement'));
   ev(`showPage('bank-statement'); bankOpenAccount()`);
@@ -430,10 +430,22 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   const activityCountBeforeBank = ev(`S.activities.length`);
   ev(`bankOpenTransaction(); document.getElementById('bank-tx-category').value='personal'; bankRefreshTransactionLink()`);
   setv('bank-tx-amount','100'); setv('bank-tx-description','Personal purchase');
+  setv('bank-tx-personal-category','Food'); setv('bank-tx-personal-tags','monthly, groceries');
   ev(`bankSaveTransaction('')`);
   check('personal bank spending updates cash without adding a farm ledger expense',
     ev(`S.bankTransactions.length`)===2 && ev(`bankAccountBalance(S.bankAccounts[0].id)`)===900
-      && ev(`S.activities.length`)===activityCountBeforeBank);
+      && ev(`S.activities.length`)===activityCountBeforeBank
+      && ev(`S.personalExpenses[0].category`)==='Food'
+      && ev(`JSON.stringify(S.personalExpenses[0].tags)`)==='["monthly","groceries"]');
+  ev(`showPage('personal-expenses')`);
+  check('Personal Expenses shows the linked payment and its tags',
+    dom_.getElementById('personal-expenses-root')?.textContent.includes('Personal purchase')
+      && dom_.getElementById('personal-expenses-root')?.textContent.includes('monthly, groceries'));
+  ev(`document.getElementById('personal-expense-category').value='Food'; renderPersonalExpenses()`);
+  const personalCategoryFilterWorks = dom_.getElementById('personal-expenses-root')?.textContent.includes('Personal purchase');
+  ev(`document.getElementById('personal-expense-category').value='Health'; renderPersonalExpenses()`);
+  check('Personal Expenses filters entries by category',
+    personalCategoryFilterWorks && !dom_.getElementById('personal-expenses-root')?.textContent.includes('Personal purchase'));
   ev(`bankOpenTransaction()`);
   setv('bank-tx-amount','200'); setv('bank-tx-description','Bank-paid fertilizer');
   check('a new farm bank payment shows "Continue to Add Activity" instead of saving an expense directly',
@@ -526,7 +538,7 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
     dom_.getElementById('dash-bank-balance')?.textContent.includes(ev(`fmtRs(590)`))
       && dom_.getElementById('dash-bank-balance')?.textContent.includes('Farm current')
       && dom_.getElementById('dash-bank-balance')?.textContent.includes('Savings'));
-  ev(`const b=JSON.parse(${JSON.stringify(bankBackup)}); S.bankAccounts=b.bankAccounts||[]; S.bankTransactions=b.bankTransactions||[]; S.bankReconciliations=b.bankReconciliations||[]; S.activities=b.activities||[]; S.khataParties=b.khataParties||[]; S.khataEntries=b.khataEntries||[]; S.settlements=b.settlements||[]; S.partners=b.partners||[]; S.inputCatalog=b.inputCatalog||[]; S.inputPurchases=b.inputPurchases||[]; S.inventory=b.inventory||[]; save(); showPage('admin')`);
+  ev(`const b=JSON.parse(${JSON.stringify(bankBackup)}); S.bankAccounts=b.bankAccounts||[]; S.bankTransactions=b.bankTransactions||[]; S.bankReconciliations=b.bankReconciliations||[]; S.personalExpenses=b.personalExpenses||[]; S.activities=b.activities||[]; S.khataParties=b.khataParties||[]; S.khataEntries=b.khataEntries||[]; S.settlements=b.settlements||[]; S.partners=b.partners||[]; S.inputCatalog=b.inputCatalog||[]; S.inputPurchases=b.inputPurchases||[]; S.inventory=b.inventory||[]; save(); showPage('admin')`);
 
   console.log(res.join('\n')); console.log('startup/runtime errors:', JSON.stringify([...new Set(errors)]));
   if(res.some(line=>line.startsWith('FAIL '))||errors.length) process.exitCode=1;

@@ -46,7 +46,7 @@
 <ul>
   <li>Farm profile, fields (names, locations, acreage, soil), crops, seasons and crop cycles.</li>
   <li>Activities, costs, yields, ledger entries, partner shares and settlement payments.</li>
-  <li>Khata records: names of lenders, borrowers, suppliers and customers, loans, receivables, due dates and payments.</li>
+  <li>Bank accounts and transactions, balances, Khata records, and Personal Expenses. In a shared farm these are kept in a separate private record for each signed-in member.</li>
   <li>Photos you attach to records, market price entries, your settings, and a local error log.</li>
 </ul>
 <p>The app does not require an account or sign-in.</p>
@@ -62,7 +62,7 @@
     <tr><td><strong>Android app updates</strong></td><td>When online, the app checks public release metadata and downloads a signed web update only after you choose to do so. No farm records or device identifier are sent; GitHub may receive the network request's IP address.</td><td>GitHub API and GitHub Releases</td></tr>
     <tr><td><strong>Market Prices</strong></td><td>Prices are entered by you and kept in farm data. Villicus does not fetch mandi, fuel or exchange-rate quotes. If cloud sync is enabled, the price book is included in the farm snapshot.</td><td>No price-data service. The Supabase project receives the price book only as part of optional cloud sync.</td></tr>
     <tr><td><strong>GeoMeasure</strong> (field measuring map)</td><td>Map services receive requests for tiles covering the area you view. Nominatim receives place-search text or coordinates for reverse geocoding. If you save farm coordinates and enable cloud sync, those coordinates are included in the farm snapshot.</td><td>Esri/ArcGIS, OpenStreetMap, OpenTopoMap and Nominatim (OpenStreetMap)</td></tr>
-    <tr><td><strong>Cloud sync</strong> (optional, when enabled)</td><td>After you sign in and create or select a farm, Villicus sends the complete farm state, crop tracker, selected profile settings and farm coordinates. Farm state can include bank and ledger records, Khata entries, settlements, the manual price book, activities, harvest/yield, livestock and attached photos. Owners, editors and viewers can all read the complete snapshot, including financial records; owners and editors can make changes. New invitations default to read-only viewer access. Authentication tokens remain on this device.</td><td>The Supabase project configured for Villicus. Its hosting region is selected by the project administrator.</td></tr>
+    <tr><td><strong>Cloud sync</strong> (optional, when enabled)</td><td>After you sign in and create or select a farm, Villicus sends shared farm records, crop tracker, selected profile settings and farm coordinates. Bank accounts and transactions, balances, Khata, Personal Expenses and their financial audit records are sent separately to a private per-member store. Each member can read and update only their own private records; partners start with blank registers and their records are not included in the shared snapshot or its recovery history. Shared farm activities, partner settlements, the manual price book, harvest/yield, livestock and attached photos remain visible according to farm role. Editors can change shared records; viewers cannot. Authentication tokens remain on this device.</td><td>The Supabase project configured for Villicus. Its hosting region is selected by the project administrator.</td></tr>
     <tr><td><strong>Sharing and export</strong></td><td>Files (PDF, Excel, CSV, images, backups) you create. They are saved to your device and passed on only through the app or contact you choose, such as WhatsApp.</td><td>The recipient you choose</td></tr>
   </tbody>
 </table>
@@ -80,8 +80,8 @@
 <h2>4. How we protect information, and its limits</h2>
 <ul>
   <li>Connections to other services use HTTPS.</li>
-  <li>Cloud snapshots use revision checks to prevent a stale device from silently overwriting a newer shared copy. The app keeps a local recovery copy before replacing local farm data with a cloud copy. The cloud keeps the current farm snapshot and up to 19 prior versions for recovery; this is not a permanent, field-by-field audit trail.</li>
-  <li>Farm owners can assign partners read-only viewer or full editor access. Both roles can see the entire farm snapshot, including financial and partner records. Invite only people authorized to see those records.</li>
+  <li>Shared cloud snapshots use revision checks to prevent a stale device from silently overwriting a newer shared copy. The cloud keeps the current shared farm snapshot and up to 19 prior versions for recovery; private per-member financial records are excluded from that history.</li>
+  <li>Farm owners can assign partners read-only viewer or full editor access to shared farm records. Each member's bank, balance, Khata and Personal Expenses records remain private to that member, regardless of role.</li>
   <li>The app currently has no PIN or biometric lock of its own. Please protect your phone with a screen lock, because anyone who can open your phone can open your records.</li>
   <li>AI provider keys and setup are kept outside farm records, backups and cloud snapshots. A key is stored for the current session unless you choose to remember it on this device. Forget AI settings to remove stored keys and AI reports.</li>
   <li>AI reports and the optional AI notebook are stored in this device's local browser storage. They are not part of verified Farm Knowledge, farm backups or cloud sync. Any AI action you explicitly add to Farm Tasks becomes a normal farm task and may be included in a backup or cloud snapshot.</li>

@@ -7,6 +7,7 @@ const AFM_CLOUD = (() => {
   const SUPABASE_KEY = 'sb_publishable_x5GDyCUVkaVPK-h6-Hn6kg_iWlZVcbc';
   // =========================================================
   const SESSION_KEY = 'agrivanta_cloud_session_v1';
+  const PRIVATE_FINANCE_KEYS = ['bankAccounts','bankTransactions','bankReconciliations','khataParties','khataEntries','personalExpenses'];
   let session = readSession();
   let syncTimer = null;
   let syncing = false;
@@ -38,6 +39,23 @@ const AFM_CLOUD = (() => {
   }
   function activeUser() { return session?.user || null; }
   function activeFarmId() { return String(FARM_SETTINGS.get().cloudFarmId || ''); }
+  function canViewPrivateFinance() {
+    return !activeFarmId() || (!!session?.user?.id && memberships.some(m => String(m.farm_id) === activeFarmId()));
+  }
+  function publicFarmCopy(farm) {
+    const copy = JSON.parse(JSON.stringify(farm || {}));
+    PRIVATE_FINANCE_KEYS.forEach(key => { delete copy[key]; });
+    const privateAuditEntities = new Set(['bankAccount','bankTransaction','bankTransfer','bankReconciliation','khataParty','khataEntry','personalExpense']);
+    if(Array.isArray(copy.auditTrail)) copy.auditTrail = copy.auditTrail.filter(row => !privateAuditEntities.has(row?.entity));
+    return copy;
+  }
+  function privateFinanceCopy(farm) {
+    const copy = {};
+    PRIVATE_FINANCE_KEYS.forEach(key => { copy[key] = Array.isArray(farm?.[key]) ? farm[key] : []; });
+    const privateAuditEntities = new Set(['bankAccount','bankTransaction','bankTransfer','bankReconciliation','khataParty','khataEntry','personalExpense']);
+    copy.auditTrail = Array.isArray(farm?.auditTrail) ? farm.auditTrail.filter(row => privateAuditEntities.has(row?.entity)) : [];
+    return copy;
+  }
   function cloudStatusText() {
     const cfg = config();
     if(!cfg.url || !cfg.key) return 'Cloud sync is not set up yet. The app developer must configure its Supabase URL and publishable key.';
@@ -225,8 +243,10 @@ const AFM_CLOUD = (() => {
   async function signOut() {
     try { if(session?.access_token) await api('/auth/v1/logout', {method:'POST'}, true); } catch(_) { /* non-critical: ignored */ }
     writeSession(null); conflictText = ''; farms = []; memberships = []; farmsLoaded = true;
-    FARM_SETTINGS.setAll({cloudUserId:'',cloudFarmId:'',cloudLastRevision:0,cloudLastSyncedAt:''});
+    FARM_SETTINGS.setAll({cloudUserId:'',cloudLastRevision:0,cloudLastSyncedAt:''});
     renderControls();
+    if(typeof showPage === 'function') showPage('finance');
+    if(typeof bankRenderDashboardBalance === 'function') bankRenderDashboardBalance();
     if(typeof toast === 'function') toast('Signed out of cloud account');
   }
   async function farmForUpload(farm) {
@@ -244,7 +264,7 @@ const AFM_CLOUD = (() => {
     } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('cloud-sync:snapshotEnvelope', _); }
     return {
       schema:'villicus-farm-v2',
-      farm:JSON.parse(JSON.stringify(farm)),
+      farm:publicFarmCopy(farm),
       cropTracker,
       settings:syncableSettings(s)
     };
@@ -273,6 +293,8 @@ const AFM_CLOUD = (() => {
       memberships = Array.isArray(memberRows) ? memberRows : [];
       farmsLoaded = true;
       renderControls();
+      if(typeof renderFinanceHub === 'function' && document.getElementById('page-finance')?.classList.contains('active')) renderFinanceHub();
+      if(typeof bankRenderDashboardBalance === 'function') bankRenderDashboardBalance();
     })();
     try { await farmsPromise; }
     finally { farmsPromise = null; }
@@ -283,7 +305,8 @@ const AFM_CLOUD = (() => {
   }
   async function keepLocalCopy() {
     const settings=typeof FARM_SETTINGS!=='undefined'?FARM_SETTINGS.get():{};
-    const copy = {at:new Date().toISOString(),state:JSON.parse(JSON.stringify(S)),settings:syncableSettings(settings),cropTracker:typeof CROP_TRACKER !== 'undefined' ? CROP_TRACKER.getStateSnapshot?.() || null : null};
+    const localState = canViewPrivateFinance() ? JSON.parse(JSON.stringify(S)) : publicFarmCopy(S);
+    const copy = {at:new Date().toISOString(),state:localState,settings:syncableSettings(settings),cropTracker:typeof CROP_TRACKER !== 'undefined' ? CROP_TRACKER.getStateSnapshot?.() || null : null};
     try { if(typeof afmDbSet === 'function') { await afmDbSet('pre-cloud-download-' + Date.now() + '-' + Math.random().toString(36).slice(2), copy); return true; } } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('cloud-sync:keepLocalCopy', _); }
     try { localStorage.setItem('agrivanta_pre_cloud_download_v1', JSON.stringify(copy)); return true; } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('cloud-sync:keepLocalCopy', _); }
     return false;
@@ -292,17 +315,26 @@ const AFM_CLOUD = (() => {
     if(!remote?.state) throw new Error('The cloud farm copy is empty.');
     const unpacked = unpackSnapshot(remote.state);
     if(!unpacked.farm || typeof unpacked.farm !== 'object') throw new Error('The cloud farm snapshot is invalid.');
+    const membership = memberships.find(m => String(m.farm_id) === String(farmId));
+    if(!membership) throw new Error('Farm membership is required to load personal financial records.');
+    const privateFinance = await api('/rest/v1/rpc/get_farm_workspace_private_finance', {method:'POST',body:JSON.stringify({p_farm_id:farmId})});
     if(!await keepLocalCopy()) throw new Error('Could not keep a local recovery copy. The selected farm was not loaded, so current records remain unchanged.');
     applyingRemote = true;
     try {
       S = typeof afmPrepareFarmState === 'function' ? afmPrepareFarmState(unpacked.farm) : unpacked.farm;
+      PRIVATE_FINANCE_KEYS.forEach(key => {
+        S[key] = Array.isArray(privateFinance?.state?.[key]) ? privateFinance.state[key] : [];
+      });
+      const privateAudit = Array.isArray(privateFinance?.state?.auditTrail) ? privateFinance.state.auditTrail : [];
+      const auditById = new Map([...(S.auditTrail || []), ...privateAudit].map(row => [String(row.id || ''), row]));
+      S.auditTrail = [...auditById.values()].sort((a,b) => String(b.at || '').localeCompare(String(a.at || '')));
       if(unpacked.settings && typeof FARM_SETTINGS !== 'undefined') FARM_SETTINGS.setAll(unpacked.settings);
       if(typeof runAfmMigrations === 'function') await runAfmMigrations();
       if(typeof CROP_TRACKER !== 'undefined' && CROP_TRACKER.replaceStateSnapshot) CROP_TRACKER.replaceStateSnapshot(unpacked.cropTracker);
       save();
       if(typeof _afmFlushPendingSave === 'function') await _afmFlushPendingSave();
     } finally { applyingRemote = false; }
-    FARM_SETTINGS.setAll({cloudUserId:session.user.id,cloudFarmId:farmId,cloudLastRevision:Number(remote.revision),cloudLastSyncedAt:new Date().toISOString()});
+    FARM_SETTINGS.setAll({cloudUserId:session.user.id,cloudFarmId:farmId,cloudLastRevision:Number(remote.revision),cloudPrivateFinanceRevision:Number(privateFinance?.revision) || 0,cloudLastSyncedAt:new Date().toISOString()});
     conflictText = '';
     renderControls();
     if(typeof renderDash === 'function') renderDash();
@@ -310,17 +342,45 @@ const AFM_CLOUD = (() => {
   }
   async function upload(local, farmId, expectedRevision) {
     const farm = await farmForUpload(local);
-    const result = await api('/rest/v1/rpc/save_farm_workspace_snapshot', {method:'POST',body:JSON.stringify({p_farm_id:farmId,p_state:snapshotEnvelope(farm),p_expected_revision:expectedRevision,p_change_kind:'edit'})});
+    const payload = {
+      p_farm_id:farmId,
+      p_state:snapshotEnvelope(farm),
+      p_private_finance:privateFinanceCopy(farm),
+      p_expected_revision:expectedRevision,
+      p_expected_private_revision:Number(FARM_SETTINGS.get().cloudPrivateFinanceRevision) || 0,
+      p_change_kind:'edit'
+    };
+    const result = await api('/rest/v1/rpc/save_farm_workspace_with_private_finance', {method:'POST',body:JSON.stringify(payload)});
     const row = Array.isArray(result) ? result[0] : result;
+    if(row?.status === 'private_conflict') {
+      throw new Error(`Your personal finance copy changed in the cloud (revision ${row.private_revision}). Download the latest copy before continuing.`);
+    }
     if(row?.status === 'conflict') {
       conflictText = `The farm changed since this device last synced (cloud revision ${row.revision}). Choose which copy to keep.`;
       renderControls();
       return false;
     }
-    if(row?.status !== 'saved' || !Number(row.revision)) throw new Error('The cloud service did not confirm the farm save. Apply the shared-farms SQL migration and try again.');
-    FARM_SETTINGS.setAll({cloudUserId:session.user.id,cloudFarmId:farmId,cloudLastRevision:Number(row.revision),cloudLastSyncedAt:new Date().toISOString()});
+    if(row?.status !== 'saved' || !Number(row.revision)) throw new Error('The cloud service did not confirm the farm save. Apply the latest shared-farms and private-finance SQL migrations and try again.');
+    FARM_SETTINGS.setAll({cloudUserId:session.user.id,cloudFarmId:farmId,cloudLastRevision:Number(row.revision),cloudPrivateFinanceRevision:Number(row.private_revision) || 0,cloudLastSyncedAt:new Date().toISOString()});
     conflictText = '';
     renderControls();
+    return true;
+  }
+  async function savePrivateFinance(local, farmId) {
+    const result = await api('/rest/v1/rpc/save_farm_workspace_member_private_finance', {
+      method:'POST',
+      body:JSON.stringify({
+        p_farm_id:farmId,
+        p_private_finance:privateFinanceCopy(local),
+        p_expected_revision:Number(FARM_SETTINGS.get().cloudPrivateFinanceRevision) || 0
+      })
+    });
+    const row = Array.isArray(result) ? result[0] : result;
+    if(row?.status === 'conflict') {
+      throw new Error(`Your personal finance copy changed in the cloud (revision ${row.revision}). Download the latest copy before continuing.`);
+    }
+    if(row?.status !== 'saved' || !Number(row.revision)) throw new Error('The cloud service did not confirm your personal finance save.');
+    FARM_SETTINGS.setAll({cloudPrivateFinanceRevision:Number(row.revision)});
     return true;
   }
   async function selectFarm(farmId, options = {}) {
@@ -336,6 +396,7 @@ const AFM_CLOUD = (() => {
         && current.cloudUserId === session?.user?.id && Number(current.cloudLastRevision)) {
         const currentMembership = memberships.find(m => m.farm_id === current.cloudFarmId);
         if(options.keepCurrentLocal || currentMembership?.role === 'viewer') {
+          if(currentMembership && !await savePrivateFinance(S, current.cloudFarmId)) throw new Error('Your personal finance records could not be saved; farm switching was cancelled.');
           if(!await keepLocalCopy()) throw new Error('Could not keep a local recovery copy. The selected farm was not changed.');
         } else {
           const previous = await getRemote(current.cloudFarmId);
@@ -366,7 +427,7 @@ const AFM_CLOUD = (() => {
       setStatus('Creating farm and uploading its first snapshot…');
       const farm = await farmForUpload(farmState);
       const profile = Object.assign({}, FARM_SETTINGS.get(), {farmName:name});
-      const result = await api('/rest/v1/rpc/create_farm_workspace', {method:'POST',body:JSON.stringify({p_name:name,p_state:snapshotEnvelope(farm, profile)})});
+      const result = await api('/rest/v1/rpc/create_farm_workspace_with_private_finance', {method:'POST',body:JSON.stringify({p_name:name,p_state:snapshotEnvelope(farm, profile),p_private_finance:privateFinanceCopy(farm)})});
       const row = Array.isArray(result) ? result[0] : result;
       if(!row?.farm_id || !Number(row.revision)) throw new Error('The cloud service did not confirm farm creation.');
       await refreshFarms();
@@ -575,7 +636,8 @@ const AFM_CLOUD = (() => {
       if(!remote) throw new Error('This farm has no cloud snapshot. Create it from this device or contact its owner.');
       const membership = memberships.find(m => m.farm_id === farmId);
       if(membership?.role === 'viewer' && mode !== 'download') {
-        setStatus('Viewer access is read-only. You can download the latest shared copy, but edits on this device cannot be uploaded to this farm.', true);
+        await savePrivateFinance(S, farmId);
+        setStatus('Your private financial records are synced. Shared farm records remain read-only for viewers.');
         return;
       }
       if(!membership) throw new Error('This account is no longer a member of the selected farm. Refresh your farm list or sign in again.');
@@ -603,9 +665,8 @@ const AFM_CLOUD = (() => {
     if(applyingRemote || !session?.access_token) return;
     const settings = FARM_SETTINGS.get();
     if(settings.cloudUserId !== session.user.id || !settings.cloudFarmId || !Number(settings.cloudLastRevision)) return;
-    if(memberships.find(m => m.farm_id === settings.cloudFarmId)?.role === 'viewer') return;
     clearTimeout(syncTimer);
     syncTimer = setTimeout(() => syncNow().then(() => {}), 1800);
   }
-  return {renderControls,signIn,signUp,signOut,syncNow,scheduleSync,refreshFarms,selectFarm,createFarmFromLocal,createEmptyFarm,createInvite,emailInvite,acceptInvite,saveConflictCopy,updateMemberRole,removeMember,transferOwnership,leaveFarm,deleteFarm,showHistory,restoreVersion};
+  return {renderControls,signIn,signUp,signOut,syncNow,scheduleSync,refreshFarms,selectFarm,createFarmFromLocal,createEmptyFarm,createInvite,emailInvite,acceptInvite,saveConflictCopy,updateMemberRole,removeMember,transferOwnership,leaveFarm,deleteFarm,showHistory,restoreVersion,canViewPrivateFinance};
 })();

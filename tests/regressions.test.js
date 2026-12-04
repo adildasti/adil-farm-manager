@@ -86,20 +86,25 @@ function cloudEnv({ farm, fetchImpl, memberships = [{ farm_id: 'farm-1', role: '
 const reply = body => ({ status: 200, ok: true, text: async () => JSON.stringify(body) });
 
 test('cloud sync: uploaded snapshot contains the photo data, not just local storage keys', async () => {
-  const farm = { activities: [{ id: 'a1', attachments: [{ id: 'p1', storeKey: 'k1' }] }] };
-  const { cloud, calls } = cloudEnv({ farm, fetchImpl: url => url.includes('rpc/save_farm_workspace_snapshot') ? reply({ status: 'saved', revision: 2 }) : reply([{ revision: 1, state: {} }]) });
+  const farm = {
+    activities: [{ id: 'a1', attachments: [{ id: 'p1', storeKey: 'k1' }] }],
+    bankAccounts:[{id:'private-account'}],bankTransactions:[],bankReconciliations:[],khataParties:[],khataEntries:[],personalExpenses:[],
+  };
+  const { cloud, calls } = cloudEnv({ farm, fetchImpl: url => url.includes('rpc/save_farm_workspace_with_private_finance') ? reply({ status: 'saved', revision: 2, private_revision:1 }) : reply([{ revision: 1, state: {} }]) });
   await cloud.syncNow('upload');
   assert.ok(calls.every(c => c.url.startsWith('https://clvmxfruweftxtjsqdta.supabase.co/')), 'cloud requests use the project configured in the app');
-  const up = calls.find(c => c.url.includes('save_farm_workspace_snapshot'));
+  const up = calls.find(c => c.url.includes('save_farm_workspace_with_private_finance'));
   assert.equal(up.body.p_farm_id, 'farm-1');
   assert.equal(up.body.p_state.schema, 'villicus-farm-v2');
   const att = up.body.p_state.farm.activities[0].attachments[0];
   assert.equal(att.dataUrl, 'data:image/jpeg;base64,PHOTO');
   assert.equal(att.storeKey, undefined);
+  assert.equal(up.body.p_state.farm.bankAccounts, undefined);
+  assert.equal(up.body.p_private_finance.bankAccounts[0].id, 'private-account');
   assert.equal(farm.activities[0].attachments[0].storeKey, 'k1', 'local state must not be mutated');
 });
 
-test('cloud sync: viewer edits remain local and are never uploaded to the shared farm', async () => {
+test('cloud sync: viewer edits sync private finance without uploading shared farm records', async () => {
   const farm = { fields: [{ id: 'local-viewer-edit' }], activities: [] };
   const { cloud, calls } = cloudEnv({
     farm,
@@ -109,7 +114,10 @@ test('cloud sync: viewer edits remain local and are never uploaded to the shared
       : reply([])
   });
   await cloud.syncNow();
-  assert.equal(calls.some(c => c.url.includes('save_farm_workspace_snapshot')), false);
+  assert.equal(calls.some(c => c.url.includes('save_farm_workspace_with_private_finance')), false);
+  const privateSave = calls.find(c => c.url.includes('save_farm_workspace_member_private_finance'));
+  assert.ok(privateSave);
+  assert.deepEqual(Object.keys(privateSave.body.p_private_finance).sort(), ['auditTrail','bankAccounts','bankReconciliations','bankTransactions','khataEntries','khataParties','personalExpenses'].sort());
   assert.equal(farm.fields[0].id, 'local-viewer-edit');
 });
 
@@ -125,10 +133,11 @@ test('cloud sync: replacing the cloud copy requires explicit confirmation', asyn
   assert.equal(calls.some(c => c.url.includes('save_farm_workspace_snapshot')), false);
 });
 
-test('cloud farms: switching saves the current farm first, then loads only the selected farm', async () => {
-  const farm = { fields: [{ id: 'local-field' }], activities: [] };
+test('cloud farms: switching saves current private finance, then loads only selected shared and private data', async () => {
+  const farm = { fields: [{ id: 'local-field' }], activities: [], bankAccounts:[{id:'current-private'}] };
   const { cloud, calls, settings, ctx } = cloudEnv({ farm, fetchImpl: async (url, opts) => {
-    if(url.includes('save_farm_workspace_snapshot')) return reply({ status: 'saved', revision: 2 });
+    if(url.includes('save_farm_workspace_with_private_finance')) return reply({ status: 'saved', revision: 2, private_revision:1 });
+    if(url.includes('get_farm_workspace_private_finance')) return reply({revision:3,state:{bankAccounts:[{id:'selected-private'}],personalExpenses:[{id:'expense-1'}]}});
     if(url.includes('farm_workspace_snapshots') && url.includes('farm_id=eq.farm-2')) {
       return reply([{ revision: 7, state: { schema: 'villicus-farm-v2', farm: { fields: [{ id: 'remote-field' }], activities: [] }, settings: { farmName: 'Second farm' } } }]);
     }
@@ -136,11 +145,16 @@ test('cloud farms: switching saves the current farm first, then loads only the s
   } });
   await cloud.refreshFarms();
   await cloud.selectFarm('farm-2');
-  const saved = calls.find(c => c.url.includes('save_farm_workspace_snapshot'));
+  const saved = calls.find(c => c.url.includes('save_farm_workspace_with_private_finance'));
   assert.equal(saved.body.p_farm_id, 'farm-1', 'pending local changes are saved to their original farm');
+  assert.equal(saved.body.p_state.farm.bankAccounts, undefined);
+  assert.equal(saved.body.p_private_finance.bankAccounts[0].id, 'current-private');
   assert.equal(settings.cloudFarmId, 'farm-2');
   assert.equal(settings.cloudLastRevision, 7);
   assert.equal(ctx.S.fields[0].id, 'remote-field');
+  assert.equal(ctx.S.bankAccounts[0].id, 'selected-private');
+  assert.equal(ctx.S.personalExpenses[0].id, 'expense-1');
+  assert.equal(settings.cloudPrivateFinanceRevision,3);
 });
 
 test('cloud farms: a revision conflict cancels switching without replacing local records', async () => {
@@ -162,7 +176,7 @@ test('cloud sync: a sync requested while one is in flight is re-run afterwards, 
   let release;
   const gate = new Promise(r => { release = r; });
   const { cloud, calls, timers } = cloudEnv({ farm, fetchImpl: async url => {
-    if (url.includes('save_farm_workspace_snapshot')) { await gate; return reply({ status: 'saved', revision: 2 }); }
+    if (url.includes('save_farm_workspace_with_private_finance')) { await gate; return reply({ status: 'saved', revision: 2, private_revision:1 }); }
     return reply([{ revision: 1, state: {} }]);
   } });
   const first = cloud.syncNow();                // auto-sync starts and blocks on the upload
@@ -172,5 +186,5 @@ test('cloud sync: a sync requested while one is in flight is re-run afterwards, 
   release();
   await first;
   assert.equal(timers.length, 1, 'a follow-up sync must be scheduled once the in-flight one finishes');
-  assert.equal(calls.filter(c => c.url.includes('save_farm_workspace_snapshot')).length, 1);
+  assert.equal(calls.filter(c => c.url.includes('save_farm_workspace_with_private_finance')).length, 1);
 });

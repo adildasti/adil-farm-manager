@@ -98,6 +98,7 @@ function defaultState() {
     bankAccounts: [],
     bankTransactions: [],
     bankReconciliations: [],
+    personalExpenses: [],
     settlements: [],
     partnerAdjustments: [],
     partnerClosures: [],
@@ -149,7 +150,7 @@ const AFM_ARRAY_KEYS = ['activities','cycles','fields','partners','crops','fertP
   'pestPlans','cropSeasonPlans','loans','repayments','receivables','receivablePayments','settlements','notes',
   'reminders','tasks','inventory','inputCatalog','inputPurchases','priceRounds','tubewells','tubewellLogs','harvestLogs','harvestDist',
   'harvestSacLogs','cottonPickings','cottonPickerPayments','harvestSales','harvestLots','grainEntries','khataParties','khataEntries',
-  'bankAccounts','bankTransactions','bankReconciliations',
+  'bankAccounts','bankTransactions','bankReconciliations','personalExpenses',
   'wxActionLog','cycleCostLog','cropCalendarEvents','fieldObservations','auditTrail','partnerAdjustments','partnerClosures'];
 let _afmDbPromise = null;
 let _afmStorageReady = false;
@@ -1278,6 +1279,9 @@ async function buildBackupBlob() {
   } catch(_) { typeof afmLogHandled === 'function' && afmLogHandled('app:buildBackupBlob', _); }
   const backupIso = new Date().toISOString();
   const exportState=await afmStateWithInlineAttachments(S);
+  if(typeof AFM_CLOUD !== 'undefined' && !AFM_CLOUD.canViewPrivateFinance()) {
+    ['bankAccounts','bankTransactions','bankReconciliations','khataParties','khataEntries','personalExpenses'].forEach(key => { delete exportState[key]; });
+  }
   const backup = Object.assign({}, exportState, {
     _geoMeasureSaved: geoMeasureSaved,
     _cropTracker: cropTracker,
@@ -2232,6 +2236,11 @@ function showPageNow(p) {
   if(p === 'liab' || p === 'receivables') p = 'khata';
   // Legacy field links now open the single field management surface in Master Data.
   if(p === 'fields') p = 'mgmt';
+  if(['bank-statement','khata','khata-party','personal-expenses'].includes(p)
+    && typeof AFM_CLOUD !== 'undefined' && !AFM_CLOUD.canViewPrivateFinance()) {
+    p = 'finance';
+    if(typeof toast === 'function') toast('Join this farm to open your private financial records.');
+  }
   _afmCurrentRoute=String(p||'dash');
   const wasAlreadyOpen = !!document.getElementById('page-'+p)?.classList.contains('active');   // closing a popup re-enters the same page
   document.querySelectorAll('.page').forEach(e => e.classList.remove('active'));
@@ -2245,6 +2254,7 @@ function showPageNow(p) {
     engine:'intelligence', 'crop-calendar':'intelligence', 'wx-action-log':'intelligence',
     cashflow:'finance', receivables:'finance', liab:'finance', khata:'finance', 'khata-party':'finance', settlement:'finance',
     'cycle-analytics':'finance', 'cycle-cost-log':'finance', 'bank-statement':'finance',
+    'personal-expenses':'finance',
     crops:'admin', mgmt:'admin', tubewell:'admin',
     datasync:'admin', settings:'admin', nb:'admin'
   };
@@ -2278,6 +2288,7 @@ function showPageNow(p) {
   if(p==='tubewell') renderTubewellPage();
   if(p==='cashflow') renderCashflow();
   if(p==='bank-statement' && typeof bankRenderPage === 'function') bankRenderPage();
+  if(p==='personal-expenses' && typeof renderPersonalExpenses === 'function') renderPersonalExpenses();
   if(p==='settlement') renderSettlementPage();
   if(p==='harvest-register') renderHarvestRegister();
   if(p==='harvest-ledger') renderHarvestLedger();
@@ -2503,6 +2514,11 @@ function renderFinanceHub() {
   const profit = document.getElementById('fin-hub-profit');
   if(rev) rev.textContent = fmtRs(fin.rev || 0);
   if(profit) profit.textContent = fmtRs((fin.rev || 0) - (fin.exp || 0));
+  const canViewPrivate = typeof AFM_CLOUD === 'undefined' || AFM_CLOUD.canViewPrivateFinance();
+  ['finance-bank-card','finance-khata-card','finance-personal-expenses-card'].forEach(id => {
+    const card = document.getElementById(id);
+    if(card) card.hidden = !canViewPrivate;
+  });
 }
 
 function renderIntelligenceHub() {

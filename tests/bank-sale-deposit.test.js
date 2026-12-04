@@ -5,7 +5,7 @@ const path = require('path');
 const { load } = require('./helpers');
 const realData = require('./fixtures/real-data-patterns');
 
-const FUNCTIONS = ['bankEnsure','bankMoney','bankAccount','bankTransaction','bankTransactionBase','bankSaveTransaction',
+const FUNCTIONS = ['bankCanViewPrivateFinance','bankEnsure','bankMoney','bankAccount','bankTransaction','bankTransactionBase','bankSaveTransaction',
   'bankInvalidateReconciliations','bankRenderDashboardBalance','bankOpenAddActivity','bankValidateActivityContext',
   'bankCreateActivityTransaction','bankSyncLinkedActivity','bankEligibleActivities','bankEligibleKhataEntries',
   'bankEligibleSettlements','bankExistingRows','bankOpeningDate','bankBeforeOpeningError','bankDayDiff','bankDuplicateCandidates',

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { load } = require('./helpers');
 const realData = require('./fixtures/real-data-patterns');
 
-const FUNCTIONS = ['bankEnsure','bankMoney','bankAccount','bankTransaction','bankTransactionBase','bankSaveTransaction',
+const FUNCTIONS = ['bankCanViewPrivateFinance','bankEnsure','bankMoney','bankAccount','bankTransaction','bankTransactionBase','bankSaveTransaction',
   'bankInvalidateReconciliations','bankRenderDashboardBalance','bankUnlinkTransaction','bankDeleteTransaction',
   'bankSyncLinkedKhataEntry','bankDetachLinkedKhataEntry','bankSyncLinkedSettlement','bankDetachLinkedSettlement',
   'bankDetachLinkedActivity','bankDetachLinkedInputPurchase','bankOpenAddActivity',

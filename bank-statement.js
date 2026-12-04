@@ -1,5 +1,22 @@
 // Bank register. Bank movements are cash records; linked farm and Khata entries
 // are references to the same payment, not duplicate bank movements.
+function bankCanViewPrivateFinance() {
+  return typeof AFM_CLOUD === 'undefined' || AFM_CLOUD.canViewPrivateFinance();
+}
+
+function bankPersonalExpenseFields(tx) {
+  const record = tx && typeof personalExpenseForBankTransaction === 'function'
+    ? personalExpenseForBankTransaction(tx.id)
+    : null;
+  const category = record?.category || 'Other';
+  const categories = typeof PERSONAL_EXPENSE_CATEGORIES !== 'undefined'
+    ? PERSONAL_EXPENSE_CATEGORIES
+    : ['Food','Household','Transport','Health','Education','Clothing','Entertainment','Other'];
+  return `<div class="fg"><label class="fl">Personal expense category</label><select class="fsel" id="bank-tx-personal-category">${categories.map(value => `<option ${value === category ? 'selected' : ''}>${esc(value)}</option>`).join('')}</select></div>
+    <div class="fg"><label class="fl">Tags (comma-separated, optional)</label><input class="fi" id="bank-tx-personal-tags" value="${esc((record?.tags || []).join(', '))}" placeholder="e.g. monthly, family"></div>
+    <div class="settlement-detail-muted">This creates a private personal-expense entry matched to the bank payment, outside farm costs and partner balances.</div>`;
+}
+
 function bankEnsure() {
   if(!Array.isArray(S.bankAccounts)) S.bankAccounts = [];
   if(!Array.isArray(S.bankTransactions)) S.bankTransactions = [];
@@ -41,6 +58,7 @@ function bankTotalBalance() {
 function bankRenderDashboardBalance() {
   const root = document.getElementById('dash-bank-balance');
   if(!root) return;
+  if(!bankCanViewPrivateFinance()) { root.innerHTML = ''; return; }
   const accounts = S.bankAccounts || [];
   root.innerHTML = accounts.length ? `<button type="button" class="bank-dashboard-card" onclick="showPage('bank-statement')">
     <span class="bank-dashboard-main"><span><small>Combined balance · ${accounts.length} account${accounts.length === 1 ? '' : 's'}</small><b>${fmtRs(bankTotalBalance())}</b></span><span class="bank-dashboard-link">View statements →</span></span>
@@ -73,6 +91,7 @@ function bankRenderPage() {
   bankEnsure();
   const root = document.getElementById('bank-statement-root');
   if(!root) return;
+  if(!bankCanViewPrivateFinance()) { root.innerHTML = ''; return; }
   const selectedId = String(root.dataset.accountId || '');
   const accounts = S.bankAccounts || [];
   const selected = bankAccount(selectedId) || accounts[0] || null;
@@ -153,6 +172,10 @@ function bankLinkedLabel(tx) {
     const purchase = (S.inputPurchases || []).find(p => String(p.id) === String(tx.linkId));
     return purchase ? `Stock · ${purchase.itemName || 'Input purchase'}` : 'Stock purchase link missing';
   }
+  if(tx.linkType === 'personalExpense') {
+    const expense = (S.personalExpenses || []).find(row => String(row.id) === String(tx.linkId));
+    return expense ? `Personal expense · ${expense.category || 'Other'}` : 'Personal expense link missing';
+  }
   if(tx.transferId) return 'Own-account transfer';
   return '';
 }
@@ -164,6 +187,7 @@ function bankSelectAccount(accountId) {
 }
 
 function bankOpenAccount(accountId) {
+  if(!bankCanViewPrivateFinance()) return;
   bankEnsure();
   const account = accountId ? bankAccount(accountId) : null;
   const openingRows = account ? (S.bankTransactions || []).filter(tx => String(tx.accountId) === String(account.id) && tx.kind === 'opening') : [];
@@ -186,6 +210,7 @@ function bankOpenAccount(accountId) {
 }
 
 function bankSaveAccount(accountId) {
+  if(!bankCanViewPrivateFinance()) return;
   bankEnsure();
   const name = document.getElementById('bank-account-name')?.value.trim() || '';
   if(!name) { toast('Enter an account name'); return; }
@@ -232,6 +257,7 @@ function bankSaveAccount(accountId) {
 }
 
 function bankDeleteAccount(accountId) {
+  if(!bankCanViewPrivateFinance()) return;
   const account = bankAccount(accountId);
   if(!account) return;
   const nonOpening = (S.bankTransactions || []).some(tx => String(tx.accountId) === String(accountId) && tx.kind !== 'opening');
@@ -247,6 +273,7 @@ function bankDeleteAccount(accountId) {
 }
 
 function bankOpenTransaction(transactionId) {
+  if(!bankCanViewPrivateFinance()) return;
   bankEnsure();
   const tx = transactionId ? bankTransaction(transactionId) : null;
   if(tx && tx.kind === 'opening') {
@@ -266,6 +293,7 @@ function bankOpenTransaction(transactionId) {
     const khata = tx.linkType === 'khata' && (S.khataEntries || []).find(e => String(e.id) === String(tx.linkId));
     const settlement = tx.linkType === 'settlement' && (S.settlements || []).find(s => String(s.id) === String(tx.linkId));
     const purchase = tx.linkType === 'inputPurchase' && (S.inputPurchases || []).find(p => String(p.id) === String(tx.linkId));
+    const personalExpense = tx.linkType === 'personalExpense';
     document.getElementById('generic-modal-title').textContent = 'Linked bank transaction';
     document.getElementById('generic-modal-body').innerHTML = `<div class="settlement-detail-card"><div class="settlement-detail-heading">${esc(tx.description || bankKindLabel(tx))} · ${fmtRs(tx.amount)}</div><div class="settlement-detail-muted">${esc(fmtDate(tx.date))} · ${esc(bankAccount(tx.accountId)?.name || 'Bank account')} · ${esc(bankCategoryLabel(tx))}</div></div>
       <div class="settlement-detail-muted">${esc(bankLinkedLabel(tx))}. The linked record is the other side of this bank movement.</div>
@@ -273,7 +301,9 @@ function bankOpenTransaction(transactionId) {
       ${khata ? `<button class="btn-s" onclick="closeGenericModal();khOpenPartyPage(${jsq(khata.partyId)})">Open Khata party</button>` : ''}
       ${settlement ? `<button class="btn-s" onclick="closeGenericModal();openSettlementDetails(${jsq(settlement.id)})">Open partner settlement</button>` : ''}
       ${purchase ? `<button class="btn-s" onclick="INPUT_PURCHASES.editPurchase(${jsq(purchase.id)})">Open stock purchase</button>` : ''}
-      ${tx.reconciled ? '<div class="settlement-detail-muted">This reconciliation is closed. Linked details cannot be detached.</div>' : `<button class="btn-s" onclick="bankUnlinkTransaction(${jsq(tx.id)})">Unlink record, keep bank movement</button>`}
+      ${personalExpense ? '<div class="settlement-detail-muted">This payment is the bank side of its private Personal Expenses entry.</div>' : ''}
+      ${personalExpense && !tx.reconciled ? `<button class="btn-s" onclick="bankOpenTransactionEdit(${jsq(tx.id)})">Edit personal expense</button>` : ''}
+      ${personalExpense ? '' : tx.reconciled ? '<div class="settlement-detail-muted">This reconciliation is closed. Linked details cannot be detached.</div>' : `<button class="btn-s" onclick="bankUnlinkTransaction(${jsq(tx.id)})">Unlink record, keep bank movement</button>`}
       <button class="btn-s" onclick="closeGenericModal()">Close</button>`;
     document.getElementById('generic-modal').classList.remove('hidden');
     return;
@@ -288,13 +318,15 @@ function bankOpenTransaction(transactionId) {
 }
 
 function bankOpenTransactionEdit(transactionId) {
+  if(!bankCanViewPrivateFinance()) return;
   const tx = bankTransaction(transactionId);
-  if(!tx || tx.linkType || tx.transferId || tx.kind === 'opening') return;
+  if(!tx || (tx.linkType && tx.linkType !== 'personalExpense') || tx.transferId || tx.kind === 'opening') return;
   if(tx.reconciled) { toast('A reconciled bank transaction cannot be edited.'); return; }
   bankOpenTransactionForm(tx);
 }
 
 function bankOpenTransactionForm(existing) {
+  if(!bankCanViewPrivateFinance()) return;
   bankEnsure();
   if(!(S.bankAccounts || []).length) { toast('Add a bank account before recording transactions'); return; }
   const tx = existing || null;
@@ -323,7 +355,7 @@ function bankRenderEditClassification(tx) {
   const box = document.getElementById('bank-tx-classification');
   if(!box) return;
   box.innerHTML = tx.kind === 'personal'
-    ? '<div class="settlement-detail-muted">Personal spending is recorded as an owner draw and does not change farm profit or partner balances.</div>'
+    ? bankPersonalExpenseFields(tx)
     : tx.kind === 'income'
       ? `<div class="fg"><label class="fl">Deposit category</label><select class="fsel" id="bank-tx-category"><option value="other" ${tx.category==='other'?'selected':''}>Other deposit</option></select></div>`
       : `<div class="fg"><label class="fl">Payment category</label><select class="fsel" id="bank-tx-category"><option value="other">Other payment</option></select></div>`;
@@ -360,7 +392,7 @@ function bankRefreshTransactionLink() {
     saveButton.onclick = category === 'stock' ? bankOpenInputPurchase : () => bankSaveTransaction('');
   }
   if(category === 'personal') {
-    box.innerHTML = '<div class="settlement-detail-muted">Personal spending from farm bank is recorded as an owner draw, separate from farm costs and partner balances.</div>';
+    box.innerHTML = bankPersonalExpenseFields(null);
     return;
   }
   if(category === 'other') { box.innerHTML = ''; return; }
@@ -749,12 +781,15 @@ function bankEligibleActivities(kind) {
 }
 
 function bankSaveTransaction(transactionId) {
+  if(!bankCanViewPrivateFinance()) return;
   bankEnsure();
   const amount = bankMoney(Number(document.getElementById('bank-tx-amount')?.value) || 0);
   const date = document.getElementById('bank-tx-date')?.value || '';
   const description = document.getElementById('bank-tx-description')?.value.trim() || '';
   const error = document.getElementById('bank-tx-error');
   const fail = message => { if(error) error.textContent = message; else toast(message); };
+  if(document.getElementById('bank-tx-category')?.value === 'personal'
+    && typeof personalExpenseUpsertFromBank !== 'function') return fail('Personal Expenses is unavailable in this app build.');
   if(!(amount > 0) || !date) return fail('Enter a valid amount and date.');
   const kind = document.getElementById('bank-tx-kind')?.value || (transactionId ? bankTransaction(transactionId)?.kind : 'expense');
   const accountId = document.getElementById('bank-tx-account')?.value || '';
@@ -775,11 +810,15 @@ function bankSaveTransaction(transactionId) {
   const tx = transactionId ? bankTransaction(transactionId) : null;
   if(transactionId && !tx) return fail('Bank transaction not found.');
   if(tx && tx.reconciled) return fail('A reconciled bank transaction cannot be edited.');
+  if(!tx || String(tx.accountId) !== String(accountId) || String(tx.date || '') !== String(date)) {
+    const beforeOpening = bankBeforeOpeningError(accountId, date);
+    if(beforeOpening) return fail(beforeOpening);
+  }
   const category = document.getElementById('bank-tx-category')?.value || (tx && tx.category) || '';
   const direction = kind === 'income' ? 'in' : 'out';
   let linkType = '', linkId = '', linkMode = '', type = kind;
   if(category === 'stock') return fail('Continue through the stock purchase form to record the item and bank payment together.');
-  if(kind === 'expense') {
+  if(kind === 'expense' || kind === 'personal') {
     if(!['farm','partner','khata','personal','other'].includes(category)) return fail('Choose a payment category.');
     type = category === 'personal' ? 'personal' : 'expense';
   } else if(kind === 'income') {
@@ -821,6 +860,8 @@ function bankSaveTransaction(transactionId) {
     const similar = bankDuplicateCandidates(kind, 'partner', {amount, date, partnerId});
     if(similar.length && !confirm(`This looks like it is already recorded as a partner settlement:\n\n${similar.map(row => row.label).join('\n')}\n\nCreating another would count it twice. Press Cancel and choose it from the "link to an existing" list instead, or OK to create a new settlement anyway.`)) return;
     linkType = 'settlement'; linkMode = 'created';
+  } else if(category === 'personal') {
+    linkType = 'personalExpense'; linkId = tx?.linkId || ''; linkMode = 'created';
   }
   if(!tx && category === 'farm' && !linkType) return fail('A farm payment or sale is recorded through Add Activity.');
 
@@ -832,6 +873,19 @@ function bankSaveTransaction(transactionId) {
   });
   if(tx) Object.assign(tx, next);
   else { next.createdAt = new Date().toISOString(); S.bankTransactions.push(next); }
+  if(before?.linkType === 'personalExpense' && category !== 'personal') {
+    S.personalExpenses = (S.personalExpenses || []).filter(expense =>
+      String(expense.bankTransactionId || '') !== String(before.id)
+      && String(expense.id || '') !== String(before.linkId || ''));
+  }
+  if(category === 'personal') {
+    const expense = personalExpenseUpsertFromBank(next, {
+      date, amount, description:next.description,
+      category:document.getElementById('bank-tx-personal-category')?.value || 'Other',
+      tags:document.getElementById('bank-tx-personal-tags')?.value || ''
+    });
+    next.linkType = 'personalExpense'; next.linkId = expense.id; next.linkMode = 'created';
+  }
   if(linkMode === 'created' && linkType === 'khata') {
     const partyId = document.getElementById('bank-tx-khata-party')?.value || '';
     const entry = {id:uid(), partyId, date, sign:direction === 'out' ? 1 : -1, mode:'money', amount,
@@ -1147,6 +1201,7 @@ function bankDetachLinkedSettlement(settlementId) {
 function bankUnlinkTransaction(transactionId) {
   const tx = bankTransaction(transactionId);
   if(!tx || !tx.linkType || tx.reconciled) { toast('This bank transaction cannot be unlinked.'); return; }
+  if(tx.linkType === 'personalExpense') { toast('A Personal Expenses entry is the other side of this bank payment and cannot be unlinked.'); return; }
   const before = JSON.parse(JSON.stringify(tx));
   if(tx.linkType === 'activity') {
     const activity = (S.activities || []).find(a => String(a.id) === String(tx.linkId));
@@ -1184,6 +1239,7 @@ function bankUnlinkTransaction(transactionId) {
 }
 
 function bankOpenReconciliation() {
+  if(!bankCanViewPrivateFinance()) return;
   bankEnsure();
   const accountId = String(document.getElementById('bank-statement-root')?.dataset.accountId || S.bankAccounts[0]?.id || '');
   const account = bankAccount(accountId);
@@ -1209,6 +1265,7 @@ function bankUpdateReconciliationPreview(accountId) {
 }
 
 function bankSaveReconciliation(accountId) {
+  if(!bankCanViewPrivateFinance()) return;
   const date = document.getElementById('bank-recon-date')?.value || '';
   const enteredValue = document.getElementById('bank-recon-balance')?.value;
   if(!date || enteredValue === '' || enteredValue === undefined || !Number.isFinite(Number(enteredValue))) {
@@ -1231,6 +1288,7 @@ function bankSaveReconciliation(accountId) {
 }
 
 function bankDeleteTransaction(transactionId) {
+  if(!bankCanViewPrivateFinance()) return;
   const tx = bankTransaction(transactionId);
   if(!tx || tx.kind === 'opening') { toast('Opening balances cannot be deleted'); return; }
   const targets = tx.transferId ? (S.bankTransactions || []).filter(row => row.transferId === tx.transferId) : [tx];
@@ -1281,6 +1339,8 @@ function bankDeleteTransaction(transactionId) {
       }
     } else if(row.linkType === 'inputPurchase') {
       bankDetachLinkedInputPurchase(row.linkId);
+    } else if(row.linkType === 'personalExpense' && row.linkMode === 'created') {
+      S.personalExpenses = (S.personalExpenses || []).filter(expense => String(expense.id) !== String(row.linkId));
     }
     if(typeof recordAuditTrail === 'function') recordAuditTrail('bankTransaction', row.id, 'delete', rowBefore, null);
   });
