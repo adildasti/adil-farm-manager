@@ -334,15 +334,20 @@ const FARM_SETTINGS = (() => {
 
   // ── Is setup complete? ──────────────────────────────────────────
   function isSetupDone() {
-    return _settings.setupDone && _settings.latitude!==null && _settings.latitude!=='' && _settings.longitude!==null && _settings.longitude!==''
-      && Number.isFinite(Number(_settings.latitude)) && Number.isFinite(Number(_settings.longitude));
+    return !!_settings.setupDone && hasCoordinates(_settings);
+  }
+
+  function hasCoordinates(settings) {
+    if(!settings || settings.latitude === null || settings.latitude === '' || settings.longitude === null || settings.longitude === '') return false;
+    const latitude = Number(settings.latitude), longitude = Number(settings.longitude);
+    return Number.isFinite(latitude) && Number.isFinite(longitude)
+      && latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180;
   }
 
   // ── Build weather URL dynamically from settings ─────────────────
   function buildWeatherURL() {
     if(_settings.latitude===null||_settings.latitude===''||_settings.longitude===null||_settings.longitude==='') return '';
     const lat = Number(_settings.latitude), lon = Number(_settings.longitude);
-    if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat < -90||lat > 90||lon < -180||lon > 180) return '';
     if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat < -90||lat > 90||lon < -180||lon > 180) return '';
     return `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
       `&current=temperature_2m,relative_humidity_2m,apparent_temperature,` +
@@ -359,11 +364,20 @@ const FARM_SETTINGS = (() => {
 
     const s = _settings;
     const appearance = _appearance;
-    const hasCoords = !!s.latitude && !!s.longitude;
+    const hasCoords = hasCoordinates(s);
 
     el.innerHTML = `
+      <div class="settings-card settings-navigation-card">
+        <div class="settings-card-title">⚙️ All settings</div>
+        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:10px">Farm profile, location, appearance, AI and cloud configuration are here. Related data tools remain grouped in their work areas.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn-s" onclick="showPage('datasync')">Backup &amp; Data Sync</button>
+          <button class="btn-s" onclick="showPage('mgmt')">Farm Data &amp; Units</button>
+          <button class="btn-s" onclick="showPage('bank-statement')">Bank Accounts</button>
+        </div>
+      </div>
       <!-- Appearance -->
-      <div class="settings-card appearance-card">
+      <div class="settings-card appearance-card" id="st-appearance">
         <div class="settings-card-title">✦ Appearance</div>
         <div class="appearance-label">Theme</div>
         <div class="appearance-choices" role="group" aria-label="App appearance">
@@ -381,7 +395,7 @@ const FARM_SETTINGS = (() => {
       </div>
 
       <!-- Farm Identity -->
-      <div class="settings-card">
+      <div class="settings-card" id="st-identity">
         <div class="settings-card-title">🏡 Farm Identity</div>
         <div class="fg">
           <label class="fl">Farm Name</label>
@@ -421,7 +435,7 @@ const FARM_SETTINGS = (() => {
       </div>
 
       <!-- Location / Weather -->
-      <div class="settings-card">
+      <div class="settings-card" id="st-location">
         <div class="settings-card-title">📍 Farm Location &amp; Weather</div>
         <div style="font-size:12px;color:var(--g4);margin-bottom:10px;line-height:1.5">
           Your coordinates are used for live weather from Open-Meteo (free, no account needed).
@@ -429,7 +443,7 @@ const FARM_SETTINGS = (() => {
         </div>
 
         ${hasCoords ? `<div style="background:var(--gp);border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:12px;color:var(--gm);font-weight:600">
-          ✅ Current: ${esc(s.locationName || 'Set')} (${(s.latitude||0).toFixed(4)}°, ${(s.longitude||0).toFixed(4)}°)
+          ✅ Current: ${esc(s.locationName || 'Set')} (${Number(s.latitude).toFixed(4)}°, ${Number(s.longitude).toFixed(4)}°)
         </div>` : `<div style="background:var(--al);border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:12px;color:#856404">
           ⚠️ Location not set — weather will use default coordinates
         </div>`}
@@ -463,27 +477,27 @@ const FARM_SETTINGS = (() => {
       </div>
 
       <!-- In-house intelligence -->
-      <div class="settings-card">
+      <div class="settings-card" id="st-intelligence">
         <div class="settings-card-title">🧭 Farm Intelligence</div>
         <div style="font-size:12px;color:var(--g4);line-height:1.6">The advisor combines your crop cycles and field records with this region's sourced knowledge, soil texture and salinity notes, available weather, and prices you enter in Local Market. Evidence status and transfer limits stay visible. Use the selected field's actual soil and water tests for input decisions; the app does not infer a fertilizer recipe from a generic soil label.</div>
       </div>
 
       <!-- AI provider setup -->
-      <div class="settings-card">
+      <div class="settings-card" id="st-ai-provider">
         <div class="settings-card-title">🤖 AI provider setup</div>
         <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:10px">Choose Gemini, Groq or OpenRouter and enter the model, endpoint and API key used by the AI farm guide. Provider calls are user initiated unless you separately enable daily AI updates in the guide.</div>
         <div id="ai-provider-settings"></div>
       </div>
 
       <!-- Farm Intelligence knowledge data -->
-      <div class="settings-card">
+      <div class="settings-card" id="st-knowledge">
         <div class="settings-card-title">📚 Farm Intelligence knowledge data</div>
         <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:10px">Check for a newer reference database or import a trusted JSON update. Your farm records are stored separately from this shared agronomy knowledge.</div>
         <div id="farm-knowledge-update-settings"></div>
       </div>
 
       <!-- Accounts and Cloud Sync -->
-      <div class="settings-card">
+      <div class="settings-card" id="st-cloud">
         <div class="settings-card-title">☁️ Account &amp; Cloud Sync</div>
         <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:9px">Create an account with your Supabase project to sync this farm across devices. Your farm data remains available offline.</div>
         <div class="fg"><label class="fl">Supabase Project URL</label><input class="fi" id="st-cloud-url" value="${esc(s.supabaseUrl||'')}" placeholder="https://your-project.supabase.co" autocomplete="url"></div>
@@ -503,7 +517,7 @@ const FARM_SETTINGS = (() => {
       </div>
 
       <!-- Setup Status -->
-      <div class="settings-card" style="background:${isSetupDone() ? 'var(--gp)' : 'var(--al)'}">
+      <div class="settings-card" id="st-status" style="background:${isSetupDone() ? 'var(--gp)' : 'var(--al)'}">
         <div style="font-size:14px;font-weight:700;color:${isSetupDone() ? 'var(--gm)' : '#856404'}">
           ${isSetupDone() ? '✅ Setup Complete' : '⚠️ Setup Incomplete'}
         </div>
@@ -595,9 +609,8 @@ const FARM_SETTINGS = (() => {
     const season    = document.getElementById('st-season')?.value?.trim() || '';
     const currency  = document.getElementById('st-currency')?.value?.trim() || 'PKR';
     const knowledgeRegionId = document.getElementById('st-agronomy-region')?.value || 'PK-PB-SP';
-    const selectedRegion=regionChoices().find(r=>r.id===knowledgeRegionId);
     const agronomyRegion = knowledgeRegionId.startsWith('PK-PB-SP') ? 'south-punjab' : 'other';
-    const marketCountry = countryNameForCode(selectedRegion?.country) || document.getElementById('st-market-country')?.value || 'Pakistan';
+    const marketCountry = document.getElementById('st-market-country')?.value || 'Pakistan';
     const marketRegion = document.getElementById('st-market-region')?.value?.trim() || '';
 
     if (!farmName) { if (typeof toast === 'function') toast('⚠️ Enter farm name'); return; }
@@ -668,6 +681,7 @@ const FARM_SETTINGS = (() => {
     applyToDOM,
     buildWeatherURL,
     isSetupDone,
+    hasCoordinates,
     detectAndSetGPS,
     searchLocation,
     selectGeoResult,
