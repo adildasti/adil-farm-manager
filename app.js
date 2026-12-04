@@ -5343,7 +5343,7 @@ function editAct(id, focusItem) {
     </div>
     <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:pointer"><input type="checkbox" id="ea-lp" ${a.laborPartnerOnly?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:13px;color:#880e4f">Partner Labor (deduct from partner share only)</span></label>
     <label style="display:flex;align-items:center;gap:8px;margin-bottom:12px;cursor:pointer"><input type="checkbox" id="ea-lo" ${a.laborOwnerOnly?'checked':''} style="width:18px;height:18px;accent-color:var(--gm)"><span style="font-size:13px;color:var(--gm)">Owner Labor (deduct from owner share only)</span></label>
-    ${!isH && !afmEditManagedBy(a) ? `<div class="fg"><label class="fl">${a.type==='Sale'?'Who received the money?':'Who paid?'}</label><div class="pb-row"><button class="pb-btn ${(a.paidBy||'owner')==='owner'?'selected':''}" data-val="owner" onclick="eaPaidBy(this,'owner')">${afmPayerLabels(a.type==='Sale').owner}</button><button class="pb-btn ${a.paidBy==='partner'?'selected':''}" data-val="partner" onclick="eaPaidBy(this,'partner')">${afmPayerLabels(a.type==='Sale').partner}</button><button class="pb-btn ${a.paidBy==='split'?'selected':''}" data-val="split" onclick="eaPaidBy(this,'split')">${afmPayerLabels(a.type==='Sale').split}</button></div>${(S.partners||[]).length?`<select class="fsel ${a.paidBy==='partner'?'':'hidden'}" style="margin-top:8px" id="ea-paid-partner"><option value="">Select partner</option>${S.partners.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(a.paidByPartnerId||a.partnerId||afmPrimaryPartnerId())?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`:''}<div id="ea-payer-amounts" class="${a.paidBy==='split'?'':'hidden'}" style="margin-top:8px;background:var(--g1);padding:8px;border-radius:8px"><div class="sub">Actual payer amounts are separate from the cost share percentages.</div><div class="frow"><div class="fg"><label class="fl">You ${a.type==='Sale'?'received':'paid'} (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="any" id="ea-payer-owner" value="${esc((a.payerContributions||[]).find(row=>row.type==='owner')?.amount??'')}" oninput="eaPayerSync('owner')"></div><div class="fg"><label class="fl">Bill amount</label><div class="fi">${esc(afmCurrencyLabel())} ${Number(a.amount||0).toLocaleString()}</div></div></div>${(S.partners||[]).map((p,i)=>`<div class="fg"><label class="fl">${esc(p.name)} ${a.type==='Sale'?'received':'paid'} (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="any" id="ea-payer-partner-${i}" data-partner-id="${esc(p.id)}" value="${esc((a.payerContributions||[]).find(row=>row.type==='partner'&&String(row.partnerId)===String(p.id))?.amount??'')}" oninput="eaPayerSync('partner')"></div>`).join('')}</div></div>` : ''}
+    ${!isH && !afmEditManagedBy(a) ? `<div class="fg"><label class="fl">${a.type==='Sale'?'Who received the money?':'Who paid?'}</label><div class="pb-row"><button class="pb-btn ${(a.paidBy||'owner')==='owner'?'selected':''}" data-val="owner" onclick="eaPaidBy(this,'owner')">${afmPayerLabels(a.type==='Sale').owner}</button><button class="pb-btn ${a.paidBy==='partner'?'selected':''}" data-val="partner" onclick="eaPaidBy(this,'partner')">${afmPayerLabels(a.type==='Sale').partner}</button><button class="pb-btn ${a.paidBy==='split'?'selected':''}" data-val="split" onclick="eaPaidBy(this,'split')">${afmPayerLabels(a.type==='Sale').split}</button></div>${(S.partners||[]).length?`<select class="fsel ${a.paidBy==='partner'?'':'hidden'}" style="margin-top:8px" id="ea-paid-partner"><option value="">Select partner</option>${S.partners.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(a.paidByPartnerId||a.partnerId||afmPrimaryPartnerId())?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`:''}<div id="ea-payer-amounts" class="${a.paidBy==='split'?'':'hidden'}" style="margin-top:8px;background:var(--g1);padding:8px;border-radius:8px"><div class="sub">Actual payer amounts are separate from the cost share percentages.</div><div class="frow"><div class="fg"><label class="fl">You ${a.type==='Sale'?'received':'paid'} (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="any" id="ea-payer-owner" value="${esc((a.payerContributions||[]).find(row=>row.type==='owner')?.amount??'')}" oninput="eaPayerSync('owner')"></div><div class="fg"><label class="fl">Bill amount</label><div class="fi">${esc(afmCurrencyLabel())} ${Number(a.amount||0).toLocaleString()}</div></div></div>${(S.partners||[]).map((p,i)=>`<div class="fg"><label class="fl">${esc(p.name)} ${a.type==='Sale'?'received':'paid'} (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="any" id="ea-payer-partner-${i}" data-partner-id="${esc(p.id)}" value="${esc((a.payerContributions||[]).find(row=>row.type==='partner'&&String(row.partnerId)===String(p.id))?.amount??'')}" oninput="eaPayerSync('partner')"></div>`).join('')}</div></div>${afmIsMoneyActivity(a)?`<div id="ea-bank-account-wrap">${typeof bankOwnerMovementField==='function'?bankOwnerMovementField('ea-bank-account',a.type==='Sale'?'Deposited into':'Paid from',a.bankAccountId||S.bankTransactions?.find(tx=>String(tx.id)===String(a.bankTransactionId))?.accountId||''):''}</div>`:''}` : ''}
     <div style="background:var(--bll);border-radius:9px;padding:10px 12px;margin:8px 0 12px">
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--bl);font-weight:700">
         <input type="checkbox" id="ea-wx-enabled" ${wxOn?'checked':''} onchange="toggleEditWeatherFields()" style="width:18px;height:18px;accent-color:var(--bl)"> Track in weather action log
@@ -5360,6 +5360,7 @@ function editAct(id, focusItem) {
     <button class="btn-s" onclick="closeGenericModal()">Cancel</button>
     <button onclick="deleteAct(${jsq(id)})" style="width:100%;padding:11px;background:var(--rl);color:var(--rd);border:1.5px solid #f8bbd0;border-radius:var(--rs);font-size:14px;font-weight:600;cursor:pointer;margin-top:6px;font-family:var(--fn)">🗑 Delete Activity</button>`;
   document.getElementById('generic-modal').classList.remove('hidden');
+  eaRefreshBankAccountField();
   renderEditActivityAttachmentDraft();
   if(focusItem) { const el=document.getElementById('ea-expense-item'); if(el&&!el.closest('.hidden')) { try{ el.scrollIntoView({block:'center'}); el.focus(); }catch(_){ /* non-critical: ignored */ } } }
 }
@@ -5445,6 +5446,17 @@ function eaPayerSync(anchor) {
   const ownerVal=Number(ownerEl.value)||0, partnerSum=partnerEls.reduce((n,el)=>n+(Number(el.value)||0),0);
   if(partnerEls.length===1) { if(eaPayerAnchor==='owner') partnerEls[0].value=fmt(total-ownerVal); else ownerEl.value=fmt(total-partnerSum); }
   else if(eaPayerAnchor!=='owner') ownerEl.value=fmt(total-partnerSum);
+  eaRefreshBankAccountField();
+}
+
+function eaRefreshBankAccountField() {
+  const wrap=document.getElementById('ea-bank-account-wrap');
+  if(!wrap) return;
+  const activity=(S.activities||[]).find(row=>String(row.id)===String(window._editActId||''));
+  const payer=document.querySelector('#generic-modal-body .pb-btn.selected')?.dataset.val||'owner';
+  const ownerAmount=payer==='owner'?(Number(document.getElementById('ea-amount')?.value)||0)
+    :payer==='split'?(Number(document.getElementById('ea-payer-owner')?.value)||0):0;
+  wrap.classList.toggle('hidden',!(ownerAmount>0||activity?.bankTransactionId));
 }
 
 function eaPaidBy(el, val) {
@@ -5454,6 +5466,7 @@ function eaPaidBy(el, val) {
   if(val==='split') { const ownerEl=document.getElementById('ea-payer-owner'); if(ownerEl&&!ownerEl.value&&![...document.querySelectorAll('#ea-payer-amounts [id^="ea-payer-partner-"]')].some(x=>x.value)) eaPayerAnchor='partner'; eaPayerSync(); }
   const partner=document.getElementById('ea-paid-partner');
   if(partner) partner.classList.toggle('hidden',val!=='partner');
+  eaRefreshBankAccountField();
 }
 
 function toggleEditWeatherFields() {
@@ -5589,8 +5602,22 @@ function saveEditAct(id) {
     const inferred = findCycleForActivity(updated);
     if(inferred) updated.cycleId = inferred.id;
   }
-  if(updated.bankTransactionId && typeof bankSyncLinkedActivity === 'function' && !bankSyncLinkedActivity(updated)) {
-    toast('This bank-linked ledger entry no longer matches its bank transaction. Unlink it in the bank statement before changing its type, amount, or date.');
+  if(typeof bankApplyOwnerMovement === 'function' && !managedBy) {
+    const ownerAmount = bankOwnerAmountForActivity(updated);
+    const bankResult = bankApplyOwnerMovement(updated, {
+      linkType:'activity',
+      accountId:ownerAmount > 0 ? (document.getElementById('ea-bank-account')?.value || '') : '',
+      amount:ownerAmount,
+      date:updated.date,
+      direction:updated.type === 'Sale' ? 'in' : 'out',
+      description:updated.type === 'Sale' ? 'Sale received' : `${updated.itemName || updated.type} paid`,
+    });
+    if(!bankResult.ok) {
+      toast(bankResult.error || 'This linked bank movement could not be updated.');
+      return;
+    }
+  } else if(updated.bankTransactionId && typeof bankSyncLinkedActivity === 'function' && !bankSyncLinkedActivity(updated)) {
+    toast('This bank-linked ledger entry no longer matches its bank transaction. Unreconcile it or unlink it before changing its type, amount, or date.');
     return;
   }
   syncCycleFromActivity(updated);
@@ -5697,6 +5724,22 @@ function toggleActivityPayerSelect() {
     wrap.classList.toggle('hidden', actPaidBy !== 'partner' || !S.partners?.length);
   }
   renderActivityPayerAmounts();
+  renderActivityBankAccountChoice();
+}
+
+function renderActivityBankAccountChoice() {
+  const host = document.getElementById('act-bank-account-wrap');
+  if(!host || typeof bankOwnerMovementField !== 'function') return;
+  const bankContext = !!_bankActivityContext;
+  const moneyActivity = actType && !['Harvest','Weather Action'].includes(actType);
+  const stockItem = (S.inventory || []).find(item => String(item.id) === String(document.getElementById('stock-item')?.value || ''));
+  const stockFundingManaged = !!(stockItem && Array.isArray(stockItem.fundingMix) && stockItem.fundingMix.length);
+  const ownerAmount = actPaidBy === 'owner' ? Number(document.getElementById('total-cost')?.value) || 0
+    : actPaidBy === 'split' ? Number(actPayerAmountsDraft.owner) || 0 : 0;
+  const show = moneyActivity && !bankContext && !stockFundingManaged && ownerAmount > 0;
+  const accountId = show ? (document.getElementById('act-bank-account')?.value || '') : '';
+  host.innerHTML = bankOwnerMovementField('act-bank-account', actType === 'Sale' ? 'Deposited into' : 'Paid from', accountId);
+  host.classList.toggle('hidden', !show);
 }
 
 function renderActivityPayerAmounts() {
@@ -5737,6 +5780,7 @@ function setActivityPayerDraft(type, partnerId, value) {
   if(type==='owner') { actPayerAmountsDraft.owner=value; actPayerAnchor='owner'; }
   else { actPayerAmountsDraft.partners[String(partnerId)]=value; actPayerAnchor='partner'; }
   afmAutoFillPayerAmounts();
+  renderActivityBankAccountChoice();
   updateSettlementPreview();
 }
 
@@ -6055,6 +6099,7 @@ function selectActType(t) {
   toggleActWeatherFields(isWeather);
   if(typeof INPUT_PURCHASES !== 'undefined') INPUT_PURCHASES.renderActivityFields(t);
   bankActivityModeApply();
+  renderActivityBankAccountChoice();
   toggleExpenseScope(scope?.value||'field');
   renderActivityGuidance();
 }
@@ -6092,6 +6137,7 @@ function toggleField(el, fid, acres) {
 function calcDistribution() {
   const total = parseFloat(document.getElementById('total-cost')?.value)||0;
   afmAutoFillPayerAmounts();   // keeps "Jointly paid" amounts in step with the bill total, even before a field is picked
+  renderActivityBankAccountChoice();
   const fields = Object.keys(selFields);
   if(actType==='Expense'&&document.getElementById('act-expense-scope')?.value==='farm') { document.getElementById('dist-preview')?.classList.add('hidden'); updateSharePreview(); updateSettlementPreview(); return; }
   if(!fields.length || total<=0) { document.getElementById('dist-preview').classList.add('hidden'); return; }
@@ -6265,14 +6311,31 @@ function saveActivity() {
     if(regKg > 0 && !confirm(`The Harvest Register already holds ${round1(regKg)} kg (${round1(kgToMaund(regKg))} Mnd) of ${newAct.crop || 'this crop'} on ${fmtDate(newAct.date)} for these fields.\n\nAdding it here as well will count the same yield twice. Add anyway?`)) return;
   }
   const bankCtx = _bankActivityContext;
+  let ownerBankOptions = null;
   if(bankCtx) {
     const bankCheck = typeof bankValidateActivityContext === 'function' ? bankValidateActivityContext(bankCtx, newAct) : {ok:false,error:'Bank payment support is unavailable.'};
     if(!bankCheck.ok) return activityFormError(bankCheck.error, 'total-cost');
+  } else if(typeof bankApplyOwnerMovement === 'function') {
+    const ownerAmount = bankOwnerAmountForActivity(newAct);
+    ownerBankOptions = {
+      linkType:'activity',
+      accountId:ownerAmount > 0 ? (document.getElementById('act-bank-account')?.value || '') : '',
+      amount:ownerAmount,
+      date:newAct.date,
+      direction:newAct.type === 'Sale' ? 'in' : 'out',
+      description:newAct.type === 'Sale' ? 'Sale received' : `${newAct.itemName || newAct.type} paid`,
+    };
+    const bankCheck = bankApplyOwnerMovement(newAct,{...ownerBankOptions,dryRun:true});
+    if(!bankCheck.ok) return activityFormError(bankCheck.error, 'act-bank-account');
   }
   // A second tap on Save right after the first must not record the same cost (or take the same stock) twice.
   const saveSig = JSON.stringify([newAct.type, newAct.date, newAct.fieldIds, newAct.amount, newAct.unit, stockId, stockQty, newAct.note, newAct.crop]);
   if(saveSig === _lastActivitySave.sig && Date.now() - _lastActivitySave.at < 2500 && S.activities.some(x => x.id === _lastActivitySave.id)) { toast('Already saved.'); return; }
   _lastActivitySave = {sig: saveSig, at: Date.now(), id: newAct.id};
+  if(ownerBankOptions) {
+    const bankResult = bankApplyOwnerMovement(newAct,{...ownerBankOptions,confirmed:true});
+    if(!bankResult.ok) return activityFormError(bankResult.error, 'act-bank-account');
+  }
   if(!isFarmWide) syncCycleFromActivity(newAct);
   S.activities.unshift(newAct);
   if(bankCtx) bankCreateActivityTransaction(newAct, bankCtx);
@@ -9579,7 +9642,7 @@ function onStockItemChange() {
   const id = document.getElementById('stock-item').value;
   const item = (S.inventory||[]).find(i => i.id === id);
   document.getElementById('stock-qty-row').style.display = item ? '' : 'none';
-  if(!item) { document.getElementById('stock-hint').textContent = ''; return; }
+  if(!item) { document.getElementById('stock-hint').textContent = ''; renderActivityBankAccountChoice(); return; }
   document.getElementById('stock-unit-cost').value = item.costPerUnit || '';
   document.getElementById('stock-qty-label').textContent = 'Quantity used';
   const unitSel = document.getElementById('stock-unit');
@@ -9592,6 +9655,7 @@ function onStockItemChange() {
     if(btn) selectPaidBy(btn, item.paidBy || 'owner');
   } else document.getElementById('settlement-preview')?.classList.add('hidden');
   onStockQtyChange();
+  renderActivityBankAccountChoice();
   if(hasFundingMix) {
     const hint=document.getElementById('stock-hint');
     if(hint) hint.textContent+=afmStockFundingRows(item,1,Number(item.qty),1)?' · Payer amounts and settlement use the saved purchase funding.':' · Original payer amounts are incomplete; the app will not guess a settlement split.';

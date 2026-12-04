@@ -114,6 +114,8 @@ function pcoOpenSettlementEdit(settlementId) {
     </div>
     <div class="fg"><label class="fl">Amount (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0.01" step="0.01" id="pco-edit-amount" value="${Number(settlement.amount) || 0}"></div>
     <div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="pco-edit-date" value="${esc(settlement.date || todayStr())}"></div>
+    ${!settlement.partnerTransfer && settlement.from === 'owner' && ['Cash / bank','Bank transfer'].includes(settlement.method) && typeof bankOwnerMovementField === 'function'
+      ? bankOwnerMovementField('pco-edit-bank-account','Paid from',settlement.bankAccountId || S.bankTransactions?.find(tx=>String(tx.id)===String(settlement.bankTransactionId))?.accountId || '') : ''}
     <div class="fg"><label class="fl">Note</label><input class="fi" id="pco-edit-note" value="${esc(settlement.note || '')}"></div>
     <div id="pco-edit-warning" class="settlement-detail-muted">The method and transaction links are preserved.</div>
     <button class="btn-p" onclick="pcoSaveSettlementEdit(${jsq(settlement.id)})">Save changes</button>
@@ -166,7 +168,25 @@ function pcoSaveSettlementEdit(settlementId) {
     toast('A linked partner transfer needs both Khata entries; the settlement was not changed');
     return;
   }
-  if(settlement.bankTransactionId && typeof bankSyncLinkedSettlement === 'function') {
+  let ownerBankOptions = null;
+  if(!settlement.partnerTransfer && settlement.from === 'owner'
+    && ['Cash / bank','Bank transfer'].includes(settlement.method)
+    && typeof bankApplyOwnerMovement === 'function') {
+    ownerBankOptions = {
+      linkType:'settlement',
+      accountId:document.getElementById('pco-edit-bank-account')?.value || '',
+      amount,
+      date,
+      direction:'out',
+      description:`Settlement to ${(S.partners || []).find(p => String(p.id) === String(settlement.partnerId))?.name || 'partner'}`,
+      partnerId:settlement.partnerId,
+    };
+    const bankCheck = bankApplyOwnerMovement(settlement, {...ownerBankOptions,dryRun:true});
+    if(!bankCheck.ok) {
+      toast(bankCheck.error || 'This settlement bank movement could not be updated.');
+      return;
+    }
+  } else if(settlement.bankTransactionId && typeof bankSyncLinkedSettlement === 'function') {
     const candidate = {...settlement, amount, date};
     if(!bankSyncLinkedSettlement(candidate)) {
       toast('This linked bank payment cannot be changed. Unreconcile it or edit the payment from the bank statement.');
@@ -193,6 +213,15 @@ function pcoSaveSettlementEdit(settlementId) {
   settlement.amount = amount;
   settlement.date = date;
   settlement.note = note;
+  if(ownerBankOptions) {
+    const bankResult = bankApplyOwnerMovement(settlement, {...ownerBankOptions,confirmed:true});
+    if(!bankResult.ok) {
+      toast(bankResult.error || 'This settlement bank movement could not be updated.');
+      return;
+    }
+    if(bankResult.transaction) settlement.method = 'Bank transfer';
+    else if(settlement.method === 'Bank transfer') settlement.method = 'Cash / bank';
+  }
   const khataBefore = khataEntries.map(e => JSON.parse(JSON.stringify(e)));
   khataEntries.forEach(entry => {
     entry.amount = amount;
@@ -332,6 +361,7 @@ function pcoOpenSettlement(method, correctionId) {
       <div class="fg"><label class="fl">Cash / bank portion (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="0.01" id="pco-split-cash" value="${initialAmount}" oninput="pcoRefreshSettlementForm()"></div>
       <div class="fg"><label class="fl">Khata portion (${esc(afmCurrencyLabel())})</label><input class="fi" type="number" min="0" step="0.01" id="pco-split-khata" value="0" oninput="pcoRefreshSettlementForm()"></div>
     </div>
+    <div id="pco-bank-account-wrap"></div>
     <div id="pco-harvest-fields" class="hidden">
       <div class="settlement-detail-muted">Grain is recorded in kilograms only. It does not settle or change any PKR balance.</div>
       <div class="fg"><label class="fl">Grain comes from</label><select class="fsel" id="pco-grain-from" onchange="pcoRefreshSettlementForm()"><option value="owner" ${grainFrom==='owner'?'selected':''}>You</option><option value="partner" ${grainFrom==='partner'?'selected':''}>${esc(name)}</option></select></div>
@@ -440,6 +470,7 @@ function pcoRefreshSettlementForm() {
   if(harvestFields) harvestFields.classList.toggle('hidden', method !== 'harvest' && method !== 'split');
   if(splitFields) splitFields.classList.toggle('hidden', method !== 'split');
   if(moneySection) moneySection.classList.toggle('hidden', method === 'harvest');
+  pcoRefreshOwnerBankAccountField(method, from);
   const items = afmSettlementItemsForPartner(partnerId).filter(item => item.settlementFrom === from && item.remainingAmount > 0.005);
   const selectedKeys = new Set([...document.querySelectorAll('#pco-item-list .pco-item-check:checked')].map(input => input.dataset.itemKey));
   const selectedTotal = items.filter(item => {
@@ -466,6 +497,18 @@ function pcoRefreshSettlementForm() {
   if(preview) preview.textContent = option?.value ? `${round1(kg)} kg · physical transfer only; no money value assigned` : 'Select a lot to record a physical grain transfer.';
   const warning = document.getElementById('pco-settlement-warning');
   if(warning) warning.textContent = kg > available + 0.001 ? 'The requested kg exceeds the available lot balance.' : '';
+}
+
+function pcoRefreshOwnerBankAccountField(method, from) {
+  const wrap = document.getElementById('pco-bank-account-wrap');
+  if(!wrap || typeof bankOwnerMovementField !== 'function') return;
+  const current = document.getElementById('pco-bank-account')?.value || '';
+  const cashAmount = method === 'split'
+    ? Number(document.getElementById('pco-split-cash')?.value) || 0
+    : method === 'cash' ? Number(document.getElementById('pco-amount')?.value) || 0 : 0;
+  wrap.innerHTML = from === 'owner' && cashAmount > 0
+    ? bankOwnerMovementField('pco-bank-account','Paid from',current)
+    : '';
 }
 
 function pcoSelectedSettlementItems(partnerId, from) {
@@ -779,11 +822,29 @@ function pcoSaveSettlement() {
   if(harvestTransfer) records.push({id:uid(), ...(batchId ? {batchId} : {}), partnerId:String(partnerId), from:grainOnly ? from : grainFrom,
     amount:0, date, note, allocations:[], balanceOffsetAmount:0, unallocatedAmount:0, balanceOffsetPartnerId:String(partnerId),
     method:'Harvest transfer', harvestTransfer, createdAt:new Date().toISOString()});
+  const ownerCashRecord = from === 'owner' ? records.find(rec => rec.method === 'Cash / bank') : null;
+  const ownerBankOptions = ownerCashRecord && typeof bankApplyOwnerMovement === 'function' ? {
+    linkType:'settlement',
+    accountId:document.getElementById('pco-bank-account')?.value || '',
+    amount:ownerCashRecord.amount,
+    date:ownerCashRecord.date,
+    direction:'out',
+    description:`Settlement to ${(S.partners || []).find(p => String(p.id) === String(partnerId))?.name || 'partner'}`,
+    partnerId,
+  } : null;
+  if(ownerCashRecord && ownerBankOptions) {
+    const bankCheck = bankApplyOwnerMovement(ownerCashRecord,{...ownerBankOptions,dryRun:true});
+    if(!bankCheck.ok) { toast(bankCheck.error || 'This settlement bank movement could not be recorded.'); return; }
+  }
   for(const rec of records) {
     if(rec.harvestTransfer) {
       try { pcoApplyHarvestTransfer(rec, rec.harvestTransfer); }
       catch(error) { toast(error.message || 'Could not apply harvest settlement'); return; }
     }
+  }
+  if(ownerCashRecord && ownerBankOptions) {
+    const bankResult = bankApplyOwnerMovement(ownerCashRecord,{...ownerBankOptions,confirmed:true});
+    if(!bankResult.ok) { toast(bankResult.error || 'This settlement bank movement could not be recorded.'); return; }
   }
   if(!Array.isArray(S.settlements)) S.settlements = [];
   records.forEach(rec => {

@@ -158,7 +158,7 @@ const INPUT_PURCHASES = (() => {
     const message=document.getElementById(`${prefix}-funding-check`); if(!message) return;
     if(document.getElementById(`${prefix}-preserve-legacy-funding`)?.value==='1') {
       message.textContent='Existing payer and contribution details stay as saved. Edit these amounts only if you intend to replace the old funding record.';
-      message.style.color='var(--bl)'; return;
+      message.style.color='var(--bl)'; refreshOwnerBankField(prefix); return;
     }
     const total=num(document.getElementById(`${prefix}-total`)?.value)||0;
     const ownerPaid=num(document.getElementById(`${prefix}-owner-paid`)?.value)||0;
@@ -170,6 +170,18 @@ const INPUT_PURCHASES = (() => {
       ? `Funding matches the bill · ${esc(afmCurrencyLabel())} ${funded.toLocaleString()} · Your Khata credit: ${esc(afmCurrencyLabel())} ${ownerCredit.toLocaleString()}`
       : `${esc(afmCurrencyLabel())} ${Math.abs(difference).toLocaleString()} ${difference>0?'still needs a funding source':'over the bill total'} · Your Khata credit: ${esc(afmCurrencyLabel())} ${ownerCredit.toLocaleString()}`;
     message.style.color=Math.abs(difference)<=Math.max(0.02,total*0.00001)?'var(--gm)':'var(--rd)';
+    refreshOwnerBankField(prefix);
+  }
+  function refreshOwnerBankField(prefix) {
+    const wrap=document.getElementById(`${prefix}-bank-account-wrap`);
+    if(!wrap || typeof bankOwnerMovementField!=='function') return;
+    const ownerAmount=num(document.getElementById(`${prefix}-owner-paid`)?.value)||0;
+    const linked=wrap.dataset.linked==='1';
+    const select=document.getElementById(`${prefix}-bank-account`);
+    const current=select?select.value:wrap.dataset.accountId||'';
+    wrap.innerHTML=ownerAmount>0||linked
+      ? bankOwnerMovementField(`${prefix}-bank-account`,'Paid from',current)
+      : '';
   }
   function legacyFundingDetails(record,state=S) {
     if(!record) return {available:false,ownerPaidAmount:0,ownerCreditAmount:0,partnerContributions:[]};
@@ -510,6 +522,7 @@ const INPUT_PURCHASES = (() => {
       <div class="fg"><label style="display:flex;align-items:center;gap:7px;font-size:12px"><input type="checkbox" id="${prefix}-unknown" onchange="INPUT_PURCHASES.onUnknown(${jsq(prefix)})"> Quantity unknown for now — save as incomplete</label></div>
       <div class="frow"><div class="fg"><label class="fl">Date</label><input class="fi" type="date" id="${prefix}-date" value="${dateToday()}"></div><div class="fg"><label class="fl">Supplier / dealer in Khata</label><select class="fsel" id="${prefix}-supplier"><option value="">No supplier account</option>${supplierOptions}</select></div></div>
       </section>
+      ${!_bankContext&&typeof bankOwnerMovementField==='function'?`<div id="${prefix}-bank-account-wrap" data-account-id=""></div>`:''}
       <section class="ip-section ip-funding-section"><div class="ip-section-head"><span>02</span><div><b>Who paid?</b><small>Enter actual amounts for this purchase</small></div></div>
       <div class="ip-funding-panel">
         <div class="ip-payer-row" id="${prefix}-payer-row" role="group" aria-label="Who paid">
@@ -615,6 +628,7 @@ const INPUT_PURCHASES = (() => {
       ownerPaidAmount:document.getElementById(`${prefix}-owner-paid`)?.value,ownerCreditAmount:document.getElementById(`${prefix}-owner-credit`)?.value,
       partnerContributions:readPartnerFunding(prefix),dueDate:document.getElementById(`${prefix}-due`)?.value||'',
       preserveLegacyFunding:document.getElementById(`${prefix}-preserve-legacy-funding`)?.value==='1',
+      bankAccountId:document.getElementById(`${prefix}-bank-account`)?.value||'',
       ownSeed:document.getElementById(`${prefix}-own-seed`)?.checked||false,category:typeCategory};
     if((prefix === 'ap' || prefix === 'apf') && _bankContext) {
       if(prefix === 'ap') input.destination = 'store';
@@ -738,16 +752,32 @@ const INPUT_PURCHASES = (() => {
       const bankCheck=bankValidateInputPurchaseContext(_bankContext,{...normalized,date:normalized.date||input.date});
       if(!bankCheck.ok) return bankCheck;
     }
-    if(prior?.bankTransactionId) {
-      if(typeof bankValidateLinkedInputPurchase!=='function') return {ok:false,error:'The linked bank payment cannot be validated; the purchase was not changed.'};
-      const bankCheck=bankValidateLinkedInputPurchase(prior,normalized);
+    const bankAccountId=String(input.bankAccountId||'');
+    const ownerBankAmount=input.ownSeed?0:Number(normalized.ownerPaidAmount)||0;
+    const shouldSyncOwnerBank=!_bankContext
+      && typeof bankApplyOwnerMovement==='function'
+      && (prior?.bankTransactionId || (bankAccountId && ownerBankAmount>0));
+    if(prior?.bankTransactionId&&!_bankContext&&!shouldSyncOwnerBank) {
+      return {ok:false,error:'The linked bank payment cannot be updated; the purchase was not changed.'};
+    }
+    if(shouldSyncOwnerBank) {
+      const bankCheck=bankApplyOwnerMovement(prior||{id:'pending-input-purchase'}, {
+        linkType:'inputPurchase',accountId:ownerBankAmount>0?bankAccountId:'',amount:ownerBankAmount,
+        date:normalized.date,description:`${normalized.itemName} purchase`,dryRun:true,
+      });
       if(!bankCheck.ok) return bankCheck;
     }
     if(opts.id) {
       const result=updatePurchase(S,opts.id,input,{confirmWarnings:true,normalized,lastQuote:latestQuoteFor(it)});
       if(result.ok) {
         syncSideEffects(result.record,result.previous);
-        if(result.record.bankTransactionId&&typeof bankSyncLinkedInputPurchase==='function'&&!bankSyncLinkedInputPurchase(result.record)) {
+        if(shouldSyncOwnerBank) {
+          const bankResult=bankApplyOwnerMovement(result.record,{
+            linkType:'inputPurchase',accountId:ownerBankAmount>0?bankAccountId:'',amount:ownerBankAmount,
+            date:result.record.date,description:`${result.record.itemName} purchase`,confirmed:true,
+          });
+          if(!bankResult.ok) return bankResult;
+        } else if(result.record.bankTransactionId&&typeof bankSyncLinkedInputPurchase==='function'&&!bankSyncLinkedInputPurchase(result.record)) {
           return {ok:false,error:'The linked bank transaction could not be synchronized with this purchase.'};
         }
       }
@@ -759,6 +789,16 @@ const INPUT_PURCHASES = (() => {
     syncSideEffects(result.record);
     if(_bankContext) {
       const bankResult=bankCreateInputPurchaseTransaction(result.record,_bankContext);
+      if(!bankResult.ok) {
+        const rollback=dropPurchase(result.record.id,{keepLedger:false});
+        if(rollback?.ok===false) return {ok:false,error:`${bankResult.error} The incomplete purchase could not be removed: ${rollback.error}`};
+        return bankResult;
+      }
+    } else if(shouldSyncOwnerBank) {
+      const bankResult=bankApplyOwnerMovement(result.record,{
+        linkType:'inputPurchase',accountId:ownerBankAmount>0?bankAccountId:'',amount:ownerBankAmount,
+        date:result.record.date,description:`${result.record.itemName} purchase`,confirmed:true,
+      });
       if(!bankResult.ok) {
         const rollback=dropPurchase(result.record.id,{keepLedger:false});
         if(rollback?.ok===false) return {ok:false,error:`${bankResult.error} The incomplete purchase could not be removed: ${rollback.error}`};
@@ -809,11 +849,7 @@ const INPUT_PURCHASES = (() => {
   function openModal(options = {}) {
     _historicalEntryForm=!!options.backfill;
     const old=options.id?S.inputPurchases.find(p=>p.id===options.id):null;
-    _bankContext=options.bankContext || (old?.bankTransactionId ? {
-      accountId:old.bankAccountId || S.bankTransactions?.find(tx=>String(tx.id)===String(old.bankTransactionId))?.accountId || '',
-      transactionId:old.bankTransactionId,
-      date:old.date || dateToday(),
-    } : null);
+    _bankContext=options.bankContext || null;
     ensureState();
     const oldType=old?.activityType||({Seed:'Seed',Fertilizer:'Fertilizer',Micronutrient:'Fertilizer',Pesticide:'Spray',Other:'Other input'}[old?.category]||'All inputs');
     const type=old?oldType:(options.type || 'All inputs');
@@ -854,6 +890,12 @@ const INPUT_PURCHASES = (() => {
       setPayerMode('ap',inferPayerMode('ap'),{keep:true});
       if(old.quantityUnknown) document.getElementById('ap-unknown').checked=true;
       if(old.ownSeed && document.getElementById('ap-own-seed')) document.getElementById('ap-own-seed').checked=true;
+      const bankWrap=document.getElementById('ap-bank-account-wrap');
+      if(bankWrap) {
+        const linkedAccount=old.bankAccountId || S.bankTransactions?.find(tx=>String(tx.id)===String(old.bankTransactionId))?.accountId || '';
+        bankWrap.dataset.linked=old.bankTransactionId?'1':'0';
+        bankWrap.dataset.accountId=linkedAccount;
+      }
       recalculate('ap'); updateFundingCheck('ap');
     } else if(options.itemId) {
       const sel=document.getElementById('ap-item'); if(sel){sel.value=options.itemId;onItemChange('ap');}

@@ -9,7 +9,7 @@ const FUNCTIONS = ['bankEnsure','bankMoney','bankAccount','bankTransaction','ban
   'bankInvalidateReconciliations','bankRenderDashboardBalance','bankOpenAddActivity','bankValidateActivityContext',
   'bankCreateActivityTransaction','bankSyncLinkedActivity','bankEligibleActivities','bankEligibleKhataEntries',
   'bankEligibleSettlements','bankExistingRows','bankOpeningDate','bankBeforeOpeningError','bankDayDiff','bankDuplicateCandidates',
-  'bankAccountBalance','bankTransactionEffect','bankDeleteTransaction'];
+  'bankAccountBalance','bankTransactionEffect','bankDeleteTransaction','bankOwnerAmountForActivity'];
 
 function makeBank(S, fields = {}, opened = []) {
   let n = 0;
@@ -64,7 +64,7 @@ test('a sale saved from Add Activity creates a linked income row and keeps the f
   assert.equal(activity.ownerPct, 60, 'share chosen on the Sale form is untouched');
   assert.equal(activity.cycleId, 'cyc1');
   assert.equal(ctx.bankAccountBalance('acc-main'), 110175 + 48000);
-  assert.equal(ctx.bankSyncLinkedActivity({...activity, amount:50000}), true);
+  assert.equal(ctx.bankSyncLinkedActivity({...activity, amount:50000,payerContributions:[{type:'owner',amount:50000}]}), true);
   assert.equal(tx.amount, 50000);
 });
 

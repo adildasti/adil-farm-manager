@@ -23,14 +23,15 @@ function makeBank(S, elements = {}) {
       'bankSyncLinkedSettlement','bankDetachLinkedSettlement','bankValidateInputPurchaseContext','bankCreateInputPurchaseTransaction',
       'bankSyncLinkedInputPurchase','bankDetachLinkedInputPurchase','bankDeleteTransaction',
       'bankOpenAddActivity','bankValidateActivityContext','bankCreateActivityTransaction',
-      'bankEligibleKhataEntries','bankEligibleSettlements','bankExistingRows','bankOpeningDate','bankBeforeOpeningError','bankDayDiff','bankDuplicateCandidates'],
+      'bankEligibleKhataEntries','bankEligibleSettlements','bankExistingRows','bankOpeningDate','bankBeforeOpeningError','bankDayDiff','bankDuplicateCandidates',
+      'bankOwnerAmountForActivity','bankApplyOwnerMovement'],
     {statements:[/const BANK_PAYABLE_ACTIVITY_TYPES/],globals:{
       openAddActivity:elements.openAddActivity,
       S, document:{getElementById:id=>nodes[id] || null,querySelectorAll:()=>elements.selectedSettlementItems||[]},
       uid:()=>`id${++id}`, todayStr:()=> '2026-12-01', afmRoundMoney:value=>Math.round(Number(value)*100)/100,
       afmIsMoneyActivity:activity=>activity.unit==='money',
       save(){}, closeGenericModal(){}, bankSelectAccount(){}, bankRenderPage(){}, renderLedger(){}, renderDashIfActive(){},renderSettlementPage(){},
-      confirm:()=>true, INPUT_PURCHASES:elements.inputPurchasesApi,
+      confirm:elements.confirm || (()=>true), INPUT_PURCHASES:elements.inputPurchasesApi,
       recordAuditTrail(){}, toast(){}, fmtRs:value=>`Rs ${value}`, fmtDate:value=>value,
     }});
 }
@@ -56,6 +57,67 @@ test('bank-linked ledger edits synchronize amount and date but protect reconcile
   tx.reconciled=true;
   assert.equal(bank.bankSyncLinkedActivity({...activity,amount:120}),false);
   assert.equal(tx.amount,110);
+});
+
+test('owner-side bank movement records only the owner contribution and dry-run does not write', () => {
+  const activity={id:'act1',type:'Expense',unit:'money',amount:100,date:'2026-11-01',
+    payerContributions:[{type:'owner',amount:70},{type:'partner',partnerId:'p1',amount:30}]};
+  const S={bankAccounts:[{id:'a1',name:'Farm account'}],bankTransactions:[],bankReconciliations:[],activities:[activity]};
+  const bank=makeBank(S);
+  const amount=bank.bankOwnerAmountForActivity(activity);
+  assert.equal(amount,70);
+  assert.equal(bank.bankOwnerAmountForActivity({type:'Expense',unit:'money',amount:100,paidBy:'split'}),0);
+  assert.equal(bank.bankOwnerAmountForActivity({type:'Expense',unit:'money',amount:100,paidBy:''}),0);
+  const options={linkType:'activity',accountId:'a1',amount,date:activity.date,direction:'out'};
+  assert.equal(bank.bankApplyOwnerMovement(activity,{...options,dryRun:true}).ok,true);
+  assert.equal(S.bankTransactions.length,0);
+  assert.equal(bank.bankApplyOwnerMovement(activity,options).ok,true);
+  assert.equal(S.bankTransactions[0].amount,70);
+  assert.equal(S.bankTransactions[0].linkId,'act1');
+  assert.equal(activity.bankTransactionId,S.bankTransactions[0].id);
+});
+
+test('owner-side bank movement protects reconciled rows and asks before removing a link', () => {
+  const activity={id:'act1',type:'Expense',unit:'money',amount:100,date:'2026-11-01',bankTransactionId:'tx1',bankAccountId:'a1'};
+  const tx={id:'tx1',accountId:'a1',kind:'expense',category:'farm',linkType:'activity',linkId:'act1',amount:100,date:'2026-11-01'};
+  const S={bankAccounts:[{id:'a1'}],bankTransactions:[tx],bankReconciliations:[],activities:[activity]};
+  const bank=makeBank(S,{confirm:()=>false});
+  tx.reconciled=true;
+  assert.equal(bank.bankApplyOwnerMovement(activity,{linkType:'activity',accountId:'a1',amount:90,date:'2026-11-01',direction:'out'}).ok,false);
+  assert.equal(tx.amount,100);
+  tx.reconciled=false;
+  const refused=bank.bankApplyOwnerMovement(activity,{linkType:'activity',accountId:'',amount:0,date:'2026-11-01',direction:'out'});
+  assert.equal(refused.cancelled,true);
+  assert.equal(S.bankTransactions.length,1);
+  assert.equal(activity.bankTransactionId,'tx1');
+});
+
+test('switching an existing statement link to cash keeps the real bank row unlinked', () => {
+  const activity={id:'act1',bankTransactionId:'tx1',bankAccountId:'a1'};
+  const tx={id:'tx1',accountId:'a1',kind:'expense',category:'farm',linkType:'activity',linkId:'act1',linkMode:'existing',amount:100,date:'2026-11-01'};
+  const S={bankAccounts:[{id:'a1'}],bankTransactions:[tx],bankReconciliations:[],activities:[activity]};
+  const bank=makeBank(S);
+  assert.equal(bank.bankApplyOwnerMovement(activity,{linkType:'activity',accountId:'',amount:0,date:tx.date,direction:'out'}).ok,true);
+  assert.equal(S.bankTransactions.length,1);
+  assert.equal(tx.category,'other');
+  assert.equal(tx.linkType,'');
+  assert.equal(activity.bankTransactionId,undefined);
+});
+
+test('owner-paid stock bank movement links the matching supplier payment and restores it when removed', () => {
+  const entry={id:'kh1',mode:'money',sign:1,method:'Cash'};
+  const purchase={id:'purchase1',bankTransactionId:'',khataEntryIds:['kh1'],itemName:'Fertilizer'};
+  const S={bankAccounts:[{id:'a1'}],bankTransactions:[],bankReconciliations:[],khataEntries:[entry]};
+  const bank=makeBank(S);
+  assert.equal(bank.bankApplyOwnerMovement(purchase,{linkType:'inputPurchase',accountId:'a1',amount:70,date:'2026-11-01',direction:'out'}).ok,true);
+  assert.equal(S.bankTransactions[0].amount,70);
+  assert.equal(S.bankTransactions[0].ownerAmountOnly,true);
+  assert.equal(entry.method,'Bank transfer');
+  assert.equal(entry.bankTransactionId,S.bankTransactions[0].id);
+  assert.equal(bank.bankApplyOwnerMovement(purchase,{linkType:'inputPurchase',accountId:'',amount:0,date:'2026-11-01',direction:'out'}).ok,true);
+  assert.equal(S.bankTransactions.length,0);
+  assert.equal(entry.method,'Cash');
+  assert.equal(entry.bankTransactionId,undefined);
 });
 
 test('deleting a linked ledger entry preserves its actual bank movement as uncategorized', () => {
@@ -313,7 +375,7 @@ test('an expense saved from Add Activity creates the linked bank payment', () =>
   assert.equal(activity.bankTransactionId, tx.id);
   assert.equal(bank.bankAccountBalance('a1'), -125.5);
   // the existing ledger-sync rules accept it, so later ledger edits stay in step with the bank row
-  assert.equal(bank.bankSyncLinkedActivity({...activity, amount:130}), true);
+  assert.equal(bank.bankSyncLinkedActivity({...activity, amount:130,payerContributions:[{type:'owner',amount:130}]}), true);
   assert.equal(tx.amount, 130);
 });
 
