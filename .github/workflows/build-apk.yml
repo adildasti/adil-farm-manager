@@ -1,8 +1,10 @@
 name: Build Android APK
 
-# Runs automatically on every push to main, and can also be triggered manually
-# from the Actions tab (Run workflow button).
+# Runs on pull requests targeting main and pushes to main. It can also be
+# triggered manually from the Actions tab (Run workflow button).
 on:
+  pull_request:
+    branches: [ main ]
   push:
     branches: [ main ]
   workflow_dispatch: {}

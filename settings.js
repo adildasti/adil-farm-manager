@@ -499,7 +499,7 @@ const FARM_SETTINGS = (() => {
       <!-- Accounts and Cloud Sync -->
       <div class="settings-card" id="st-cloud">
         <div class="settings-card-title">☁️ Account &amp; Cloud Sync</div>
-        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:9px">The cloud project is configured for this app. Create or join farms and share complete farm records with partners. Every member can read and edit all records; changes sync across signed-in devices. Local data stays available offline.</div>
+        <div style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:9px">Sign in, then choose a farm or create/join one. Owners can invite partners as read-only viewers (default) or editors. Viewers can read the entire farm, including financial records; editors can change all farm records. Sync is revision-checked, and the latest cloud versions can be reviewed or restored. Local records remain available offline.</div>
         <div id="afm-cloud-status" style="font-size:12px;color:var(--g4);line-height:1.5;margin-bottom:8px">Checking account…</div>
         <div class="fg"><label class="fl">Email</label><input class="fi" type="email" id="st-cloud-email" placeholder="you@example.com" autocomplete="username"></div>
         <div class="fg"><label class="fl">Password</label><input class="fi" type="password" id="st-cloud-password" placeholder="Password" autocomplete="current-password"></div>

@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const migration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '202612040001_shared_farms.sql'), 'utf8');
+const accessMigration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '202612040002_farm_access_and_recovery.sql'), 'utf8');
+const client = fs.readFileSync(path.join(__dirname, '..', 'cloud-sync.js'), 'utf8');
 
 test('shared farm migration scopes workspace and snapshot reads to the authenticated member', () => {
   for (const table of ['farm_workspaces', 'farm_workspace_members', 'farm_workspace_snapshots', 'farm_workspace_invites']) {
@@ -31,4 +33,55 @@ test('shared farm invitations are email-bound when requested, one-use, expiring,
   assert.match(accept, /set accepted_by = v_user, accepted_at = now\(\)/);
   assert.match(migration, /insert into public\.farm_workspace_snapshots\(farm_id, revision, state, updated_at\)[\s\S]*from public\.farm_snapshots s/);
   assert.doesNotMatch(migration, /delete\s+from\s+public\.farm_snapshots/i);
+});
+
+test('access migration preserves existing editors and adds secure viewer and editor invitations', () => {
+  assert.match(accessMigration, /update public\.farm_workspace_members\s+set role = 'editor'\s+where role = 'member'/i);
+  assert.match(accessMigration, /check \(role in \('owner', 'editor', 'viewer'\)\)/);
+  assert.match(accessMigration, /add column if not exists role text not null default 'viewer'/);
+  assert.match(accessMigration, /where farm_id = p_farm_id and user_id = v_user and role in \('owner', 'editor'\)/);
+  const accept = accessMigration.split('create or replace function public.accept_farm_workspace_invite')[1].split('create or replace function public.list_farm_workspace_members')[0];
+  assert.match(accept, /values\(v_invite\.farm_id, v_user, v_invite\.role\)/);
+  assert.match(accessMigration, /Only a farm owner can manage member access/);
+  assert.match(accessMigration, /Only a farm owner can remove members/);
+  assert.match(accessMigration, /create or replace function public\.save_farm_workspace_snapshot\(\s*p_farm_id uuid, p_state jsonb, p_expected_revision bigint\s*\)[\s\S]*'edit'/);
+  assert.match(accessMigration, /create or replace function public\.create_farm_workspace_invite\(\s*p_farm_id uuid, p_token_hash text, p_invited_email text default null\s*\)[\s\S]*'viewer'/);
+});
+
+test('farm snapshot recovery is member-protected, bounded, attributed, and restorable', () => {
+  assert.match(accessMigration, /create table if not exists public\.farm_workspace_snapshot_history/);
+  assert.match(accessMigration, /alter table public\.farm_workspace_snapshot_history enable row level security/);
+  assert.match(accessMigration, /alter table public\.farm_workspace_activity enable row level security/);
+  assert.match(accessMigration, /insert into public\.farm_workspace_snapshot_history\([\s\S]*?farm_id, revision/);
+  assert.match(accessMigration, /updated_by uuid references auth\.users/);
+  assert.match(accessMigration, /limit 19/i);
+  assert.match(accessMigration, /create or replace function public\.list_farm_workspace_history/);
+  assert.match(accessMigration, /create or replace function public\.restore_farm_workspace_snapshot/);
+  assert.match(accessMigration, /return public\.save_farm_workspace_snapshot\(p_farm_id, v_state, v_current\.revision, 'restore'\)/);
+  assert.match(accessMigration, /create or replace function public\.list_farm_workspace_activity/);
+  assert.match(accessMigration, /where farm_id = p_farm_id and user_id = v_user\s*\)\s*then\s*raise exception 'Farm membership required'/);
+});
+
+test('cloud client defaults invitations to viewers and prevents viewer uploads', () => {
+  assert.match(client, /value="viewer" selected>Viewer/);
+  assert.match(client, /p_role:role/);
+  assert.match(client, /membership\?\.role === 'viewer' && mode !== 'download'/);
+  assert.match(client, /Last synced: \$\{lastSyncText\}/);
+  assert.match(client, /cloudLastSyncedAt:new Date\(\)\.toISOString\(\)/);
+  assert.match(client, /Keep Local as a New Farm/);
+  assert.match(client, /saveConflictCopy/);
+  assert.match(client, /list_farm_workspace_history/);
+  assert.match(client, /restore_farm_workspace_snapshot/);
+  assert.match(client, /Replace the shared farm with this device/);
+});
+
+test('backend runbook documents staged, versioned migration and account deletion operations', () => {
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'README.md'), 'utf8');
+  const privacy = fs.readFileSync(path.join(__dirname, '..', 'docs', 'privacy-policy.html'), 'utf8');
+  assert.match(readme, /supabase db push --dry-run/);
+  assert.match(readme, /staging Supabase project/);
+  assert.match(readme, /supabase migration repair/);
+  assert.match(readme, /adildasti@gmail\.com/);
+  assert.match(privacy, /mailto:adildasti@gmail\.com/);
+  assert.match(privacy, /Owners must transfer ownership/);
 });
