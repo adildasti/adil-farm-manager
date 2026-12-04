@@ -29,7 +29,7 @@ The app verifies each bundle with an RSA public key embedded in `capacitor.confi
    [Convert]::ToBase64String([IO.File]::ReadAllBytes(".\live-update-private.pem")) | Set-Clipboard
    ```
 
-   In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**, name it `LIVE_UPDATE_SIGNING_KEY_BASE64`, and paste the clipboard value. Delete the local private-key file after securely backing it up. Losing this key prevents future OTA bundles from being accepted; replacing it requires a new APK with a new public key.
+   In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**, name it `LIVE_UPDATE_SIGNING_KEY_BASE64`, and paste the clipboard value without quotes. The workflow also accepts the PEM private-key text directly if needed, but the one-line Base64 value is preferred. Delete the local private-key file after securely backing it up. Losing this key prevents future OTA bundles from being accepted; replacing it requires a new APK with a new public key.
 
 4. Run `npm run cap:sync` after setting the public key, then configure the existing Android release-signing secrets before distributing an APK: `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD`. Use the same keystore that signed the APK already on users' phones. A debug-signed APK cannot be updated in place by a different key; back up farm data before any required reinstall.
 

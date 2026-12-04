@@ -38,8 +38,14 @@ jobs:
           PRIVATE_KEY="$RUNNER_TEMP/live-update-private.pem"
           DERIVED_PUBLIC_KEY="$RUNNER_TEMP/live-update-derived-public.pem"
           node -e "const fs=require('node:fs');let key=require('./capacitor.config.json').plugins?.LiveUpdate?.publicKey;if(typeof key!=='string'||!key.includes('BEGIN PUBLIC KEY'))throw new Error('Set the generated RSA public key in capacitor.config.json plugins.LiveUpdate.publicKey');key=key.replace(/\r\n/g,'\n').replace(/\r/g,'\n');fs.writeFileSync(process.env.RUNNER_TEMP+'/live-update-public.pem',key.endsWith('\n')?key:key+'\n')"
-          printf '%s' "$LIVE_UPDATE_SIGNING_KEY_BASE64" | base64 --decode > "$PRIVATE_KEY"
+          if [[ "$LIVE_UPDATE_SIGNING_KEY_BASE64" == *"-----BEGIN "* && "$LIVE_UPDATE_SIGNING_KEY_BASE64" == *"PRIVATE KEY-----"* ]]; then
+            printf '%s' "$LIVE_UPDATE_SIGNING_KEY_BASE64" > "$PRIVATE_KEY"
+          elif ! printf '%s' "$LIVE_UPDATE_SIGNING_KEY_BASE64" | tr -d '[:space:]' | base64 --decode > "$PRIVATE_KEY"; then
+            echo "::error::LIVE_UPDATE_SIGNING_KEY_BASE64 must contain a Base64-encoded PEM private key or the raw PEM contents."
+            exit 1
+          fi
           chmod 600 "$PRIVATE_KEY"
+          openssl pkey -in "$PRIVATE_KEY" -noout
           openssl pkey -in "$PRIVATE_KEY" -pubout -out "$DERIVED_PUBLIC_KEY"
           diff -u "$CONFIGURED_PUBLIC_KEY" "$DERIVED_PUBLIC_KEY"
 
