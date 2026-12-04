@@ -727,9 +727,10 @@ function khOpenEntry(partyId, sign, entryId) {
       <div class="fg"><label class="fl">Date</label><input class="fi" id="kh-date" type="date" value="${esc(e?.date || todayStr())}"></div>
     </div>
     <div class="frow" id="kh-pay-row">
-      <div class="fg" id="kh-method-wrap"><label class="fl">Paid by / via</label><select class="fsel" id="kh-method"><option value="">-</option>${KH_METHODS.map(m => `<option ${e?.method === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
+      <div class="fg" id="kh-method-wrap"><label class="fl">Paid by / via</label><select class="fsel" id="kh-method" onchange="khRefreshBankAccountField()"><option value="">-</option>${KH_METHODS.map(m => `<option ${e?.method === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
       <div class="fg" id="kh-due-wrap"><label class="fl">Due date (optional)</label><input class="fi" id="kh-due" type="date" value="${esc(e?.dueDate || '')}"></div>
     </div>
+    <div id="kh-bank-account-wrap"></div>
     <div class="frow">
       <div class="fg"><label class="fl">Note</label><input class="fi" id="kh-note" value="${esc(e?.note || '')}" placeholder="optional"></div>
       <div class="fg"><label class="fl">Reference / cheque no.</label><input class="fi" id="kh-ref" value="${esc(e?.ref || '')}"></div>
@@ -780,10 +781,24 @@ function khRefreshEntryForm() {
   const goods = khEntryMode === 'goods';
   const gbx = document.getElementById('kh-goods-box'); if(gbx) gbx.style.display = goods ? 'block' : 'none';
   const mw = document.getElementById('kh-method-wrap'); if(mw) mw.style.display = khEntryMode === 'money' ? '' : 'none';
+  khRefreshBankAccountField();
   const dw = document.getElementById('kh-due-wrap'); if(dw) dw.style.display = (khEntryMode === 'interest' || khEntryMode === 'adjust') ? 'none' : '';
   const fb = document.getElementById('kh-farm-box'); if(fb) fb.style.display = goods ? 'block' : 'none';
   const lab = document.getElementById('kh-farm-label'); if(lab) lab.textContent = g ? 'Also record as a farm sale (revenue)' : 'Also record as a farm expense';
   const tr = document.getElementById('kh-farm-typerow'); if(tr) { const ty = document.getElementById('kh-farm-type'); if(ty) ty.parentElement.style.display = g ? 'none' : ''; }
+}
+
+function khRefreshBankAccountField() {
+  const wrap = document.getElementById('kh-bank-account-wrap');
+  if(!wrap || typeof bankOwnerMovementField !== 'function') return;
+  const method = document.getElementById('kh-method')?.value || '';
+  const entry = khEditEntryId ? (S.khataEntries || []).find(row => String(row.id) === String(khEditEntryId)) : null;
+  const linkedAccount = entry?.bankAccountId || S.bankTransactions?.find(tx => String(tx.id) === String(entry?.bankTransactionId))?.accountId || '';
+  const selected = document.getElementById('kh-bank-account')?.value || linkedAccount;
+  const show = khEntryMode === 'money' && method === 'Bank transfer';
+  wrap.innerHTML = show
+    ? bankOwnerMovementField('kh-bank-account', khEntrySign > 0 ? 'Paid from' : 'Deposited into', selected)
+    : '';
 }
 
 function khAutoAmount() {
@@ -808,6 +823,8 @@ function khSaveEntry(addAnother) {
   const p = khParty(partyId); if(!p) return;
   const amount = khR2(parseFloat(document.getElementById('kh-amount').value));
   if(!(amount > 0)) { toast('⚠️ Enter an amount'); return; }
+  const selectedMethod = khEntryMode === 'money' ? document.getElementById('kh-method').value : '';
+  const bankAccountId = selectedMethod === 'Bank transfer' ? (document.getElementById('kh-bank-account')?.value || '') : '';
   const date = document.getElementById('kh-date').value || todayStr();
   const prev = khEditEntryId ? S.khataEntries.find(x => x.id === khEditEntryId) : null;
   if(prev?.bankTransactionId && (khEntryMode !== prev.mode || khEntrySign !== prev.sign)) {
@@ -835,12 +852,26 @@ function khSaveEntry(addAnother) {
     qty: goods ? (parseFloat(document.getElementById('kh-qty').value) || '') : '',
     unit: goods ? document.getElementById('kh-unit').value.trim() : '',
     rate: goods ? (parseFloat(document.getElementById('kh-rate').value) || '') : '',
-    method: prev?.bankTransactionId ? 'Bank transfer' : khEntryMode === 'money' ? document.getElementById('kh-method').value : '',
+    method: selectedMethod === 'Bank transfer' && !bankAccountId ? 'Cash' : selectedMethod,
     dueDate: (khEntryMode === 'interest' || khEntryMode === 'adjust') ? '' : document.getElementById('kh-due').value,
     attachments: khDraftPhotos.slice(),
     farm, createdAt: prev ? prev.createdAt : new Date().toISOString(), updatedAt: new Date().toISOString(),
   });
-  if(entry.bankTransactionId && typeof bankSyncLinkedKhataEntry === 'function' && !bankSyncLinkedKhataEntry(entry)) {
+  if(typeof bankApplyOwnerMovement === 'function' && khEntryMode === 'money') {
+    const bankResult = bankApplyOwnerMovement(entry, {
+      linkType:'khata',
+      accountId:entry.method === 'Bank transfer' ? bankAccountId : '',
+      amount:entry.amount,
+      date:entry.date,
+      direction:entry.sign > 0 ? 'out' : 'in',
+      description:entry.note || (entry.sign > 0 ? `Khata payment to ${p.name}` : `Khata receipt from ${p.name}`),
+      priorKhataMethod:prev?.method || '',
+    });
+    if(!bankResult.ok) {
+      toast(bankResult.error || 'This Khata bank movement could not be updated.');
+      return;
+    }
+  } else if(entry.bankTransactionId && typeof bankSyncLinkedKhataEntry === 'function' && !bankSyncLinkedKhataEntry(entry)) {
     toast('This bank-linked Khata entry no longer matches its bank transaction. Reconcile or unlink the bank row before changing its amount or date.');
     return;
   }

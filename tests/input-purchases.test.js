@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function makeEnv(initialDate = '2026-11-26') {
+function makeEnv(initialDate = '2026-11-26', extraGlobals = {}) {
   let sequence = 0;
   let today = initialDate;
   const sourceQuotes = [];
@@ -39,12 +39,35 @@ function makeEnv(initialDate = '2026-11-26') {
     showPage() {}, afmCurrencyLabel: () => 'PKR', esc: value => String(value ?? ''),
     FARM_SETTINGS: { get: () => ({ currency: 'PKR' }) }, syncCycleFromActivity() {},
     khSyncInputPurchase: () => [], selFields: {}, actType: 'Fertilizer', actPaidBy: 'owner',
-    afmClampPct: require('./helpers').load('app.js', ['afmClampPct']).afmClampPct
+    afmClampPct: require('./helpers').load('app.js', ['afmClampPct']).afmClampPct,
+    ...extraGlobals,
   });
   const src = fs.readFileSync(path.join(__dirname, '..', 'input-purchases.js'), 'utf8') + '\nglobalThis.__inputTest = INPUT_PURCHASES;';
   vm.runInContext(src, ctx);
   return { api: ctx.__inputTest, S, MARKET_INTEL, sourceQuotes, roundQuotes, controls, setToday: d => { today = d; } };
 }
+
+test('a stock purchase links only the owner-paid portion to the chosen bank account', () => {
+  const calls=[];
+  const {api,S}=makeEnv('2026-11-26',{
+    bankApplyOwnerMovement:(record,options)=>{
+      calls.push({recordId:record.id,amount:options.amount,accountId:options.accountId,dryRun:!!options.dryRun,confirmed:!!options.confirmed});
+      if(!options.dryRun) { record.bankTransactionId='bank-tx'; record.bankAccountId=options.accountId; }
+      return {ok:true,transaction:options.dryRun?null:{id:'bank-tx'}};
+    }
+  });
+  const result=api.commitDraft(dapInput({
+    ownerPaidAmount:8000,ownerCreditAmount:17000,partnerContributions:[],bankAccountId:'bank-1'
+  }));
+  assert.equal(result.ok,true);
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].dryRun,true);
+  assert.equal(calls[0].amount,8000);
+  assert.equal(calls[1].amount,8000);
+  assert.equal(calls[1].accountId,'bank-1');
+  assert.equal(calls[1].confirmed,true);
+  assert.equal(S.inputPurchases[0].bankTransactionId,'bank-tx');
+});
 
 function dapInput(overrides = {}) {
   return {

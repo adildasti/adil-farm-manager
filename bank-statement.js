@@ -599,7 +599,7 @@ function bankCreateInputPurchaseTransaction(purchase, context) {
 function bankValidateLinkedInputPurchase(purchase, normalized) {
   const tx = bankTransaction(purchase?.bankTransactionId);
   if(!tx || tx.linkType !== 'inputPurchase' || String(tx.linkId) !== String(purchase.id)) return {ok:false,error:'The linked bank transaction for this purchase is missing or inconsistent.'};
-  const amount = bankMoney(normalized?.total);
+  const amount = bankMoney(tx.ownerAmountOnly ? normalized?.ownerPaidAmount : normalized?.total);
   if(tx.reconciled && (amount !== bankMoney(tx.amount) || String(normalized.date || '') !== String(tx.date || ''))) {
     return {ok:false,error:'This stock purchase is linked to a reconciled bank row. Unreconcile it before changing the amount or date.'};
   }
@@ -608,6 +608,16 @@ function bankValidateLinkedInputPurchase(purchase, normalized) {
 
 function bankSyncLinkedInputPurchase(purchase) {
   const tx = bankTransaction(purchase?.bankTransactionId);
+  if(tx?.ownerAmountOnly) {
+    return bankApplyOwnerMovement(purchase,{
+      linkType:'inputPurchase',
+      accountId:purchase?.bankAccountId || tx.accountId,
+      amount:Number(purchase?.ownerPaidAmount)||0,
+      date:purchase?.date || tx.date,
+      description:`${purchase?.itemName || 'Input'} purchase`,
+      direction:'out',
+    }).ok;
+  }
   const context = {accountId:purchase?.bankAccountId || tx?.accountId, date:purchase?.date, description:tx?.description || ''};
   return bankCreateInputPurchaseTransaction(purchase,context).ok;
 }
@@ -892,14 +902,156 @@ function bankTransactionBase(values) {
     description:values.description || '', category:'', linkType:'', linkId:'', linkMode:'', reconciled:false};
 }
 
+function bankOwnerMovementField(id, label, accountId = '') {
+  const selected = String(accountId || '');
+  const accounts = S.bankAccounts || [];
+  const missing = selected && !accounts.some(account => String(account.id) === selected)
+    ? `<option value="${esc(selected)}" selected>Unavailable bank account</option>` : '';
+  return `<div class="fg"><label class="fl" for="${esc(id)}">${esc(label)}</label><select class="fsel" id="${esc(id)}"><option value="" ${selected ? '' : 'selected'}>Cash (untracked)</option>${missing}${accounts.map(account => `<option value="${esc(account.id)}" ${String(account.id) === selected ? 'selected' : ''}>${esc(account.name)}</option>`).join('')}</select><div class="settlement-detail-muted">Cash is not included in bank balances. Choose an account to record this owner-side movement in its statement.</div></div>`;
+}
+
+function bankOwnerAmountForActivity(activity) {
+  const total = bankMoney(Number(activity?.amount) || 0);
+  if(!activity || !afmIsMoneyActivity(activity)) return 0;
+  if(Array.isArray(activity.payerContributions)
+    && (activity.payerContributionsSnapshotV1 || activity.payerContributions.length)) {
+    return bankMoney(activity.payerContributions
+      .filter(row => row.type === 'owner')
+      .reduce((sum, row) => sum + (Number(row.amount) || 0), 0));
+  }
+  return activity.paidBy == null ? total : activity.paidBy === 'owner' ? total : 0;
+}
+
+function bankApplyOwnerMovement(record, options) {
+  options = options || {};
+  bankEnsure();
+  if(!record?.id || !['activity','inputPurchase','khata','settlement'].includes(options.linkType)) {
+    return {ok:false,error:'The owner-side bank movement could not be linked to this record.'};
+  }
+  const accountId = String(options.accountId || '');
+  const amount = bankMoney(Number(options.amount) || 0);
+  const date = String(options.date || '');
+  const direction = options.direction === 'in' ? 'income' : options.direction === 'out' ? 'expense' : '';
+  if(!direction) return {ok:false,error:'Choose whether this owner-side movement is money in or money out.'};
+  if(accountId && !bankAccount(accountId)) return {ok:false,error:'Choose an available bank account.'};
+  if(accountId && !(amount > 0)) return {ok:false,error:'The owner-paid or owner-received amount must be above zero to use a bank account.'};
+  if(accountId && !date) return {ok:false,error:'Enter a date for the bank movement.'};
+  if(accountId) {
+    const beforeOpening = bankBeforeOpeningError(accountId, date);
+    if(beforeOpening) return {ok:false,error:beforeOpening};
+  }
+
+  const transactionId = String(record.bankTransactionId || '');
+  const tx = transactionId ? bankTransaction(transactionId) : null;
+  if(transactionId && !tx) return {ok:false,error:'The linked bank transaction is missing; nothing was changed.'};
+  if(tx && (tx.linkType !== options.linkType || String(tx.linkId) !== String(record.id))) {
+    return {ok:false,error:'This record is linked to a different bank transaction; nothing was changed.'};
+  }
+  const relatedKhata = options.linkType === 'inputPurchase'
+    ? (S.khataEntries || []).find(entry => (record.khataEntryIds || []).some(id => String(id) === String(entry.id))
+      && entry.mode === 'money' && Number(entry.sign) > 0)
+    : null;
+  if(relatedKhata?.bankTransactionId && String(relatedKhata.bankTransactionId) !== String(tx?.id || '')) {
+    return {ok:false,error:'The supplier Khata payment is already linked to a different bank transaction.'};
+  }
+  const remove = !accountId || !(amount > 0);
+  if(remove) {
+    if(!tx) {
+      if(options.dryRun) return {ok:true,transaction:null};
+      delete record.bankTransactionId;
+      delete record.bankAccountId;
+      return {ok:true,transaction:null};
+    }
+    if(tx.reconciled) return {ok:false,error:'This bank transaction is reconciled and cannot be removed. Unreconcile it first.'};
+    if(!options.confirmed && (typeof confirm !== 'function' || !confirm('Remove this linked bank transaction? The farm, purchase, Khata or settlement record will remain.'))) {
+      return {ok:false,cancelled:true,error:'The bank transaction was kept; no changes were saved.'};
+    }
+    if(options.dryRun) return {ok:true,transaction:null};
+    const relatedKhataId = String(tx.relatedKhataEntryId || '');
+    if(options.linkType === 'inputPurchase') {
+      const entry = (S.khataEntries || []).find(row => String(row.id) === relatedKhataId
+        || String(row.bankTransactionId || '') === String(tx.id));
+      if(entry) {
+        entry.method = tx.priorKhataMethod || '';
+        delete entry.bankTransactionId;
+        delete entry.bankAccountId;
+      }
+    } else if(options.linkType === 'khata' && String(record.bankTransactionId || '') === String(tx.id)
+      && record.method === 'Bank transfer') {
+      record.method = tx.priorKhataMethod || 'Cash';
+    }
+    if(record.source === 'bankStatement' && String(record.sourceId || '') === String(tx.id)) {
+      delete record.source;
+      delete record.sourceId;
+    }
+    if(tx.linkMode === 'created') {
+      S.bankTransactions = (S.bankTransactions || []).filter(row => String(row.id) !== String(tx.id));
+      bankInvalidateReconciliations(tx.accountId, tx.date);
+      if(typeof recordAuditTrail === 'function') recordAuditTrail('bankTransaction', tx.id, 'delete', tx, null);
+    } else {
+      const before = JSON.parse(JSON.stringify(tx));
+      tx.category = 'other';
+      tx.linkType = '';
+      tx.linkId = '';
+      tx.linkMode = '';
+      delete tx.relatedKhataEntryId;
+      delete tx.priorKhataMethod;
+      if(typeof recordAuditTrail === 'function') recordAuditTrail('bankTransaction', tx.id, 'unlink', before, tx);
+    }
+    delete record.bankTransactionId;
+    delete record.bankAccountId;
+    return {ok:true,transaction:null};
+  }
+
+  const category = options.category || ({activity:'farm',inputPurchase:'stock',khata:'khata',settlement:'partner'}[options.linkType]);
+  const changed = !tx || String(tx.accountId || '') !== accountId || String(tx.date || '') !== date
+    || bankMoney(tx.amount) !== amount || tx.kind !== direction || tx.category !== category;
+  if(tx?.reconciled && changed) return {ok:false,error:'This bank transaction is reconciled. Unreconcile it before changing the account, amount or date.'};
+  if(options.dryRun) return {ok:true,transaction:tx || null};
+  const before = tx ? JSON.parse(JSON.stringify(tx)) : null;
+  const next = Object.assign(tx || bankTransactionBase({}), {
+    id:tx?.id || uid(), accountId, date, amount,
+    description:options.description || tx?.description || (direction === 'in' ? 'Owner deposit' : 'Owner payment'),
+    kind:direction, category, linkType:options.linkType, linkId:String(record.id),
+    linkMode:tx?.linkMode || 'created', reconciled:!!tx?.reconciled,
+    ...(options.partnerId ? {partnerId:String(options.partnerId)} : {}),
+    ...(options.linkType === 'inputPurchase' ? {ownerAmountOnly:true} : {}),
+    updatedAt:new Date().toISOString(),
+  });
+  if(tx) Object.assign(tx, next);
+  else { next.createdAt = new Date().toISOString(); S.bankTransactions.push(next); }
+  record.bankTransactionId = next.id;
+  record.bankAccountId = accountId;
+  if(options.linkType === 'inputPurchase') {
+    if(relatedKhata) {
+      if(!before || String(tx?.relatedKhataEntryId || '') !== String(relatedKhata.id)) next.priorKhataMethod = relatedKhata.method || '';
+      next.relatedKhataEntryId = relatedKhata.id;
+      relatedKhata.method = 'Bank transfer';
+      relatedKhata.bankTransactionId = next.id;
+      relatedKhata.bankAccountId = accountId;
+    } else {
+      delete next.relatedKhataEntryId;
+      delete next.priorKhataMethod;
+    }
+  } else if(options.linkType === 'khata') {
+    if(!before || !next.priorKhataMethod) next.priorKhataMethod = options.priorKhataMethod || record.method || '';
+    record.method = 'Bank transfer';
+  }
+  if(changed) {
+    if(before) bankInvalidateReconciliations(before.accountId, before.date);
+    bankInvalidateReconciliations(accountId, date);
+    if(typeof recordAuditTrail === 'function') recordAuditTrail('bankTransaction', next.id, before ? 'edit' : 'create', before, next);
+  }
+  return {ok:true,transaction:next};
+}
+
 function bankSyncLinkedActivity(activity) {
   if(!activity?.bankTransactionId) return true;
   const tx = bankTransaction(activity.bankTransactionId);
   if(!tx || tx.linkType !== 'activity' || String(tx.linkId) !== String(activity.id)) return false;
   const isIncome = tx.kind === 'income';
   if(!afmIsMoneyActivity(activity) || (isIncome ? activity.type !== 'Sale' : activity.type === 'Sale')) return false;
-  if(activity.paidBy === 'partner' || (activity.payerContributions || []).some(row => row.type === 'partner' && Number(row.amount) > 0)) return false;
-  const amount = bankMoney(Number(activity.amount) || 0);
+  const amount = bankOwnerAmountForActivity(activity);
   if(!(amount > 0)) return false;
   const date = activity.date || tx.date;
   const changed = amount !== bankMoney(tx.amount) || String(date) !== String(tx.date || '');
