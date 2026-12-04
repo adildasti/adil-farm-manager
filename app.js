@@ -5955,9 +5955,11 @@ function bankActivityModeApply() {
   const bankName = ctx && typeof bankAccount === 'function' ? (bankAccount(ctx.accountId)?.name || 'bank account') : '';
   document.querySelectorAll('.act-bank-banner').forEach(el => {
     el.classList.toggle('hidden', !ctx);
-    el.textContent = ctx ? `Paid from ${bankName} · ${fmtDate(ctx.date)} · ${fmtRs(ctx.amount)}. Choose the expense or stock purchase this payment was for; the bill must match this amount and date.` : '';
+    el.textContent = !ctx ? '' : ctx.direction === 'in'
+      ? `Deposited into ${bankName} · ${fmtDate(ctx.date)} · ${fmtRs(ctx.amount)}. Record the sale this deposit was for; the sale amount and date must match the deposit.`
+      : `Paid from ${bankName} · ${fmtDate(ctx.date)} · ${fmtRs(ctx.amount)}. Choose the expense or stock purchase this payment was for; the bill must match this amount and date.`;
   });
-  const allowed = typeof BANK_PAYABLE_ACTIVITY_TYPES !== 'undefined' ? BANK_PAYABLE_ACTIVITY_TYPES : [];
+  const allowed = ctx && ctx.direction === 'in' ? ['Sale'] : (typeof BANK_PAYABLE_ACTIVITY_TYPES !== 'undefined' ? BANK_PAYABLE_ACTIVITY_TYPES : []);
   document.querySelectorAll('#step-1 .atb').forEach(tile => tile.classList.toggle('hidden', !!ctx && !allowed.includes(tile.dataset.type)));
   if(ctx) {
     actPaidBy = 'owner';
@@ -6306,7 +6308,7 @@ function saveActivity() {
   }
   save(); closeModalAct();
   if(bankCtx) {
-    toast('✅ Expense saved and linked to the bank payment');
+    toast(bankCtx.direction === 'in' ? '✅ Sale saved and linked to the bank deposit' : '✅ Expense saved and linked to the bank payment');
     showPage('bank-statement'); renderDash();
     if(typeof bankSelectAccount === 'function') bankSelectAccount(bankCtx.accountId);
     if(typeof bankRenderDashboardBalance === 'function') bankRenderDashboardBalance();

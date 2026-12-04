@@ -384,24 +384,13 @@ function bankRefreshTransactionLink() {
     bankRefreshDuplicateHint();
     return;
   }
-  if(kind === 'expense') {
-    // A new farm payment is recorded through the normal Add Activity sheet (expense or stock purchase), not a cut-down copy of it.
-    box.innerHTML = `${selector}<div id="bank-tx-new-farm" class="settlement-detail-muted">Continue to Add Activity to record what this payment was for: an expense (spray, fertilizer, labour, other) or a stock purchase (seed, fertilizer, spray). The bank payment is linked to it automatically.</div>`;
-    const existingSelect = document.getElementById('bank-tx-existing');
-    if(existingSelect) existingSelect.onchange = bankSyncFarmExpenseButton;
-    bankSyncFarmExpenseButton();
-    return;
-  }
-  const cycles = S.cycles || [];
-  const typeOptions = ['Sale']
-    .map(type => `<option>${esc(type)}</option>`).join('');
-  box.innerHTML = `${selector}<div id="bank-tx-new-farm" ${existing.length ? 'style="display:block"' : ''}>
-    <div class="fg"><label class="fl">${kind === 'income' ? 'Farm income type' : 'Farm expense type'}</label><select class="fsel" id="bank-tx-farm-type">${typeOptions}</select></div>
-    <div class="fg"><label class="fl">Crop cycle (optional)</label><select class="fsel" id="bank-tx-cycle"><option value="">No crop cycle</option>${cycles.map(c => `<option value="${esc(c.id)}">${esc(c.crop)} · ${esc((c.fields || []).join(', '))}</option>`).join('')}</select></div>
-    ${kind === 'income' ? '<div class="fg"><label class="fl">Buyer (optional)</label><input class="fi" id="bank-tx-buyer" placeholder="Buyer name"></div>' : ''}
-  </div>`;
-  const select = document.getElementById('bank-tx-existing');
-  if(select) select.onchange = () => { const fields = document.getElementById('bank-tx-new-farm'); if(fields) fields.style.display = select.value ? 'none' : ''; };
+  // A new farm payment or sale deposit is recorded through the normal Add Activity sheet, not a cut-down copy of it.
+  box.innerHTML = `${selector}<div id="bank-tx-new-farm" class="settlement-detail-muted">${kind === 'income'
+    ? 'Continue to Add Activity to record the sale this deposit was for. Choose the crop or field, the buyer and the revenue share there. The bank deposit is linked to the sale automatically.'
+    : 'Continue to Add Activity to record what this payment was for: an expense (spray, fertilizer, labour, other) or a stock purchase (seed, fertilizer, spray). The bank payment is linked to it automatically.'}</div>`;
+  const existingSelect = document.getElementById('bank-tx-existing');
+  if(existingSelect) existingSelect.onchange = bankSyncFarmExpenseButton;
+  bankSyncFarmExpenseButton();
 }
 
 function bankSyncFarmExpenseButton() {
@@ -423,16 +412,36 @@ function bankOpenAddActivity() {
   const fail = message => { if(error) error.textContent = message; else toast(message); };
   if(!bankAccount(accountId)) return fail('Choose a bank account.');
   if(!(amount > 0) || !date) return fail('Enter the payment amount and date first.');
+  const beforeOpening = bankBeforeOpeningError(accountId, date);
+  if(beforeOpening) return fail(beforeOpening);
   if(typeof openAddActivity !== 'function') return fail('The Add Activity form is unavailable.');
   closeGenericModal();
-  openAddActivity('', {bankContext:{accountId, date, description, amount, expectedAmount:amount, expectedDate:date}});
+  const incoming = (document.getElementById('bank-tx-kind')?.value || 'expense') === 'income';
+  // Expense: Add Activity opens on its tiles. Deposit: it opens straight on the real Sale form.
+  openAddActivity(incoming ? 'Sale' : '', {bankContext:{accountId, date, description, amount, expectedAmount:amount, expectedDate:date, ...(incoming ? {direction:'in'} : {})}});
 }
 
 const BANK_PAYABLE_ACTIVITY_TYPES = ['Spray','Fertilizer','Seed','Expense','Labor (Shared)'];
 
 function bankValidateActivityContext(context, activity) {
   if(!context || !bankAccount(context.accountId)) return {ok:false,error:'Choose a valid bank account for this payment.'};
+  const incoming = context.direction === 'in';
   const amount = bankMoney(Number(activity?.amount) || 0);
+  if(incoming) {
+    if(!activity || !(amount > 0) || !afmIsMoneyActivity(activity) || activity.type !== 'Sale') {
+      return {ok:false,error:'Only a sale can be linked to a bank deposit.'};
+    }
+    if(activity.paidBy === 'partner' || (activity.payerContributions || []).some(row => row.type === 'partner' && Number(row.amount) > 0)) {
+      return {ok:false,error:'A bank deposit is money you received. If the partner received the sale money, record it in the ledger instead.'};
+    }
+    if(context.expectedAmount != null && amount !== bankMoney(context.expectedAmount)) {
+      return {ok:false,error:`This sale is ${fmtRs(amount)} but the bank deposit is ${fmtRs(context.expectedAmount)}. Make the two amounts match.`};
+    }
+    if(context.expectedDate && String(activity.date || '') !== String(context.expectedDate)) {
+      return {ok:false,error:`Use the bank deposit date (${fmtDate(context.expectedDate)}) for this sale.`};
+    }
+    return {ok:true};
+  }
   if(!activity || !(amount > 0) || !afmIsMoneyActivity(activity) || !BANK_PAYABLE_ACTIVITY_TYPES.includes(activity.type)) {
     return {ok:false,error:'Only a paid farm expense or stock purchase can be linked to a bank payment.'};
   }
@@ -456,8 +465,8 @@ function bankCreateActivityTransaction(activity, context) {
   const now = new Date().toISOString();
   const next = Object.assign(bankTransactionBase({}), {
     id:uid(), accountId:context.accountId, date:activity.date, amount:bankMoney(activity.amount),
-    description:context.description || `${activity.itemName || activity.type} payment`,
-    kind:'expense', category:'farm', linkType:'activity', linkId:activity.id, linkMode:'created',
+    description:context.description || (context.direction === 'in' ? 'Sale deposit' : `${activity.itemName || activity.type} payment`),
+    kind:context.direction === 'in' ? 'income' : 'expense', category:'farm', linkType:'activity', linkId:activity.id, linkMode:'created',
     reconciled:false, createdAt:now, updatedAt:now,
   });
   S.bankTransactions.push(next);
@@ -661,6 +670,13 @@ function bankOpeningDate(accountId) {
   return dates.length ? dates.sort()[0] : '';
 }
 
+function bankBeforeOpeningError(accountId, date) {
+  const opening = bankOpeningDate(accountId);
+  return opening && String(date) < opening
+    ? `This account's opening balance is dated ${fmtDate(opening)} and already includes earlier payments. Choose a different account or date.`
+    : '';
+}
+
 function bankDayDiff(a, b) {
   const da = Date.parse(`${a}T00:00:00Z`), db = Date.parse(`${b}T00:00:00Z`);
   return Number.isFinite(da) && Number.isFinite(db) ? Math.abs(da - db) / 86400000 : Infinity;
@@ -761,11 +777,13 @@ function bankSaveTransaction(transactionId) {
     type = 'income';
   } else if(!tx) return fail('Unsupported bank transaction type.');
   const existingId = document.getElementById('bank-tx-existing')?.value || '';
-  if(!tx && kind === 'expense' && category === 'farm' && !existingId) return bankOpenAddActivity();
+  if(!tx && (kind === 'expense' || kind === 'income') && category === 'farm' && !existingId) return bankOpenAddActivity();
   if(category === 'farm' && existingId) {
     const linked = bankEligibleActivities(kind).find(row => String(row.id) === String(existingId));
     if(!linked) return fail('That farm ledger entry is already linked or no longer available.');
     if(Math.abs(linked.amount - amount) > 0.005) return fail(`Enter the exact ledger amount (${fmtRs(linked.amount)}) to link this transaction.`);
+    const beforeOpening = bankBeforeOpeningError(accountId, date);
+    if(beforeOpening) return fail(beforeOpening);
     linkType = 'activity'; linkId = existingId; linkMode = 'existing';
   } else if(category === 'khata' && existingId) {
     const linked = bankEligibleKhataEntries(kind).find(row => String(row.id) === String(existingId));
@@ -793,9 +811,8 @@ function bankSaveTransaction(transactionId) {
     const similar = bankDuplicateCandidates(kind, 'partner', {amount, date, partnerId});
     if(similar.length && !confirm(`This looks like it is already recorded as a partner settlement:\n\n${similar.map(row => row.label).join('\n')}\n\nCreating another would count it twice. Press Cancel and choose it from the "link to an existing" list instead, or OK to create a new settlement anyway.`)) return;
     linkType = 'settlement'; linkMode = 'created';
-  } else if(category === 'farm') {
-    linkType = 'activity'; linkMode = 'created';
   }
+  if(!tx && category === 'farm' && !linkType) return fail('A farm payment or sale is recorded through Add Activity.');
 
   const before = tx ? JSON.parse(JSON.stringify(tx)) : null;
   const next = Object.assign(tx || bankTransactionBase({}), {
@@ -805,26 +822,7 @@ function bankSaveTransaction(transactionId) {
   });
   if(tx) Object.assign(tx, next);
   else { next.createdAt = new Date().toISOString(); S.bankTransactions.push(next); }
-  if(linkMode === 'created' && linkType === 'activity') {
-    const cycleId = document.getElementById('bank-tx-cycle')?.value || '';
-    const cycle = (S.cycles || []).find(c => String(c.id) === String(cycleId));
-    const activityType = document.getElementById('bank-tx-farm-type')?.value || (kind === 'income' ? 'Sale' : 'Expense');
-    const activity = {
-      id:uid(), type:activityType, fields:cycle ? (cycle.fields || []).slice() : [],
-      fieldIds:cycle ? afmFieldIdsFor(cycle) : [], crop:cycle?.crop || '', cycleId:cycle?.id || '',
-      amount, unit:'money', isMoney:true, date,
-      note:[document.getElementById('bank-tx-buyer')?.value.trim(), description].filter(Boolean).join(' · ') || (type === 'income' ? 'Bank deposit' : 'Bank-paid farm expense'),
-      ownerPct:cycle ? arrangementOwnerPct(cycle.id) : 50, partnerPct:cycle ? 100 - arrangementOwnerPct(cycle.id) : 50,
-      paidBy:'owner', laborPartnerOnly:false, laborOwnerOnly:false,
-      ...(kind === 'income' ? {payerContributionsSnapshotV1:true,payerContributions:[{type:'owner',amount}]} : {}),
-      source:'bankStatement', sourceId:next.id, bankTransactionId:next.id,
-    };
-    if(kind === 'income') activity.buyer = document.getElementById('bank-tx-buyer')?.value.trim() || '';
-    S.activities.unshift(activity);
-    next.linkId = activity.id;
-    if(typeof syncCycleFromActivity === 'function') syncCycleFromActivity(activity);
-    if(typeof recordAuditTrail === 'function') recordAuditTrail('activities', activity.id, 'createFromBank', null, activity);
-  } else if(linkMode === 'created' && linkType === 'khata') {
+  if(linkMode === 'created' && linkType === 'khata') {
     const partyId = document.getElementById('bank-tx-khata-party')?.value || '';
     const entry = {id:uid(), partyId, date, sign:direction === 'out' ? 1 : -1, mode:'money', amount,
       note:description || (direction === 'out' ? 'Paid from bank' : 'Received in bank'),

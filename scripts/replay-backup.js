@@ -37,9 +37,12 @@ function integrity(label) {
 }
 
 integrity('before');
+const bankBuiltSales = S.activities.filter(a => a.type === 'Sale' && a.source === 'bankStatement');
+console.log(`Sales created by the old bank-screen builder: ${bankBuiltSales.length}`);
+bankBuiltSales.forEach(a => console.log(`  - ${a.date} Rs ${a.amount} cycle=${a.cycleId || 'NONE'} owner/partner=${a.ownerPct}/${a.partnerPct} (check the share and the cycle)`));
 const nodes = {'bank-tx-description':{value:''}, 'bank-tx-error':{textContent:''}, 'bank-tx-kind':{value:'expense'}, 'bank-tx-category':{value:'khata'}, 'bank-tx-new-link':{style:{}}, 'bank-tx-dup-hint':{textContent:''}, 'page-khata':{classList:{contains:()=>false}}};
 let n = 0;
-const names = ['bankEnsure','bankMoney','bankAccount','bankTransaction','bankTransactionBase','bankSaveTransaction','bankInvalidateReconciliations','bankRenderDashboardBalance','bankEligibleActivities','bankEligibleKhataEntries','bankEligibleSettlements','bankExistingRows','bankOpeningDate','bankDayDiff','bankDuplicateCandidates'];
+const names = ['bankEnsure','bankMoney','bankAccount','bankTransaction','bankTransactionBase','bankSaveTransaction','bankInvalidateReconciliations','bankRenderDashboardBalance','bankEligibleActivities','bankEligibleKhataEntries','bankEligibleSettlements','bankExistingRows','bankOpeningDate','bankBeforeOpeningError','bankDayDiff','bankDuplicateCandidates'];
 const ctx = load('bank-statement.js', names, {statements:[/const BANK_PAYABLE_ACTIVITY_TYPES/], globals:{
   S, document:{getElementById:id => nodes[id] || null, querySelectorAll:() => []}, uid:() => `replay${++n}`, todayStr:() => new Date().toISOString().slice(0,10),
   esc:v => String(v), afmIsMoneyActivity:a => a.unit === 'money', fmtRs:v => `Rs ${v}`, fmtDate:v => v,

@@ -93,6 +93,24 @@ JSDOM.fromFile(require('path').join(__dirname, '..', '..', process.argv[2] || ''
   log('choosing an existing entry flips button back to Save', dom_.getElementById('bank-tx-save').textContent==='Save transaction');
   ev(`bankSaveTransaction('')`);
   log('existing entry linked without opening Add Activity', ev(`S.activities.find(a=>a.id==='old1').bankTransactionId===S.bankTransactions[S.bankTransactions.length-1].id`) && dom_.getElementById('modal-overlay').classList.contains('hidden'));
+  // 7. A bank deposit for a sale goes through the real Sale form (no cut-down builder on the bank screen)
+  const balBefore = ev(`bankAccountBalance(S.bankAccounts[0].id)`), rowsBefore = ev(`S.bankTransactions.length`), actsBefore = ev(`S.activities.length`);
+  ev(`bankOpenTransaction()`); setv('bank-tx-kind','income'); ev(`bankRefreshTransactionForm()`); setv('bank-tx-category','farm'); ev(`bankRefreshTransactionLink()`);
+  log('deposit form has no sale-builder fields and offers Add Activity', !dom_.getElementById('bank-tx-farm-type') && !dom_.getElementById('bank-tx-buyer') && dom_.getElementById('bank-tx-save').textContent==='Continue to Add Activity');
+  setv('bank-tx-amount','4800'); setv('bank-tx-description','Buyer transfer'); ev(`bankSaveTransaction('')`);
+  log('deposit opens the Sale form with the deposit banner, nothing saved yet', ev(`actType`)==='Sale' && /Deposited into/.test(dom_.querySelector('#step-2 .act-bank-banner')?.textContent||'') && ev(`S.bankTransactions.length`)===rowsBefore && ev(`S.activities.length`)===actsBefore, dom_.querySelector('#step-2 .act-bank-banner')?.textContent);
+  log('Sale form hides "who received", prefilled with deposit amount', dom_.getElementById('paid-by-section').classList.contains('hidden') && dom_.getElementById('total-cost').value==='4800');
+  ev(`toggleField(document.querySelector('.fchip'), S.fields[0].id, S.fields[0].acres)`);
+  setv('total-cost','4700'); ev(`saveActivity()`);
+  log('mismatched sale amount is refused', ev(`S.activities.length`)===actsBefore && ev(`S.bankTransactions.length`)===rowsBefore && /deposit/.test(dom_.getElementById('act-form-error')?.textContent||''), dom_.getElementById('act-form-error')?.textContent);
+  setv('total-cost','4800'); setv('act-owner-pct','70'); ev(`saveActivity()`);
+  log('sale saved with the share chosen on the form and linked to an income row', ev(`S.activities[0].type==='Sale' && S.activities[0].ownerPct===70 && S.activities[0].bankTransactionId===S.bankTransactions[S.bankTransactions.length-1].id`)
+    && ev(`S.bankTransactions[S.bankTransactions.length-1].kind==='income' && S.bankTransactions[S.bankTransactions.length-1].linkType==='activity'`)
+    && ev(`bankAccountBalance(S.bankAccounts[0].id)`)===balBefore+4800, dom_.getElementById('act-form-error')?.textContent);
+  ev(`openAddActivity('Sale')`);
+  log('a normal Sale after the deposit flow is not bank-linked', ev(`_bankActivityContext===null`) && !dom_.getElementById('paid-by-section').classList.contains('hidden'));
+  ev(`closeModalAct()`);
+
   if(errors.length) { failed++; console.log('FAIL runtime errors', JSON.stringify([...new Set(errors)])); }
   process.exit(failed ? 1 : 0);
 }, 1500));

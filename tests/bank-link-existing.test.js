@@ -8,7 +8,7 @@ const FUNCTIONS = ['bankEnsure','bankMoney','bankAccount','bankTransaction','ban
   'bankSyncLinkedKhataEntry','bankDetachLinkedKhataEntry','bankSyncLinkedSettlement','bankDetachLinkedSettlement',
   'bankDetachLinkedActivity','bankDetachLinkedInputPurchase','bankOpenAddActivity',
   'bankEligibleActivities','bankEligibleKhataEntries','bankEligibleSettlements','bankExistingRows','bankExistingSelector',
-  'bankOpeningDate','bankDayDiff','bankDuplicateCandidates','bankFormDuplicateValues','bankRefreshDuplicateHint','bankOnExistingChosen'];
+  'bankOpeningDate','bankBeforeOpeningError','bankDayDiff','bankDuplicateCandidates','bankFormDuplicateValues','bankRefreshDuplicateHint','bankOnExistingChosen'];
 
 function makeBank(S, fields = {}, { confirmAnswer = true } = {}) {
   let n = 0;
