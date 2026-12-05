@@ -9,8 +9,10 @@ function bankPersonalExpenseFields(tx) {
     ? personalExpenseForBankTransaction(tx.id)
     : null;
   const category = record?.category || 'Other';
-  const categories = typeof PERSONAL_EXPENSE_CATEGORIES !== 'undefined'
-    ? PERSONAL_EXPENSE_CATEGORIES
+  const categories = typeof personalExpenseCategoryList === 'function'
+    ? personalExpenseCategoryList()
+    : typeof PERSONAL_EXPENSE_CATEGORIES !== 'undefined'
+      ? PERSONAL_EXPENSE_CATEGORIES
     : ['Food','Household','Transport','Health','Education','Clothing','Entertainment','Other'];
   return `<div class="fg"><label class="fl">Personal expense category</label><select class="fsel" id="bank-tx-personal-category">${categories.map(value => `<option ${value === category ? 'selected' : ''}>${esc(value)}</option>`).join('')}</select></div>
     <div class="fg"><label class="fl">Tags (comma-separated, optional)</label><input class="fi" id="bank-tx-personal-tags" value="${esc((record?.tags || []).join(', '))}" placeholder="e.g. monthly, family"></div>

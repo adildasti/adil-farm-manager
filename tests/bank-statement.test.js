@@ -37,7 +37,8 @@ function makeBank(S, elements = {}) {
       recordAuditTrail(){}, toast(){}, fmtRs:value=>`Rs ${value}`, fmtDate:value=>value,
     }});
   const expenses = load('personal-expenses.js',
-    ['personalExpenseForBankTransaction','personalExpenseNormalizeTags','personalExpenseUpsertFromBank'],
+    ['personalExpenseForBankTransaction','personalExpenseNormalizeTags','personalExpenseNormalizeCategoryName',
+      'personalExpenseCategoryList','personalExpenseEnsureCategories','personalExpenseDefaultCategory','personalExpenseUpsertFromBank'],
     {globals:{
       S,
       PERSONAL_EXPENSE_CATEGORIES:['Food','Household','Transport','Health','Education','Clothing','Entertainment','Other'],

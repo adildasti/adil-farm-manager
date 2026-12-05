@@ -117,7 +117,7 @@ test('cloud sync: viewer edits sync private finance without uploading shared far
   assert.equal(calls.some(c => c.url.includes('save_farm_workspace_with_private_finance')), false);
   const privateSave = calls.find(c => c.url.includes('save_farm_workspace_member_private_finance'));
   assert.ok(privateSave);
-  assert.deepEqual(Object.keys(privateSave.body.p_private_finance).sort(), ['auditTrail','bankAccounts','bankReconciliations','bankTransactions','khataEntries','khataParties','personalExpenses'].sort());
+  assert.deepEqual(Object.keys(privateSave.body.p_private_finance).sort(), ['auditTrail','bankAccounts','bankReconciliations','bankTransactions','khataEntries','khataParties','personalExpenses','personalExpenseCategories'].sort());
   assert.equal(farm.fields[0].id, 'local-viewer-edit');
 });
 

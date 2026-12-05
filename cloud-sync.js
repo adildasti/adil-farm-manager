@@ -7,7 +7,7 @@ const AFM_CLOUD = (() => {
   const SUPABASE_KEY = 'sb_publishable_x5GDyCUVkaVPK-h6-Hn6kg_iWlZVcbc';
   // =========================================================
   const SESSION_KEY = 'agrivanta_cloud_session_v1';
-  const PRIVATE_FINANCE_KEYS = ['bankAccounts','bankTransactions','bankReconciliations','khataParties','khataEntries','personalExpenses'];
+  const PRIVATE_FINANCE_KEYS = ['bankAccounts','bankTransactions','bankReconciliations','khataParties','khataEntries','personalExpenses','personalExpenseCategories'];
   let session = readSession();
   let syncTimer = null;
   let syncing = false;

@@ -1636,3 +1636,6 @@ html[data-theme="light"] .net-pill.offline{background:var(--status-danger-bg);co
 .personal-expense-row>span{display:flex;flex-direction:column;gap:4px;min-width:0}
 .personal-expense-row small{color:var(--g4);font-size:11px;overflow-wrap:anywhere}
 .personal-expense-row strong{white-space:nowrap;color:var(--rd)}
+.personal-expense-category-add,.personal-expense-category-row{display:flex;gap:7px;align-items:center;margin-bottom:8px}
+.personal-expense-category-add .fi,.personal-expense-category-row .fi{flex:1;min-width:0}
+.personal-expense-category-remove{color:var(--rd)}

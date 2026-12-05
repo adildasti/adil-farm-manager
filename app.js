@@ -99,6 +99,7 @@ function defaultState() {
     bankTransactions: [],
     bankReconciliations: [],
     personalExpenses: [],
+    personalExpenseCategories: [],
     settlements: [],
     partnerAdjustments: [],
     partnerClosures: [],
@@ -1280,7 +1281,7 @@ async function buildBackupBlob() {
   const backupIso = new Date().toISOString();
   const exportState=await afmStateWithInlineAttachments(S);
   if(typeof AFM_CLOUD !== 'undefined' && !AFM_CLOUD.canViewPrivateFinance()) {
-    ['bankAccounts','bankTransactions','bankReconciliations','khataParties','khataEntries','personalExpenses'].forEach(key => { delete exportState[key]; });
+    ['bankAccounts','bankTransactions','bankReconciliations','khataParties','khataEntries','personalExpenses','personalExpenseCategories'].forEach(key => { delete exportState[key]; });
   }
   const backup = Object.assign({}, exportState, {
     _geoMeasureSaved: geoMeasureSaved,

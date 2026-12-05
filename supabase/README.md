@@ -27,9 +27,10 @@ supabase migration repair --status applied 202611210001 --linked
 supabase migration repair --status applied 202612040001 --linked
 supabase migration repair --status applied 202612040002 --linked
 supabase migration repair --status applied 202612040003 --linked
+supabase migration repair --status applied 202612040004 --linked
 ```
 
-Use the repair command for `202612040002` or `202612040003` only after verifying that each complete migration ran successfully. Do not mark a partially applied or unverified migration as applied. Then run `supabase migration list --linked` and `supabase db push --dry-run` again before applying anything.
+Use the repair command for `202612040002`, `202612040003`, or `202612040004` only after verifying that each complete migration ran successfully. Do not mark a partially applied or unverified migration as applied. Then run `supabase migration list --linked` and `supabase db push --dry-run` again before applying anything.
 
 The current migration sequence is:
 
@@ -37,6 +38,7 @@ The current migration sequence is:
 2. `202612040001_shared_farms.sql` — farm workspaces, membership, invitations, and migration of legacy snapshots. It preserves `farm_snapshots`.
 3. `202612040002_farm_access_and_recovery.sql` — owner/editor/viewer authorization, member administration, activity records, and up to 20 cloud snapshot versions per farm (current plus up to 19 previous versions).
 4. `202612040003_private_finance.sql` — per-member private bank, Khata, Personal Expenses, and financial audit records; migrates the latest existing shared financial records to the current owner and removes them from current and recoverable shared snapshots.
+5. `202612040004_personal_expense_categories.sql` — saves each member's editable Personal Expenses categories in private finance state and strips category settings from shared snapshots.
 
 Do not delete `farm_snapshots` as part of normal rollout. Back up the project before production migrations and keep the SQL Editor output or CLI logs with the release record. If a migration fails, stop, preserve the error, inspect which statements completed, and prepare a forward-fix migration; do not blindly rerun partial SQL.
 
@@ -81,7 +83,7 @@ Every expected table should exist and have row-level security enabled. Existing 
 
 - New invitations default to `viewer`. Owners may explicitly invite an `editor`; both roles can read shared farm data, and editors can change it.
 - Existing `member` accounts are migrated to `editor` to preserve their current access. Owners can change a partner to viewer/editor, remove them, transfer ownership, or delete the farm. Non-owner members can leave.
-- Bank accounts, bank transactions/balances, Khata, Personal Expenses, and their audit records are private to each member, regardless of role. The current shared financial records are migrated to the farm owner; other members start with blank registers and can maintain their own records. Private data is returned only by authenticated member-scoped functions and is never included in the shared snapshot or its recovery history.
+- Bank accounts, bank transactions/balances, Khata, Personal Expenses, category settings, and their audit records are private to each member, regardless of role. The current shared financial records are migrated to the farm owner; other members start with blank registers and can maintain their own records. Private data is returned only by authenticated member-scoped functions and is never included in the shared snapshot or its recovery history.
 - Shared farm activities, partner settlements, and other operational records remain visible according to the member's farm role. Only financial records in the dedicated private registers are isolated.
 - On each successful changed snapshot write, the previous version is archived with the acting account, timestamp, and changed top-level sections. The current snapshot plus up to 19 prior versions are available. An owner or editor can restore a prior version; the replaced current snapshot is retained as a new recoverable version.
 - History is not an immutable audit log of individual field edits. It stores previous shared farm snapshots; private bank/Khata audit records are stored per member and are not included. Membership actions have a separate activity log. Back up important farm records independently.
