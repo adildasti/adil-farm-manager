@@ -6,6 +6,7 @@ const path = require('node:path');
 const migration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '202612040001_shared_farms.sql'), 'utf8');
 const accessMigration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '202612040002_farm_access_and_recovery.sql'), 'utf8');
 const privateFinanceMigration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '202612040003_private_finance.sql'), 'utf8');
+const personalExpenseCategoriesMigration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '202612040004_personal_expense_categories.sql'), 'utf8');
 const client = fs.readFileSync(path.join(__dirname, '..', 'cloud-sync.js'), 'utf8');
 const settings = fs.readFileSync(path.join(__dirname, '..', 'settings.js'), 'utf8');
 const appHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
@@ -82,6 +83,13 @@ test('bank, Khata, and personal expenses are isolated per member from shared sna
   assert.match(client, /save_farm_workspace_member_private_finance/);
   assert.match(client, /membership\?\.role === 'viewer' && mode !== 'download'[\s\S]*savePrivateFinance/);
   assert.match(client, /farm:publicFarmCopy\(farm\)/);
+});
+
+test('personal-expense categories are persisted per member and stripped from shared state', () => {
+  assert.match(client, /'personalExpenses','personalExpenseCategories'/);
+  assert.match(personalExpenseCategoriesMigration, /'personalExpenseCategories'/);
+  assert.match(personalExpenseCategoriesMigration, /personalExpenseCategories'\s*\]/);
+  assert.match(personalExpenseCategoriesMigration, /farm_workspace_public_state\(state\)/);
 });
 
 test('cloud client defaults invitations to viewers and prevents viewer uploads', () => {
